@@ -1,0 +1,171 @@
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: edms-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${DB_NAME:-almanara_edms}
+      POSTGRES_USER: ${DB_USER:-almanara}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-almanara}
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-almanara} -d ${DB_NAME:-almanara_edms}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    networks:
+      - edms-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: edms-redis
+    restart: unless-stopped
+
+    ports:
+      - "6379:6379"
+
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+
+    volumes:
+      - redis_data:/data
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+    networks:
+      - edms-network
+
+  rabbitmq:
+    image: rabbitmq:4.0-management-alpine
+    container_name: edms-rabbitmq
+    restart: unless-stopped
+
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
+
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    networks:
+      - edms-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+
+    container_name: edms-app
+    restart: unless-stopped
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+    environment:
+      # Spring Profile
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+
+      # ============================================================
+      # FORCE FLYWAY & JPA SETTINGS (Highest Priority)
+      # ============================================================
+      SPRING_FLYWAY_ENABLED: true
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: false   # Runs V1, V2 from scratch
+      SPRING_FLYWAY_VALIDATE_ON_MIGRATE: false   # Prevents errors in dev
+      SPRING_JPA_HIBERNATE_DDL_AUTO: none        # Stops Hibernate from creating tables
+      # ============================================================
+
+      # Database
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-almanara_edms}
+      DB_USER: ${DB_USER:-almanara}
+      DB_PASSWORD: ${DB_PASSWORD:-almanara}
+
+      # Redis
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+
+      # RabbitMQ
+      RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
+      RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+
+      # JWT
+      JWT_SECRET: ${JWT_SECRET}
+
+      # R2
+      R2_ENDPOINT: ${R2_ENDPOINT}
+      R2_ACCESS_KEY: ${R2_ACCESS_KEY}
+      R2_SECRET_KEY: ${R2_SECRET_KEY}
+      R2_BUCKET: ${R2_BUCKET:-almanara-documents}
+
+      # Microsoft Graph
+      GRAPH_TENANT_ID: ${GRAPH_TENANT_ID}
+      GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID}
+      GRAPH_CLIENT_SECRET: ${GRAPH_CLIENT_SECRET}
+      GRAPH_SENDER_EMAIL: ${GRAPH_SENDER_EMAIL}
+      GRAPH_BOUNCE_EMAIL: ${GRAPH_BOUNCE_EMAIL}
+
+      # CORS
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+
+      # File Storage
+      FILE_MAX_SIZE: 50MB
+
+    ports:
+      - "8080:8080"
+
+    volumes:
+      - ./logs:/app/logs
+      #- ./target:/app/target
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+    networks:
+      - edms-network
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  rabbitmq_data:
+    driver: local
+
+networks:
+  edms-network:
+    driver: bridge

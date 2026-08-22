@@ -1,0 +1,57 @@
+# Compiled files
+target/
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+*.swp
+*.swo
+
+# Logs
+logs/
+*.log
+full_log.txt
+
+# Environment
+.env
+.env.local
+.env.prod
+*.env
+
+# Docker
+*.pid
+*.pid.lock
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Maven
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+release.properties
+
+# Application
+application-local.properties
+application-test.properties
+
+# Generated sources
+target/generated-sources/
+
+# Python
+*.pyc
+*.pyo
+*.py
+
+# Archives
+*.rar
+*.zip
+*.7z
+*.tar
+*.gz

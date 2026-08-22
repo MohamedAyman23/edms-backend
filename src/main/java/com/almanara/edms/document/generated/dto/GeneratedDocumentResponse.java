@@ -1,0 +1,23 @@
+package com.almanara.edms.document.generated.dto;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public record GeneratedDocumentResponse(
+    UUID id,
+    String documentNumber,
+    UUID documentTypeId,
+    String documentTypeCode,
+    String documentTypeName,
+    String status,
+    String fileName,
+    String storageKey,
+    Long fileSize,
+    String mimeType,
+    String documentVersion,
+    boolean active,
+    Instant createdAt,
+    Instant updatedAt,
+    String createdBy,
+    String updatedBy
+) {}

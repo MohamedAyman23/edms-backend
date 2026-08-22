@@ -1,0 +1,23 @@
+package com.almanara.edms.security.repository;
+
+import com.almanara.edms.common.repository.BaseRepository;
+import com.almanara.edms.security.entity.Role;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface RoleRepository extends BaseRepository<Role, UUID> {
+
+    Optional<Role> findByName(String name);
+
+    boolean existsByName(String name);
+
+    /**
+     * Check if role has any active users assigned (for delete validation).
+     */
+    @Query("SELECT CASE WHEN COUNT(u) > 0 THEN true ELSE false END " +
+            "FROM User u JOIN u.roles r WHERE r.id = :roleId AND u.active = true")
+    boolean hasActiveUsers(@Param("roleId") UUID roleId);
+}

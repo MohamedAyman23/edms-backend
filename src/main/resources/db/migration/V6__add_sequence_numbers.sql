@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS sequence_numbers (
+    key VARCHAR(100) PRIMARY KEY,
+    value BIGINT NOT NULL DEFAULT 0
+);

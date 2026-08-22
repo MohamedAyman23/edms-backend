@@ -1,0 +1,215 @@
+package com.almanara.edms.document.selection;
+
+import com.almanara.edms.common.exception.InvalidFilterException;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
+import com.almanara.edms.common.repository.BaseRepository;
+import com.almanara.edms.common.service.AbstractCrudService;
+import com.almanara.edms.document.engine.dto.SelectionRequest;
+import com.almanara.edms.document.engine.service.DataFetcherService;
+import com.almanara.edms.document.generated.GeneratedDocumentRepository;
+import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.selection.dto.DocumentSelectionRequest;
+import com.almanara.edms.document.selection.dto.DocumentSelectionResponse;
+import com.almanara.edms.document.selection.dto.DocumentSelectionsByDocumentResponse;
+import com.almanara.edms.document.selection.entity.DocumentSelection;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DocumentSelectionService
+        extends AbstractCrudService<DocumentSelection, UUID, DocumentSelectionResponse, DocumentSelectionRequest> {
+
+    private final DocumentSelectionRepository repository;
+    private final DocumentSelectionMapper mapper;
+    private final GeneratedDocumentRepository generatedDocumentRepository;
+    private final DataFetcherService dataFetcherService;
+
+    // ==================== BASE CLASS OVERRIDES ====================
+
+    @Override
+    protected BaseRepository<DocumentSelection, UUID> repository() {
+        return repository;
+    }
+
+    @Override
+    protected DocumentSelectionMapper mapper() {
+        return mapper;
+    }
+
+    @Override
+    protected String entityName() {
+        return "DocumentSelection";
+    }
+
+    @Override
+    protected Set<String> filterableFields() {
+        return Set.of("tableName", "generatedDocument.id");
+    }
+
+    @Override
+    protected Set<String> searchableFields() {
+        return Set.of("tableName");
+    }
+
+    @Override
+    protected Set<String> sortableFields() {
+        return Set.of("tableName", "createdAt", "updatedAt");
+    }
+
+    // ==================== REFERENCE GUARD ====================
+    // DocumentSelection is a child of GeneratedDocument – it shouldn't be deleted independently
+    // without also handling the parent. We keep this as false because deletion is handled
+    // via the parent document or bulk deletion by document ID.
+    @Override
+    protected boolean isReferencedElsewhere(UUID id) {
+        return false;
+    }
+
+    // ==================== UNIFIED METHOD FOR GENERATION ====================
+
+    @Transactional
+    public List<DocumentSelection> saveSelectionsFromRequests(UUID documentId, List<SelectionRequest> requests) {
+        GeneratedDocument doc = generatedDocumentRepository.findById(documentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        repository.deleteByGeneratedDocumentId(documentId);
+
+        List<DocumentSelection> selections = requests.stream().map(req -> {
+            DocumentSelection sel = new DocumentSelection();
+            sel.setGeneratedDocument(doc);
+            sel.setTableName(req.tableName());
+            sel.setRowIds(req.rowIds());
+            sel.setFieldNames(req.fieldNames());
+            dataFetcherService.validateFieldNames(req.tableName(), req.fieldNames());
+            return sel;
+        }).collect(Collectors.toList());
+
+        return repository.saveAll(selections);
+    }
+
+    // ==================== CRUD OPERATIONS ====================
+
+    @Transactional
+    public List<DocumentSelectionResponse> saveSelections(UUID documentId, List<DocumentSelectionRequest> requests) {
+        GeneratedDocument document = generatedDocumentRepository.findById(documentId)
+                .orElseThrow(() -> new ResourceNotFoundException("GeneratedDocument not found: " + documentId));
+
+        for (DocumentSelectionRequest req : requests) {
+            validateSelectionRequest(req);
+            if (!req.generatedDocumentId().equals(documentId)) {
+                throw new IllegalArgumentException("All selections must belong to the same document");
+            }
+        }
+
+        repository.deleteByGeneratedDocumentId(documentId);
+
+        List<DocumentSelection> selections = requests.stream()
+                .map(request -> {
+                    DocumentSelection selection = mapper.toEntity(request);
+                    selection.setGeneratedDocument(document);
+                    return selection;
+                })
+                .collect(Collectors.toList());
+
+        List<DocumentSelection> saved = repository.saveAll(selections);
+        // Audit is handled by AuditAspect
+        return saved.stream().map(mapper::toResponse).collect(Collectors.toList());
+    }
+
+    // ==================== VALIDATION ====================
+
+    private void validateTableName(String tableName) {
+        if (!dataFetcherService.isTableRegistered(tableName)) {
+            throw new InvalidFilterException("Table not registered for document selection: " + tableName);
+        }
+    }
+
+    private void validateSelectionRequest(DocumentSelectionRequest request) {
+        if (request.rowIds().isEmpty()) {
+            throw new IllegalArgumentException("Row IDs cannot be empty");
+        }
+        if (request.fieldNames().isEmpty()) {
+            throw new IllegalArgumentException("Field names cannot be empty");
+        }
+        validateTableName(request.tableName());
+
+        try {
+            dataFetcherService.validateFieldNames(request.tableName(), request.fieldNames());
+        } catch (IllegalArgumentException e) {
+            throw new InvalidFilterException(e.getMessage());
+        }
+    }
+
+    @Override
+    @Transactional
+    public DocumentSelectionResponse create(DocumentSelectionRequest request) {
+        log.debug("Creating document selection");
+        validateSelectionRequest(request);
+
+        if (!generatedDocumentRepository.existsById(request.generatedDocumentId())) {
+            throw new ResourceNotFoundException("Generated document not found: " + request.generatedDocumentId());
+        }
+
+        DocumentSelection entity = mapper.toEntity(request);
+        DocumentSelection saved = repository.save(entity);
+
+        // Audit is handled by AuditAspect
+        return mapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public DocumentSelectionResponse update(UUID id, DocumentSelectionRequest request) {
+        log.debug("Updating document selection: {}", id);
+        validateSelectionRequest(request);
+
+        DocumentSelection existing = getOrThrow(id);
+
+        if (!generatedDocumentRepository.existsById(request.generatedDocumentId())) {
+            throw new ResourceNotFoundException("Generated document not found: " + request.generatedDocumentId());
+        }
+
+        mapper.updateEntityFromRequest(request, existing);
+        DocumentSelection saved = repository.save(existing);
+
+        // Audit is handled by AuditAspect
+        return mapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void delete(UUID id) {
+        log.debug("Soft-deleting document selection: {}", id);
+        super.delete(id);
+        log.info("Document selection soft-deleted successfully: {}", id);
+    }
+
+
+    // ==================== QUERY METHODS ====================
+
+    @Transactional(readOnly = true)
+    public DocumentSelectionsByDocumentResponse getSelectionsByDocumentId(UUID documentId) {
+        if (!generatedDocumentRepository.existsById(documentId)) {
+            throw new ResourceNotFoundException("GeneratedDocument not found: " + documentId);
+        }
+        List<DocumentSelection> selections = repository.findByGeneratedDocumentId(documentId);
+        List<DocumentSelectionResponse> responses = selections.stream()
+                .map(mapper::toResponse)
+                .collect(Collectors.toList());
+        return new DocumentSelectionsByDocumentResponse(documentId, responses);
+    }
+
+    @Transactional
+    public void deleteSelectionsByDocumentId(UUID documentId) {
+        repository.deleteByGeneratedDocumentId(documentId);
+        // Audit is handled by AuditAspect
+    }
+}

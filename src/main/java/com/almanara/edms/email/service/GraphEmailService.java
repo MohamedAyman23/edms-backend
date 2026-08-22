@@ -1,0 +1,153 @@
+package com.almanara.edms.email.service;
+
+import com.almanara.edms.document.generated.GeneratedDocumentRepository;
+import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.email.dto.SendEmailRequest;
+import com.almanara.edms.email.entity.EmailTemplate;
+import com.almanara.edms.email.repository.EmailTemplateRepository;
+import com.almanara.edms.file.dto.FileDownloadResponse;
+import com.almanara.edms.file.service.FileStorageService;
+import com.microsoft.graph.models.*;
+import com.microsoft.graph.serviceclient.GraphServiceClient;
+import com.microsoft.graph.users.item.sendmail.SendMailPostRequestBody;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Base64;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class GraphEmailService {
+
+    private final GraphServiceClient graphServiceClient;
+    private final EmailTemplateRepository emailTemplateRepository;
+    private final GeneratedDocumentRepository generatedDocumentRepository;
+    private final FileStorageService fileStorageService;
+
+    @Value("${microsoft.graph.sender-email}")
+    private String defaultSenderEmail;
+
+    @Value("${microsoft.graph.bounce-email:bounces@almanara.com}")
+    private String defaultBounceEmail;
+
+    private static final String DEFAULT_FROM_NAME = "Almanara Export Documentation";
+
+    /**
+     * Send an email using a template, with optional document attachment.
+     */
+    public void sendEmailFromTemplate(SendEmailRequest request) {
+        log.info("Sending email to {} using template {}", request.to(), request.templateName());
+
+        try {
+            // 1. Fetch template
+            EmailTemplate template = emailTemplateRepository.findByName(request.templateName())
+                    .orElseThrow(() -> new RuntimeException("Email template not found: " + request.templateName()));
+
+            // 2. Replace placeholders
+            String subject = replacePlaceholders(template.getSubject(), request.variables());
+            String bodyHtml = replacePlaceholders(template.getBody(), request.variables());
+
+            // 3. Determine sender
+            String sender = (request.sender() != null && !request.sender().isBlank())
+                    ? request.sender()
+                    : defaultSenderEmail;
+
+            // 4. Build message
+            Message message = new Message();
+            message.setSubject(subject);
+
+            // Body
+            ItemBody body = new ItemBody();
+            body.setContentType(BodyType.Html);
+            body.setContent(bodyHtml);
+            message.setBody(body);
+
+            // To
+            Recipient toRecipient = buildRecipient(request.to(), null);
+            message.setToRecipients(List.of(toRecipient));
+
+            // From
+            Recipient fromRecipient = buildRecipient(sender, DEFAULT_FROM_NAME);
+            message.setFrom(fromRecipient);
+
+            // Reply-To (use bounce)
+            Recipient replyTo = buildRecipient(defaultBounceEmail, null);
+            message.setReplyTo(List.of(replyTo));
+
+            // Attachments
+            if (request.documentId() != null) {
+                try {
+                    GeneratedDocument doc = generatedDocumentRepository.findById(request.documentId())
+                            .orElseThrow(() -> new RuntimeException("Document not found: " + request.documentId()));
+
+                    FileDownloadResponse file = fileStorageService.downloadFile(doc.getStorageKey());
+
+                    String mimeType = (request.format() != null && "EXCEL".equalsIgnoreCase(request.format()))
+                            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            : "application/pdf";
+
+                    // Build attachment
+                    FileAttachment fileAttachment = new FileAttachment();
+                    fileAttachment.setName(doc.getFileName());
+                    fileAttachment.setContentType(mimeType);
+                    fileAttachment.setContentBytes(Base64.getEncoder().encode(file.content()));
+                    fileAttachment.setOdataType("#microsoft.graph.fileAttachment");
+
+                    message.setAttachments(Collections.singletonList(fileAttachment));
+                    log.debug("Attached document: {}", doc.getFileName());
+                } catch (Exception e) {
+                    log.warn("Failed to attach document {}: {}", request.documentId(), e.getMessage());
+                    // Continue without attachment – don't fail the entire email
+                }
+            }
+
+            // 5. Send
+            SendMailPostRequestBody requestBody = new SendMailPostRequestBody();
+            requestBody.setMessage(message);
+            requestBody.setSaveToSentItems(true);
+
+            graphServiceClient
+                    .users()
+                    .byUserId(sender)
+                    .sendMail()
+                    .post(requestBody);
+
+            log.info("Email sent successfully to {} via Graph API", request.to());
+
+        } catch (Exception e) {
+            log.error("Failed to send email to {}: {}", request.to(), e.getMessage(), e);
+            throw new RuntimeException("Email sending failed: " + e.getMessage(), e);
+        }
+    }
+
+    // ==================== PRIVATE HELPERS ====================
+
+    private String replacePlaceholders(String content, Map<String, Object> variables) {
+        if (variables == null || content == null)
+            return content;
+        String result = content;
+        for (Map.Entry<String, Object> entry : variables.entrySet()) {
+            String placeholder = "{{" + entry.getKey() + "}}";
+            String value = entry.getValue() != null ? entry.getValue().toString() : "";
+            result = result.replace(placeholder, value);
+        }
+        return result;
+    }
+
+    private Recipient buildRecipient(String address, String name) {
+        EmailAddress emailAddress = new EmailAddress();
+        emailAddress.setAddress(address);
+        if (name != null && !name.isBlank()) {
+            emailAddress.setName(name);
+        }
+        Recipient recipient = new Recipient();
+        recipient.setEmailAddress(emailAddress);
+        return recipient;
+    }
+}

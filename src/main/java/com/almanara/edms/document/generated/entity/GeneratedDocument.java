@@ -1,0 +1,100 @@
+package com.almanara.edms.document.generated.entity;
+
+import com.almanara.edms.common.entity.BaseEntity;
+import com.almanara.edms.document.type.entity.DocumentType;
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@Entity
+@Table(name = "generated_documents")
+public class GeneratedDocument extends BaseEntity {
+
+    @Column(name = "document_number", nullable = false, unique = true, length = 50)
+    private String documentNumber;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "document_type_id", nullable = false)
+    private DocumentType documentType;
+
+    @Column(name = "status", nullable = false, length = 20)
+    @Enumerated(EnumType.STRING)
+    private DocumentStatus status = DocumentStatus.DRAFT;
+
+    @Column(name = "file_name", nullable = false, length = 255)
+    private String fileName;
+
+    @Column(name = "storage_key", nullable = false, length = 500)
+    private String storageKey;
+
+    @Column(name = "file_size")
+    private Long fileSize;
+
+    @Column(name = "mime_type", length = 100)
+    private String mimeType;
+
+    @Column(name = "document_version", nullable = false, length = 20)
+    private String documentVersion = "V1.0";
+
+    // ==================== ASYNC GENERATION TRACKING (V5 migration) ====================
+
+    @Column(name = "generation_status", nullable = false, length = 20)
+    @Enumerated(EnumType.STRING)
+    private GenerationStatus generationStatus = GenerationStatus.PENDING;
+
+    @Column(name = "generation_attempts", nullable = false)
+    private int generationAttempts = 0;
+
+    @Column(name = "generation_error", length = 1000)
+    private String generationError;
+
+    public enum DocumentStatus {
+        DRAFT,
+        PROCESSING, //  generation in progress
+        COMPLETED,  // generation completed successfully
+        PENDING_APPROVAL,
+        APPROVED,
+        ISSUED,
+        CANCELLED,
+        ARCHIVED
+    }
+
+    public void bumpMinorVersion() {
+        if (documentVersion == null || documentVersion.isBlank()) {
+            documentVersion = "V1.0";
+            return;
+        }
+        String clean = documentVersion.replace("V", "").trim();
+        String[] parts = clean.split("\\.");
+        int major;
+        int minor;
+        try {
+            major = Integer.parseInt(parts[0]);
+            minor = parts.length > 1 ? Integer.parseInt(parts[1]) + 1 : 1;
+        } catch (NumberFormatException e) {
+            major = 1;
+            minor = 0;
+        }
+        documentVersion = "V" + major + "." + minor;
+    }
+
+    public void bumpMajorVersion() {
+        if (documentVersion == null || documentVersion.isBlank()) {
+            documentVersion = "V1.0";
+            return;
+        }
+        String clean = documentVersion.replace("V", "").trim();
+        String[] parts = clean.split("\\.");
+        int major;
+        try {
+            major = Integer.parseInt(parts[0]) + 1;
+        } catch (NumberFormatException e) {
+            major = 1;
+        }
+        documentVersion = "V" + major + ".0";
+    }
+}

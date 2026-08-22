@@ -1,0 +1,127 @@
+{"properties": [
+  {
+    "name": "spring.flyway.enabled",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.enabled'"
+  },
+  {
+    "name": "spring.flyway.locations",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.locations'"
+  },
+  {
+    "name": "app.jwt.secret",
+    "type": "java.lang.String",
+    "description": "A description for 'app.jwt.secret'"
+  },
+  {
+    "name": "app.jwt.access-token-ttl-minutes",
+    "type": "java.lang.String",
+    "description": "A description for 'app.jwt.access-token-ttl-minutes'"
+  },
+  {
+    "name": "app.jwt.refresh-token-ttl-days",
+    "type": "java.lang.String",
+    "description": "A description for 'app.jwt.refresh-token-ttl-days'"
+  },
+  {
+    "name": "app.r2.endpoint",
+    "type": "java.lang.String",
+    "description": "A description for 'app.r2.endpoint'"
+  },
+  {
+    "name": "app.r2.access-key",
+    "type": "java.lang.String",
+    "description": "A description for 'app.r2.access-key'"
+  },
+  {
+    "name": "app.r2.bucket-name",
+    "type": "java.lang.String",
+    "description": "A description for 'app.r2.bucket-name'"
+  },
+  {
+    "name": "app.r2.region",
+    "type": "java.lang.String",
+    "description": "A description for 'app.r2.region'"
+  },
+  {
+    "name": "app.r2.path-style-access",
+    "type": "java.lang.String",
+    "description": "A description for 'app.r2.path-style-access'"
+  },
+  {
+    "name": "app.r2.secret-key",
+    "type": "java.lang.String",
+    "description": "A description for 'app.r2.secret-key'"
+  },
+  {
+    "name": "microsoft.graph.tenant-id",
+    "type": "java.lang.String",
+    "description": "A description for 'microsoft.graph.tenant-id'"
+  },
+  {
+    "name": "microsoft.graph.client-id",
+    "type": "java.lang.String",
+    "description": "A description for 'microsoft.graph.client-id'"
+  },
+  {
+    "name": "microsoft.graph.client-secret",
+    "type": "java.lang.String",
+    "description": "A description for 'microsoft.graph.client-secret'"
+  },
+  {
+    "name": "microsoft.graph.sender-email",
+    "type": "java.lang.String",
+    "description": "A description for 'microsoft.graph.sender-email'"
+  },
+  {
+    "name": "microsoft.graph.bounce-email",
+    "type": "java.lang.String",
+    "description": "A description for 'microsoft.graph.bounce-email'"
+  },
+  {
+    "name": "spring.flyway.baseline-on-migrate",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.baseline-on-migrate'"
+  },
+  {
+    "name": "spring.flyway.repair",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.repair'"
+  },
+  {
+    "name": "spring.flyway.create-schemas",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.create-schemas'"
+  },
+  {
+    "name": "spring.flyway.ignore-migration-patterns",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.ignore-migration-patterns'"
+  },
+  {
+    "name": "spring.flyway.out-of-order",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.out-of-order'"
+  },
+  {
+    "name": "spring.flyway.validate-on-migrate",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.validate-on-migrate'"
+  },
+  {
+    "name": "spring.flyway.baseline-version",
+    "type": "java.lang.String",
+    "description": "A description for 'spring.flyway.baseline-version'"
+  },
+  {
+    "name": "app.cors.allowed-origins",
+    "type": "java.lang.String",
+    "description": "A description for 'app.cors.allowed-origins'"
+  },
+  {
+    "name": "app.file-storage.max-file-size",
+    "type": "java.lang.String",
+    "description": "A description for 'app.file-storage.max-file-size'"
+  }
+]}

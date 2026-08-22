@@ -1,0 +1,19 @@
+FROM maven:3.9-eclipse-temurin-21-alpine
+
+WORKDIR /app
+
+# Copy pom.xml and download dependencies
+COPY pom.xml .
+RUN mvn dependency:go-offline -B
+
+# Copy source code (mounted as volume for live reload)
+COPY src src
+
+# Expose ports
+EXPOSE 8080
+EXPOSE 5005
+
+# Use the fully qualified plugin goal
+CMD ["mvn", "org.springframework.boot:spring-boot-maven-plugin:run", \
+    "-Dspring-boot.run.profiles=dev", \
+    "-Dspring-boot.run.jvmArguments=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"]
