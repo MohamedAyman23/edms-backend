@@ -1,4 +1,4 @@
-# Almanara EDMS — Master Data CRUD + Search/Sort/Filter Layer
+# EDMS — Master Data CRUD + Search/Sort/Filter Layer
 
 This is a Spring Boot **modular monolith** implementing full CRUD plus
 search, filtering, sorting and pagination for every Master Data entity in
