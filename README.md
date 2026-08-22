@@ -1,8 +1,8 @@
-# EDMS Backend
+# Raabit Trade Platform
 
-**Raabit Export Documentation Management System**
+**Backend Service for the Raabit Trade Export Documentation Management System**
 
-This is the backend service for the EDMS platform – a modular monolith built with Java 21 and Spring Boot.
+This is the backend service for the Raabit Trade platform – a modular monolith built with Java 21 and Spring Boot for managing export documentation, shipments, and master data.
 
 ---
 
@@ -34,4 +34,4 @@ All project documentation (architecture, API reference, deployment guides, user 
 
 ## License
 
-Proprietary – Raabit Trade Platfrom
+Proprietary – Raabit Trade

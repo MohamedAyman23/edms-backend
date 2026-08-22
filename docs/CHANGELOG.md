@@ -1,6 +1,6 @@
-# Changelog
+# Raabit Trade Platform - Changelog
 
-All notable changes to the Almanara EDMS project will be documented in this file.
+All notable changes to the Raabit Trade EDMS project will be documented in this file.
 
 ## [0.1.0] - 2026-08-11
 
@@ -75,4 +75,4 @@ All notable changes to the Almanara EDMS project will be documented in this file
 
 ---
 
-[Back to Documentation](./README.md)
+[Back to Documentation](./docs/README.md)

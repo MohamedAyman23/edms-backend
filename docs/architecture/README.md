@@ -1,62 +1,8 @@
-# Architecture Documentation
+# Raabit Trade Architecture Documentation
 
 ## Overview
 
-The Almanara EDMS follows a **Modular Monolith** architecture – a single deployable unit with clearly separated business modules.
-
-## Architecture Diagram
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ FRONTEND (Next.js/React)                                                     │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                      │
-                                      ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ NGINX (Reverse Proxy)                                                        │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                      │
-                                      ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ SPRING BOOT MODULAR MONOLITH (Port 8080)                                     │
-│                                                                                │
-│ ┌─────────────────────────────────────────────────────────────────────┐     │
-│ │ SECURITY LAYER                                                       │     │
-│ │ • JWT Authentication Filter • @PreAuthorize • UserDetailsService     │     │
-│ └─────────────────────────────────────────────────────────────────────┘     │
-│                                                                                │
-│ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐        │
-│ │ MASTER       │ │ DOCUMENT     │ │ SHIPMENT     │ │ SETTINGS     │        │
-│ │ DATA         │ │ ENGINE       │ │ MODULE       │ │ MODULE       │        │
-│ │ (24 modules) │ │ (PDF/Excel)  │ │              │ │              │        │
-│ └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘        │
-│                                                                                │
-│ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐        │
-│ │ AUDIT        │ │ EMAIL        │ │ REPORT       │ │ COMMON       │        │
-│ │ MODULE       │ │ MODULE       │ │ MODULE       │ │ (Base)       │        │
-│ └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘        │
-└─────────────────────────────────────────────────────────────────────────────┘
-     │                │                │                │
-     ▼                ▼                ▼                ▼
-┌──────────┐   ┌──────────┐    ┌──────────┐     ┌──────────┐
-│PostgreSQL│   │ Redis    │    │RabbitMQ  │     │R2/S3     │
-│Primary DB│   │ Cache    │    │Async Jobs│     │File Store│
-└──────────┘   └──────────┘    └──────────┘     └──────────┘
-```
-
-## Module Overview
-
-| Module | Package | Description |
-|--------|---------|-------------|
-| **Common** | `com.almanara.edms.common` | Base classes, utilities, configurations |
-| **Security** | `com.almanara.edms.security` | JWT, authentication, user/role management |
-| **Master Data** | `com.almanara.edms.*` (24 modules) | Customers, Products, Ports, etc. |
-| **Document** | `com.almanara.edms.document` | Document generation, templates, numbering |
-| **Shipment** | `com.almanara.edms.shipment` | Shipment and container management |
-| **Email** | `com.almanara.edms.email` | Email templates and sending via Graph API |
-| **Audit** | `com.almanara.edms.audit` | AOP-based audit logging |
-| **Settings** | `com.almanara.edms.settings` | System settings (key-value) |
-| **Reporting** | `com.almanara.edms.reporting` | Dashboard and reports |
+The Raabit Trade EDMS follows a **Modular Monolith** architecture – a single deployable unit with clearly separated business modules.
 
 ## Technology Stack
 

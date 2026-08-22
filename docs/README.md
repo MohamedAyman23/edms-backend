@@ -1,6 +1,6 @@
-# EDMS Documentation
+# Raabit Trade Documentation
 
-Welcome to the **Almanara Export Documentation Management System (EDMS)** documentation.
+Welcome to the **Raabit Trade Export Documentation Management System (EDMS)** documentation.
 
 ## Table of Contents
 
@@ -22,7 +22,7 @@ Welcome to the **Almanara Export Documentation Management System (EDMS)** docume
 
 ## Project Overview
 
-The **Almanara EDMS** is a comprehensive export documentation management system designed for agricultural export companies. It manages:
+The **Raabit Trade EDMS** is a comprehensive export documentation management system designed for agricultural export companies. It manages:
 
 - Master Data (Customers, Products, Suppliers, Ports, etc.)
 - Document Generation (PDF/Excel)
@@ -49,8 +49,8 @@ The **Almanara EDMS** is a comprehensive export documentation management system 
 
 ## License
 
-Proprietary - Almanara Agricultural Crops
+Proprietary - Raabit Trade
 
 ---
 
-© 2026 Almanara Agricultural Crops. All rights reserved.
+© 2026 Raabit Trade. All rights reserved.
