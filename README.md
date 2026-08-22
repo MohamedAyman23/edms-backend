@@ -49,8 +49,8 @@ The **Almanara EDMS** is a comprehensive export documentation management system 
 
 ## License
 
-Proprietary - Almanara Agricultural Crops
+Proprietary - Raabit Platform
 
 ---
 
-© 2026 Almanara Agricultural Crops. All rights reserved.
+© 2026 Raabit Platform. All rights reserved.
