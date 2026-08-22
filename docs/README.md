@@ -1,4 +1,4 @@
-# Almanara EDMS Documentation
+# EDMS Documentation
 
 Welcome to the **Almanara Export Documentation Management System (EDMS)** documentation.
 
