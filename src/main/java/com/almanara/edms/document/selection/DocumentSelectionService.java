@@ -1,5 +1,13 @@
 package com.almanara.edms.document.selection;
 
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -12,15 +20,9 @@ import com.almanara.edms.document.selection.dto.DocumentSelectionRequest;
 import com.almanara.edms.document.selection.dto.DocumentSelectionResponse;
 import com.almanara.edms.document.selection.dto.DocumentSelectionsByDocumentResponse;
 import com.almanara.edms.document.selection.entity.DocumentSelection;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -66,8 +68,10 @@ public class DocumentSelectionService
     }
 
     // ==================== REFERENCE GUARD ====================
-    // DocumentSelection is a child of GeneratedDocument – it shouldn't be deleted independently
-    // without also handling the parent. We keep this as false because deletion is handled
+    // DocumentSelection is a child of GeneratedDocument – it shouldn't be deleted
+    // independently
+    // without also handling the parent. We keep this as false because deletion is
+    // handled
     // via the parent document or bulk deletion by document ID.
     @Override
     protected boolean isReferencedElsewhere(UUID id) {
@@ -114,6 +118,9 @@ public class DocumentSelectionService
         List<DocumentSelection> selections = requests.stream()
                 .map(request -> {
                     DocumentSelection selection = mapper.toEntity(request);
+                    // generatedDocument is intentionally left unmapped by the mapper —
+                    // use the already-loaded managed entity for this batch rather than
+                    // hitting the repository again per selection.
                     selection.setGeneratedDocument(document);
                     return selection;
                 })
@@ -159,6 +166,13 @@ public class DocumentSelectionService
         }
 
         DocumentSelection entity = mapper.toEntity(request);
+
+        // generatedDocument is intentionally left unmapped by the mapper (see
+        // DocumentSelectionMapper). Resolve it here via a managed reference
+        // rather than a transient stub, so Hibernate treats it as an existing
+        // association instead of something it needs to insert/version-check.
+        entity.setGeneratedDocument(generatedDocumentRepository.getReferenceById(request.generatedDocumentId()));
+
         DocumentSelection saved = repository.save(entity);
 
         // Audit is handled by AuditAspect
@@ -178,6 +192,11 @@ public class DocumentSelectionService
         }
 
         mapper.updateEntityFromRequest(request, existing);
+
+        // Same reasoning as create() above — resolve the association via a
+        // managed reference instead of relying on the mapper for it.
+        existing.setGeneratedDocument(generatedDocumentRepository.getReferenceById(request.generatedDocumentId()));
+
         DocumentSelection saved = repository.save(existing);
 
         // Audit is handled by AuditAspect
@@ -191,7 +210,6 @@ public class DocumentSelectionService
         super.delete(id);
         log.info("Document selection soft-deleted successfully: {}", id);
     }
-
 
     // ==================== QUERY METHODS ====================
 

@@ -1,16 +1,13 @@
 package com.almanara.edms.document.selection;
 
+import org.mapstruct.Mapper;
+import org.mapstruct.Mapping;
+import org.mapstruct.MappingTarget;
+
 import com.almanara.edms.common.dto.EntityMapper;
 import com.almanara.edms.document.selection.dto.DocumentSelectionRequest;
 import com.almanara.edms.document.selection.dto.DocumentSelectionResponse;
 import com.almanara.edms.document.selection.entity.DocumentSelection;
-import com.almanara.edms.document.generated.entity.GeneratedDocument;
-import org.mapstruct.Mapper;
-import org.mapstruct.Mapping;
-import org.mapstruct.MappingTarget;
-import org.mapstruct.Named;
-
-import java.util.UUID;
 
 @Mapper(componentModel = "spring")
 public interface DocumentSelectionMapper extends EntityMapper<DocumentSelection, DocumentSelectionResponse, DocumentSelectionRequest> {
@@ -27,7 +24,14 @@ public interface DocumentSelectionMapper extends EntityMapper<DocumentSelection,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
-    @Mapping(target = "generatedDocument", source = "generatedDocumentId", qualifiedByName = "toGeneratedDocument")
+    // generatedDocument is intentionally NOT mapped here. Building a transient
+    // GeneratedDocument stub (new GeneratedDocument() + setId()) causes Hibernate
+    // to throw PropertyValueException ("uninitialized version value") because the
+    // stub has an assigned id but no version and isn't managed by the persistence
+    // context. Resolving the association is the service's job: DocumentSelectionService
+    // sets it via generatedDocumentRepository.getReferenceById(), which returns a
+    // proper managed proxy.
+    @Mapping(target = "generatedDocument", ignore = true)
     DocumentSelection toEntity(DocumentSelectionRequest request);
 
     @Override
@@ -38,14 +42,8 @@ public interface DocumentSelectionMapper extends EntityMapper<DocumentSelection,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
-    @Mapping(target = "generatedDocument", source = "generatedDocumentId", qualifiedByName = "toGeneratedDocument")
+    // Same reasoning as toEntity above — generatedDocument is resolved and set
+    // explicitly in DocumentSelectionService, not here.
+    @Mapping(target = "generatedDocument", ignore = true)
     void updateEntityFromRequest(DocumentSelectionRequest request, @MappingTarget DocumentSelection entity);
-
-    @Named("toGeneratedDocument")
-    default GeneratedDocument toGeneratedDocument(UUID id) {
-        if (id == null) return null;
-        GeneratedDocument doc = new GeneratedDocument();
-        doc.setId(id);
-        return doc;
-    }
 }

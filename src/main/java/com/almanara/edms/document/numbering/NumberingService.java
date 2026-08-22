@@ -1,18 +1,29 @@
 package com.almanara.edms.document.numbering;
 
-import com.almanara.edms.audit.service.AuditLogService;
-import com.almanara.edms.common.exception.ResourceNotFoundException;
-import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
-import com.almanara.edms.document.type.DocumentTypeRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import java.time.Year;
+import java.util.List;
+import java.util.UUID;
+
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Year;
+import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.dto.PageResponse;
+import com.almanara.edms.common.exception.DuplicateResourceException;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
+import com.almanara.edms.document.numbering.dto.NumberingConfigurationRequest;
+import com.almanara.edms.document.numbering.dto.NumberingConfigurationResponse;
+import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
+import com.almanara.edms.document.type.DocumentTypeRepository;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
@@ -20,48 +31,40 @@ import java.time.Year;
 public class NumberingService {
 
     private final NumberingConfigurationRepository configurationRepository;
+    private final NumberingConfigurationMapper configurationMapper;
     private final AuditLogService auditLogService;
     private final DocumentTypeRepository documentTypeRepository;
 
-    /**
-     * Generates the next document number.
-     * Uses retry for optimistic lock failures.
-     */
+    // ==================== EXISTING METHOD ====================
+
     @Transactional
     @Retryable(retryFor = { OptimisticLockingFailureException.class }, maxAttempts = 3, backoff = @Backoff(delay = 50))
     public String generateNextNumber(String documentTypeCode) {
         log.debug("Generating next number for document type: {}", documentTypeCode);
 
-        // 1. Validate document type exists
         if (!documentTypeRepository.existsByCode(documentTypeCode)) {
             throw new ResourceNotFoundException("Document type not found: " + documentTypeCode);
         }
 
-        // 2. Fetch configuration
         NumberingConfiguration config = configurationRepository.findByDocumentTypeCode(documentTypeCode)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Numbering configuration not found for document type: " + documentTypeCode));
 
-        // 3. Calculate year if reset policy is YEARLY
         Integer year = null;
         if (config.getResetPolicy() == NumberingConfiguration.ResetPolicy.YEARLY) {
             year = Year.now().getValue();
         }
 
-        // 4. Increment sequence atomically
         int updated = configurationRepository.incrementSequence(config.getId());
         if (updated != 1) {
             throw new RuntimeException("Failed to increment sequence for configuration: " + config.getId());
         }
 
-        // 5. Refresh entity
         NumberingConfiguration updatedConfig = configurationRepository.findById(config.getId())
                 .orElseThrow(() -> new RuntimeException("Configuration disappeared after update?"));
 
-        // 6. Generate number
         String generatedNumber = updatedConfig.generateNumber(year);
 
-        // 7. Audit log
         try {
             auditLogService.logAction(
                     "Numbering",
@@ -74,7 +77,135 @@ public class NumberingService {
         }
 
         log.info("Generated document number: {} for type: {}", generatedNumber, documentTypeCode);
-
         return generatedNumber;
+    }
+
+    // ==================== NEW: CRUD METHODS ====================
+
+    private void validateDocumentTypeExists(UUID documentTypeId) {
+        if (!documentTypeRepository.existsById(documentTypeId)) {
+            throw new ResourceNotFoundException("Document type not found: " + documentTypeId);
+        }
+    }
+
+    private void validateDocumentTypeUniqueness(UUID documentTypeId, UUID excludeId) {
+        if (excludeId == null) {
+            if (configurationRepository.existsByDocumentTypeId(documentTypeId)) {
+                throw new DuplicateResourceException("Numbering configuration already exists for this document type");
+            }
+        } else {
+            configurationRepository.findByDocumentTypeId(documentTypeId)
+                    .filter(config -> !config.getId().equals(excludeId))
+                    .ifPresent(existing -> {
+                        throw new DuplicateResourceException("Numbering configuration already exists for this document type");
+                    });
+        }
+    }
+
+    @Transactional
+    public NumberingConfigurationResponse createConfiguration(NumberingConfigurationRequest request) {
+        log.debug("Creating numbering configuration for document type: {}", request.documentTypeId());
+
+        validateDocumentTypeExists(request.documentTypeId());
+        validateDocumentTypeUniqueness(request.documentTypeId(), null);
+
+        NumberingConfiguration entity = configurationMapper.toEntity(request);
+
+        // documentType is intentionally left unmapped by the mapper (see
+        // NumberingConfigurationMapper). Resolve it here via a managed
+        // reference rather than a transient stub, so Hibernate treats it
+        // as an existing association instead of something it needs to
+        // insert/version-check.
+        entity.setDocumentType(documentTypeRepository.getReferenceById(request.documentTypeId()));
+
+        entity.setCurrentSequence(0L);
+
+        if (request.sequenceStart() != null) {
+            entity.setSequenceStart(request.sequenceStart());
+        }
+
+        NumberingConfiguration saved = configurationRepository.save(entity);
+        log.info("Numbering configuration created for document type: {}", saved.getDocumentType().getCode());
+
+        return configurationMapper.toResponse(saved);
+    }
+
+    @Transactional
+    public NumberingConfigurationResponse updateConfiguration(UUID id, NumberingConfigurationRequest request) {
+        log.debug("Updating numbering configuration: {}", id);
+
+        NumberingConfiguration existing = configurationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
+
+        validateDocumentTypeExists(request.documentTypeId());
+
+        if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
+            validateDocumentTypeUniqueness(request.documentTypeId(), id);
+            // Only re-resolve the association when it actually changes —
+            // same managed-reference approach as createConfiguration.
+            existing.setDocumentType(documentTypeRepository.getReferenceById(request.documentTypeId()));
+        }
+
+        configurationMapper.updateEntityFromRequest(request, existing);
+        NumberingConfiguration saved = configurationRepository.save(existing);
+        log.info("Numbering configuration updated for document type: {}", saved.getDocumentType().getCode());
+
+        return configurationMapper.toResponse(saved);
+    }
+
+    @Transactional
+    public void deleteConfiguration(UUID id) {
+        log.debug("Soft-deleting numbering configuration: {}", id);
+        NumberingConfiguration config = configurationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
+        config.setActive(false);
+        configurationRepository.save(config);
+        log.info("Numbering configuration soft-deleted for document type: {}", config.getDocumentType().getCode());
+    }
+
+    @Transactional
+    public void purgeConfiguration(UUID id) {
+        log.debug("Purging numbering configuration: {}", id);
+        NumberingConfiguration config = configurationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
+        configurationRepository.delete(config);
+        log.info("Numbering configuration purged for document type: {}", config.getDocumentType().getCode());
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<NumberingConfigurationResponse> findAllConfigurations(
+            List<String> filters, String search, Pageable pageable) {
+        // Build specification from filters (simplified – you can expand as needed)
+        Specification<NumberingConfiguration> spec = (root, query, cb) -> {
+            // Default: filter active = true
+            return cb.isTrue(root.get("active"));
+        };
+        Page<NumberingConfiguration> page = configurationRepository.findAll(spec, pageable);
+        return PageResponse.from(page.map(configurationMapper::toResponse));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<NumberingConfigurationResponse> findAllDeletedConfigurations(
+            List<String> filters, String search, Pageable pageable) {
+        Specification<NumberingConfiguration> spec = (root, query, cb) -> {
+            return cb.isFalse(root.get("active"));
+        };
+        Page<NumberingConfiguration> page = configurationRepository.findAll(spec, pageable);
+        return PageResponse.from(page.map(configurationMapper::toResponse));
+    }
+
+    @Transactional(readOnly = true)
+    public NumberingConfigurationResponse findConfigurationById(UUID id) {
+        NumberingConfiguration config = configurationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
+        return configurationMapper.toResponse(config);
+    }
+
+    @Transactional(readOnly = true)
+    public NumberingConfigurationResponse findConfigurationByDocumentTypeCode(String documentTypeCode) {
+        NumberingConfiguration config = configurationRepository.findByDocumentTypeCode(documentTypeCode)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Numbering configuration not found for document type: " + documentTypeCode));
+        return configurationMapper.toResponse(config);
     }
 }

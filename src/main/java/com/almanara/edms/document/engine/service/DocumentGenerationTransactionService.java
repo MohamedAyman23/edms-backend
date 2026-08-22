@@ -29,24 +29,6 @@ import com.almanara.edms.file.dto.FileUploadResponse;
 
 import lombok.RequiredArgsConstructor;
 
-/**
- * Owns every DB-transactional step of document generation. Kept as a
- * separate bean from DocumentEngineService (not private methods on it) for
- * two reasons:
- *
- * 1. @Transactional self-invocation: DocumentEngineService.generateDocument()
- * is called from its own @Async method via `this.generateDocument(...)` —
- * a same-class call that bypasses Spring's transaction proxy entirely.
- * Only calls that cross a bean boundary go through the proxy, so the
- * transactional work has to live on a different bean.
- *
- * 2. LazyInitializationException: GeneratedDocument.documentType is a LAZY
- * association, and spring.jpa.open-in-view=false — there is no session
- * to fall back on outside a transaction. Every access of
- * doc.getDocumentType() must happen while a transaction from THIS class
- * is still open; DocumentEngineService itself only ever sees plain
- * values already extracted into RenderedDocument / GeneratedDocumentResponse.
- */
 @Service
 @RequiredArgsConstructor
 public class DocumentGenerationTransactionService {
@@ -58,23 +40,16 @@ public class DocumentGenerationTransactionService {
         @Qualifier("stringTemplateEngine")
         private final TemplateEngine templateEngine;
 
-        /**
-         * Loads the document, its selections, and (for PDF only) its template;
-         * fetches all selected table data; renders HTML for PDF. Everything
-         * that needs the DB or the lazy documentType association happens here,
-         * inside one read-only transaction.
-         *
-         * Deliberately does NOT generate PDF/Excel bytes or upload anything —
-         * those are slow (CPU/network) and must not hold a DB connection open.
-         */
         @Transactional(readOnly = true)
         public RenderedDocument loadAndRender(UUID documentId, DocumentFormat format) {
                 GeneratedDocument doc = generatedDocumentRepository.findById(documentId)
                                 .orElseThrow(() -> new DocumentNotFoundException(documentId));
 
-                if (doc.getStatus() != GeneratedDocument.DocumentStatus.DRAFT) {
+                // Allow both DRAFT and PROCESSING
+                if (doc.getStatus() != GeneratedDocument.DocumentStatus.DRAFT &&
+                    doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
                         throw new DocumentGenerationException(
-                                        "Document generation only allowed for DRAFT documents. Current status: "
+                                        "Document generation only allowed for DRAFT or PROCESSING documents. Current status: "
                                                         + doc.getStatus());
                 }
 
@@ -103,9 +78,6 @@ public class DocumentGenerationTransactionService {
                                                 "No entity class found for registered table: "
                                                                 + selection.getTableName());
                         }
-                        // fetchData() re-validates that fieldNames are plain columns,
-                        // not relations — defense in depth even for selections that
-                        // predate that check being added at save-time.
                         List<Map<String, Object>> rows = dataFetcherService.fetchData(
                                         entityClass,
                                         selection.getRowIds(),
@@ -125,10 +97,6 @@ public class DocumentGenerationTransactionService {
                                 Map.of("generatedBy", "system"),
                                 tableDataList);
 
-                // Only PDF needs the rendered template — Excel is built directly
-                // from `context`. Requiring a template for Excel output too was a
-                // pre-existing bug: a document type with no configured template
-                // couldn't generate Excel even though Excel never used it.
                 String html = null;
                 if (format == DocumentFormat.PDF) {
                         DocumentTemplate template = documentTemplateRepository.findByDocumentTypeCode(documentTypeCode)
@@ -143,11 +111,6 @@ public class DocumentGenerationTransactionService {
                 return new RenderedDocument(documentId, documentTypeCode, context, html);
         }
 
-        /**
-         * Persists the result of a document generation run. The only
-         * DB-transactional step that happens after the slow rendering/upload
-         * work in DocumentEngineService.
-         */
         @Transactional
         public GeneratedDocumentResponse persistGeneratedFile(
                         UUID documentId,

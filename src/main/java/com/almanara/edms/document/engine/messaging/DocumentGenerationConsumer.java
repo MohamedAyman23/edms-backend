@@ -31,7 +31,7 @@ public class DocumentGenerationConsumer {
     @RabbitListener(queues = RabbitMQConfig.DOC_QUEUE, containerFactory = "documentGenerationContainerFactory")
     public void process(@Payload DocumentGenerationMessage message,
             @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag,
-            Channel channel) throws IOException {
+            Channel channel) {
 
         UUID docId = message.documentId();
         String format = message.format();
@@ -43,7 +43,7 @@ public class DocumentGenerationConsumer {
 
             if (doc.getStatus() == GeneratedDocument.DocumentStatus.COMPLETED) {
                 log.info("Document {} already COMPLETED. Ignoring duplicate.", docId);
-                channel.basicAck(deliveryTag, false);
+                safeAck(channel, deliveryTag);
                 return;
             }
 
@@ -52,33 +52,59 @@ public class DocumentGenerationConsumer {
                     && fileStorageService.fileExists(doc.getStorageKey())) {
                 log.warn("Document {} is PROCESSING but file exists in R2. Fixing DB.", docId);
                 generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.COMPLETED, "system");
-                channel.basicAck(deliveryTag, false);
+                safeAck(channel, deliveryTag);
                 return;
             }
 
             if (doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
                 log.warn("Document {} status is {}, not PROCESSING. Ignoring.", docId, doc.getStatus());
-                channel.basicAck(deliveryTag, false);
+                safeAck(channel, deliveryTag);
                 return;
             }
 
-            // Permanent failure detection (optional)
+            // Permanent failure detection
             try {
                 documentEngineService.validateBeforeGeneration(docId, format);
             } catch (IllegalArgumentException e) {
                 throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
             }
 
+            // Generate
             documentEngineService.generateDocument(docId, format);
-            channel.basicAck(deliveryTag, false);
+            safeAck(channel, deliveryTag);
             log.info("Generation SUCCEEDED for: {}", docId);
 
         } catch (PermanentFailureException e) {
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
-            channel.basicNack(deliveryTag, false, false);
-        } catch (IOException | RuntimeException e) {
-            log.error("Transient failure for {}: {}", docId, e.getMessage());
+            safeNack(channel, deliveryTag, false);
+        } catch (Exception e) {
+            log.error("Transient failure for {}: {}", docId, e.getMessage(), e);
+            // Re-throw the exception so the container can retry (the retry interceptor will handle it)
             throw new RuntimeException(e);
+        }
+    }
+
+    private void safeAck(Channel channel, long deliveryTag) {
+        try {
+            if (channel.isOpen()) {
+                channel.basicAck(deliveryTag, false);
+            } else {
+                log.warn("Channel closed, cannot ack delivery tag {}", deliveryTag);
+            }
+        } catch (IOException e) {
+            log.warn("Failed to ack delivery tag {}: {}", deliveryTag, e.getMessage());
+        }
+    }
+
+    private void safeNack(Channel channel, long deliveryTag, boolean requeue) {
+        try {
+            if (channel.isOpen()) {
+                channel.basicNack(deliveryTag, false, requeue);
+            } else {
+                log.warn("Channel closed, cannot nack delivery tag {}", deliveryTag);
+            }
+        } catch (IOException e) {
+            log.warn("Failed to nack delivery tag {}: {}", deliveryTag, e.getMessage());
         }
     }
 }

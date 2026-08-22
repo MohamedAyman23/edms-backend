@@ -28,7 +28,8 @@ public class DocumentEngineService {
     private final FileStorageService fileStorageService;
     private final GeneratedDocumentService generatedDocumentService;
     private final DocumentTemplateRepository documentTemplateRepository;
-    private final DocumentSelectionRepository documentSelectionRepository; // for checking if selections exist before generation
+    private final DocumentSelectionRepository documentSelectionRepository; // for checking if selections exist before
+                                                                           // generation
 
     public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue) {
         DocumentFormat format = DocumentFormat.fromString(formatValue);

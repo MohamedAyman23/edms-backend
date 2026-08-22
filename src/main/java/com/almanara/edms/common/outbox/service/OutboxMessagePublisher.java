@@ -11,6 +11,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.config.RabbitMQConfig;
 import com.almanara.edms.common.outbox.entity.OutboxMessage;
 import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
@@ -34,24 +35,27 @@ public class OutboxMessagePublisher {
     @Transactional
     public void saveOutboxMessage(UUID aggregateId, String type, DocumentGenerationMessage payload) {
         try {
+            // Step 1: Create and save a placeholder row to get the generated ID
             OutboxMessage message = new OutboxMessage();
             message.setAggregateId(aggregateId);
             message.setType(type);
+            message.setPayload("{}");
+            message.setStatus(OutboxMessage.Status.PENDING);
+            message.setAttempts(0);
 
-            // Save first so the row (and its generated id) exists, then embed
-            // that real outboxId in the serialized payload — previously this
-            // serialized 'payload' (with outboxId always null) before the row
-            // existed, so the DLQ listener could never actually rely on it.
             OutboxMessage saved = outboxRepository.save(message);
 
+            // Step 2: Build the real payload with the saved outboxId
             DocumentGenerationMessage payloadWithOutboxId = new DocumentGenerationMessage(
                     payload.messageId(),
                     saved.getId(),
                     payload.documentId(),
                     payload.format(),
-                    payload.userId());
+                    payload.userId()
+            );
 
             String json = jsonMapper.writeValueAsString(payloadWithOutboxId);
+
             saved.setPayload(json);
             outboxRepository.save(saved);
 
@@ -61,11 +65,6 @@ public class OutboxMessagePublisher {
         }
     }
 
-    /**
-     * Runs on every application instance. Safe to do so because
-     * findAndLockPendingMessages() uses FOR UPDATE SKIP LOCKED — concurrent
-     * instances partition the pending set instead of racing on the same rows.
-     */
     @Scheduled(fixedDelay = 5000)
     @Transactional
     public void publishPendingMessages() {
@@ -83,9 +82,10 @@ public class OutboxMessagePublisher {
                 DocumentGenerationMessage payload = jsonMapper.readValue(
                         message.getPayload(), DocumentGenerationMessage.class);
 
+                // Use constants from RabbitMQConfig
                 rabbitTemplate.convertAndSend(
-                        "edms.document.generate.exchange",
-                        "edms.document.generate.routing.key",
+                        RabbitMQConfig.DOC_EXCHANGE,
+                        RabbitMQConfig.DOC_ROUTING_KEY,
                         payload,
                         rabbitMessage -> {
                             rabbitMessage.getMessageProperties().setCorrelationId(UUID.randomUUID().toString());
@@ -103,16 +103,6 @@ public class OutboxMessagePublisher {
         }
     }
 
-    /**
-     * Gives FAILED messages another chance. Bounded to messages under
-     * MAX_OUTBOX_ATTEMPTS and older than 1 hour — avoids immediately
-     * re-fighting a still-ongoing outage (e.g. RabbitMQ down for 10
-     * minutes shouldn't trigger a retry storm the instant it recovers;
-     * publishPendingMessages() already retries every 5s for anything
-     * newly PENDING). Messages that exceed the attempt ceiling stay
-     * FAILED permanently — surfaced for manual investigation or alerting,
-     * same as the DLQ listener.
-     */
     @Scheduled(fixedDelay = 600000) // 10 minutes
     @Transactional
     public void retryFailedMessages() {
@@ -123,12 +113,6 @@ public class OutboxMessagePublisher {
         }
     }
 
-    /**
-     * Keeps outbox_messages small indefinitely. Without this the table (and
-     * the partial index backing findAndLockPendingMessages) grows forever,
-     * which is what actually degrades poll performance over time — not the
-     * 5s interval itself.
-     */
     @Scheduled(cron = "0 0 3 * * *") // daily at 3am
     @Transactional
     public void purgeSentMessages() {

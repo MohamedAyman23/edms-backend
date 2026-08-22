@@ -1,5 +1,11 @@
 package com.almanara.edms.document.template;
 
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -8,13 +14,10 @@ import com.almanara.edms.document.template.dto.DocumentTemplateRequest;
 import com.almanara.edms.document.template.dto.DocumentTemplateResponse;
 import com.almanara.edms.document.template.entity.DocumentTemplate;
 import com.almanara.edms.document.type.DocumentTypeRepository;
+import com.almanara.edms.document.type.entity.DocumentType;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.Set;
-import java.util.UUID;
 
 @Slf4j
 @Service
@@ -59,19 +62,12 @@ public class DocumentTemplateService
         }
 
         // ==================== REFERENCE GUARD ====================
-        // No direct references from other entities at this time.
         @Override
         protected boolean isReferencedElsewhere(UUID id) {
                 return false;
         }
 
-        // ==================== UNIQUENESS VALIDATION (active‑only) ====================
-
-        private void validateDocumentType(UUID documentTypeId) {
-                if (!documentTypeRepository.existsById(documentTypeId)) {
-                        throw new ResourceNotFoundException("Document type not found: " + documentTypeId);
-                }
-        }
+        // ==================== UNIQUENESS VALIDATION ====================
 
         private void validateTemplateNameUniqueness(String name, UUID documentTypeId, UUID excludeId) {
                 if (name == null || name.isBlank() || documentTypeId == null)
@@ -95,14 +91,22 @@ public class DocumentTemplateService
         public DocumentTemplateResponse create(DocumentTemplateRequest request) {
                 log.debug("Creating document template: {}", request.name());
 
-                validateDocumentType(request.documentTypeId());
+                // 1. Validate document type exists and fetch managed entity
+                DocumentType documentType = documentTypeRepository.findById(request.documentTypeId())
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Document type not found: " + request.documentTypeId()));
+
+                // 2. Validate template name uniqueness (active only)
                 validateTemplateNameUniqueness(request.name(), request.documentTypeId(), null);
 
+                // 3. Map request to entity (documentType is ignored)
                 DocumentTemplate entity = mapper.toEntity(request);
+                entity.setDocumentType(documentType); // <-- SET MANAGED ENTITY
                 entity.setTemplateVersion("1.0");
+
+                // 4. Save
                 DocumentTemplate saved = repository.save(entity);
 
-                // Audit is handled by AuditAspect
                 log.info("Document template created: {} ({})", saved.getName(), saved.getId());
                 return mapper.toResponse(saved);
         }
@@ -115,27 +119,33 @@ public class DocumentTemplateService
                 log.debug("Updating document template: {}", id);
 
                 DocumentTemplate existing = getOrThrow(id);
+
+                // 1. Validate document type exists and fetch managed entity
+                DocumentType documentType = documentTypeRepository.findById(request.documentTypeId())
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Document type not found: " + request.documentTypeId()));
+
+                // 2. If document type changed, validate uniqueness for the new type
                 UUID currentDocTypeId = existing.getDocumentType().getId();
                 UUID requestedDocTypeId = request.documentTypeId();
-
                 if (!requestedDocTypeId.equals(currentDocTypeId)) {
-                        validateDocumentType(requestedDocTypeId);
+                        // Validate uniqueness for the new type (excluding current template)
+                        validateTemplateNameUniqueness(request.name(), requestedDocTypeId, id);
                 }
 
-                validateTemplateNameUniqueness(request.name(), requestedDocTypeId, id);
-
+                // 3. Map request to existing entity (documentType is ignored)
                 mapper.updateEntityFromRequest(request, existing);
+                existing.setDocumentType(documentType); // <-- SET MANAGED ENTITY
                 existing.setTemplateVersion(bumpVersion(existing.getTemplateVersion()));
 
+                // 4. Save
                 DocumentTemplate saved = repository.save(existing);
 
-                // Audit is handled by AuditAspect
                 log.info("Document template updated: {} (version {})", saved.getName(), saved.getTemplateVersion());
                 return mapper.toResponse(saved);
         }
 
-        // ==================== DELETE (uses base implementation with reference guard)
-        // ====================
+        // ==================== DELETE ====================
 
         @Override
         @Transactional
@@ -145,7 +155,6 @@ public class DocumentTemplateService
                 super.delete(id);
                 log.info("Document template soft-deleted successfully: {}", template.getName());
         }
-
 
         // ==================== VERSIONING ====================
 

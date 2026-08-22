@@ -1,16 +1,14 @@
 package com.almanara.edms.document.numbering;
 
-import com.almanara.edms.common.dto.EntityMapper;
-import com.almanara.edms.document.numbering.dto.NumberingConfigurationRequest;
-import com.almanara.edms.document.numbering.dto.NumberingConfigurationResponse;
-import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
-import com.almanara.edms.document.type.entity.DocumentType;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.Named;
 
-import java.util.UUID;
+import com.almanara.edms.common.dto.EntityMapper;
+import com.almanara.edms.document.numbering.dto.NumberingConfigurationRequest;
+import com.almanara.edms.document.numbering.dto.NumberingConfigurationResponse;
+import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
 
 @Mapper(componentModel = "spring")
 public interface NumberingConfigurationMapper extends EntityMapper<NumberingConfiguration, NumberingConfigurationResponse, NumberingConfigurationRequest> {
@@ -28,8 +26,15 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
-    @Mapping(target = "documentType", source = "documentTypeId", qualifiedByName = "toDocumentType")
     @Mapping(target = "currentSequence", ignore = true)
+    // documentType is intentionally NOT mapped here. Building a transient
+    // DocumentType stub (new DocumentType() + setId()) causes Hibernate to
+    // throw PropertyValueException ("uninitialized version value") because
+    // the stub has an assigned id but no version and isn't managed by the
+    // persistence context. Resolving the association is the service's job:
+    // NumberingService sets it via documentTypeRepository.getReferenceById(),
+    // which returns a proper managed proxy.
+    @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy")
     NumberingConfiguration toEntity(NumberingConfigurationRequest request);
 
@@ -41,18 +46,12 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
-    @Mapping(target = "documentType", source = "documentTypeId", qualifiedByName = "toDocumentType")
     @Mapping(target = "currentSequence", ignore = true)
+    // Same reasoning as toEntity above — documentType is resolved and set
+    // explicitly in NumberingService, not here.
+    @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy")
     void updateEntityFromRequest(NumberingConfigurationRequest request, @MappingTarget NumberingConfiguration entity);
-
-    @Named("toDocumentType")
-    default DocumentType toDocumentType(UUID id) {
-        if (id == null) return null;
-        DocumentType dt = new DocumentType();
-        dt.setId(id);
-        return dt;
-    }
 
     @Named("toResetPolicy")
     default NumberingConfiguration.ResetPolicy toResetPolicy(String value) {

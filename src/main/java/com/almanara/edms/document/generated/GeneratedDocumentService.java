@@ -1,5 +1,11 @@
 package com.almanara.edms.document.generated;
 
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidStateTransitionException;
@@ -14,25 +20,32 @@ import com.almanara.edms.document.type.DocumentTypeRepository;
 import com.almanara.edms.document.type.entity.DocumentType;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.Set;
-import java.util.UUID;
 
 /**
  * Service for managing GeneratedDocument entities.
  * Audit logging is handled centrally by AuditAspect for CRUD operations.
- * Business events (changeStatus, regenerate, updateStatus) keep manual audit calls.
+ * Business events (changeStatus, regenerate, updateStatus) keep manual audit
+ * calls.
  *
- * <p>Key design decisions:
+ * <p>
+ * Key design decisions:
  * <ul>
- *   <li><b>Document Number:</b> auto‑generated via NumberingService, unique across ALL records.</li>
- *   <li><b>Number generation:</b> happens AFTER validation (document type exists, etc.)</li>
- *   <li><b>Reference guard:</b> no active references from other entities (child DocumentSelection is soft‑deleted with parent).</li>
- *   <li><b>Status transitions:</b> validated via state machine.</li>
+ * <li><b>Document Number:</b> auto‑generated via NumberingService, unique
+ * across ALL records.</li>
+ * <li><b>Number generation:</b> happens AFTER validation (document type exists,
+ * etc.)</li>
+ * <li><b>Document Type:</b> immutable after creation, same as documentNumber –
+ * the number is
+ * generated from the document type's own numbering sequence, so the two are
+ * permanently
+ * linked. update() rejects any request that tries to change
+ * documentTypeId.</li>
+ * <li><b>Reference guard:</b> no active references from other entities (child
+ * DocumentSelection is soft‑deleted with parent).</li>
+ * <li><b>Status transitions:</b> validated via state machine.</li>
  * </ul>
  */
 @Slf4j
@@ -88,7 +101,8 @@ public class GeneratedDocumentService
     }
 
     // ==================== REFERENCE GUARD ====================
-    // DocumentSelection is a child – it is automatically soft‑deleted when the parent is deleted.
+    // DocumentSelection is a child – it is automatically soft‑deleted when the
+    // parent is deleted.
     // No other entity references GeneratedDocument.
     @Override
     protected boolean isReferencedElsewhere(UUID id) {
@@ -105,7 +119,8 @@ public class GeneratedDocumentService
 
     private void validateStatusTransition(GeneratedDocument.DocumentStatus current,
             GeneratedDocument.DocumentStatus target) {
-        if (current == target) return;
+        if (current == target)
+            return;
 
         switch (current) {
             case DRAFT -> {
@@ -156,7 +171,8 @@ public class GeneratedDocumentService
 
     /**
      * Generates a document number for the given document type.
-     * This method is called ONLY after the document type has been validated to exist.
+     * This method is called ONLY after the document type has been validated to
+     * exist.
      */
     private String generateDocumentNumber(DocumentType documentType) {
         return numberingService.generateNextNumber(documentType.getCode());
@@ -171,7 +187,8 @@ public class GeneratedDocumentService
 
         // 1. Validate that the document type exists (throws if not found)
         DocumentType documentType = documentTypeRepository.findById(request.documentTypeId())
-                .orElseThrow(() -> new ResourceNotFoundException("Document type not found: " + request.documentTypeId()));
+                .orElseThrow(
+                        () -> new ResourceNotFoundException("Document type not found: " + request.documentTypeId()));
 
         // 2. Determine document number – generate if not provided
         String documentNumber = request.documentNumber();
@@ -185,10 +202,12 @@ public class GeneratedDocumentService
             throw new DuplicateResourceException("Document number already exists: " + documentNumber);
         }
 
-        // 4. Build entity
+        // 4. Build entity. documentType is intentionally left unmapped by
+        // GeneratedDocumentMapper — set it here from the already-loaded,
+        // already-validated entity rather than a transient stub.
         GeneratedDocument doc = mapper.toEntity(request);
         doc.setDocumentNumber(documentNumber);
-        doc.setDocumentType(documentType); // set the fetched type to avoid lazy loading later
+        doc.setDocumentType(documentType);
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
 
         if (request.fileName() == null || request.fileName().isBlank()) {
@@ -222,8 +241,23 @@ public class GeneratedDocumentService
             throw new IllegalStateException("Cannot update document with status: " + existing.getStatus());
         }
 
+        // documentType cannot be changed after creation: documentNumber is
+        // generated from the document type's own numbering sequence, so
+        // reassigning the type without regenerating the number would leave
+        // the number pointing at the wrong type's sequence. Reject loudly
+        // rather than silently ignoring the field.
+        if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
+            throw new IllegalArgumentException(
+                    "Document type cannot be changed after creation. Current: "
+                            + existing.getDocumentType().getId() + ", requested: " + request.documentTypeId());
+        }
+
         // documentNumber cannot be changed (it's the immutable identifier)
-        // Only metadata fields (fileName, mimeType, etc.) can be updated via this endpoint.
+        // Only metadata fields (fileName, mimeType, etc.) can be updated via this
+        // endpoint.
+        // documentType is intentionally left unmapped by the mapper (see
+        // validation above and GeneratedDocumentMapper) — existing already
+        // holds the correct, unchanged, managed reference.
         mapper.updateEntityFromRequest(request, existing);
         GeneratedDocument saved = repository.save(existing);
         log.info("Generated document updated: {}", saved.getDocumentNumber());
