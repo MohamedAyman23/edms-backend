@@ -1,6 +1,8 @@
 # EDMS Documentation
 
-Welcome to the **Almanara Export Documentation Management System (EDMS)** documentation.
+Welcome to the **Raabit Export Documentation Management System (EDMS)** documentation.
+📖 **Full project documentation is hosted here:**  
+👉 [https://mohamedayman23.github.io/edms-backend/](https://mohamedayman23.github.io/edms-backend/)
 
 ## Table of Contents
 
@@ -22,7 +24,7 @@ Welcome to the **Almanara Export Documentation Management System (EDMS)** docume
 
 ## Project Overview
 
-The **Almanara EDMS** is a comprehensive export documentation management system designed for agricultural export companies. It manages:
+The **Raabit EDMS** is a comprehensive export documentation management system designed for agricultural export companies. It manages:
 
 - Master Data (Customers, Products, Suppliers, Ports, etc.)
 - Document Generation (PDF/Excel)
