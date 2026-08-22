@@ -1,15 +1,5 @@
 package com.almanara.edms.security.controller;
 
-import com.almanara.edms.security.dto.AuthResponse;
-import com.almanara.edms.security.dto.ForgotPasswordRequest;
-import com.almanara.edms.security.dto.LoginRequest;
-import com.almanara.edms.security.dto.RegisterRequest;
-import com.almanara.edms.security.dto.ResetPasswordRequest;
-import com.almanara.edms.security.service.AuthService;
-import com.almanara.edms.security.service.PasswordResetService;
-import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,6 +8,17 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+
+import com.almanara.edms.security.dto.AuthResponse;
+import com.almanara.edms.security.dto.ForgotPasswordRequest;
+import com.almanara.edms.security.dto.LoginRequest;
+import com.almanara.edms.security.dto.RegisterRequest;
+import com.almanara.edms.security.dto.ResetPasswordRequest;
+import com.almanara.edms.security.service.AuthService;
+import com.almanara.edms.security.service.PasswordResetService;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping("/api/v1/auth")
