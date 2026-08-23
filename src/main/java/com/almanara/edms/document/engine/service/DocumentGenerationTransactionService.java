@@ -47,7 +47,7 @@ public class DocumentGenerationTransactionService {
 
                 // Allow both DRAFT and PROCESSING
                 if (doc.getStatus() != GeneratedDocument.DocumentStatus.DRAFT &&
-                    doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
+                                doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
                         throw new DocumentGenerationException(
                                         "Document generation only allowed for DRAFT or PROCESSING documents. Current status: "
                                                         + doc.getStatus());
