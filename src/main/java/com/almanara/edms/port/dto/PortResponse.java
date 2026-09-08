@@ -8,7 +8,7 @@ public record PortResponse(
     String country,
     String unlocode,
     String portType,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

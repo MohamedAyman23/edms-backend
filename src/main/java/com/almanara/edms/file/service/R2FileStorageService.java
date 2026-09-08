@@ -39,14 +39,17 @@ public class R2FileStorageService implements FileStorageService {
     private final S3Presigner r2Presigner;
     private final R2StorageProperties properties;
 
-    // FIXED: Use DataSize for human-readable size values
     @Value("${app.file.max-size:10MB}")
     private DataSize maxFileSize;
 
+    // ----- ALLOWED CONTENT TYPES (FIXED: added .xlsm MIME) -----
     private static final String[] ALLOWED_CONTENT_TYPES = {
             "application/pdf",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-excel",
+            "application/vnd.ms-excel.sheet.macroEnabled.12",  // <-- .xlsm
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/octet-stream",
             "image/png",
             "image/jpeg"
     };
@@ -88,6 +91,42 @@ public class R2FileStorageService implements FileStorageService {
                     "Upload successful");
         } catch (S3Exception e) {
             log.error("R2 upload failed: {}", e.getMessage());
+            throw new RuntimeException("File upload failed: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public FileUploadResponse uploadFileWithKey(byte[] content, String storageKey, String contentType) {
+        if (content == null || content.length == 0) {
+            throw new IllegalArgumentException("File content cannot be empty");
+        }
+        if (storageKey == null || storageKey.isBlank()) {
+            throw new IllegalArgumentException("Storage key cannot be empty");
+        }
+        if (content.length > maxFileSize.toBytes()) {
+            throw new IllegalArgumentException("File size exceeds maximum allowed: " + maxFileSize.toMegabytes() + " MB");
+        }
+
+        try {
+            PutObjectRequest request = PutObjectRequest.builder()
+                    .bucket(properties.getBucketName())
+                    .key(storageKey)
+                    .contentType(contentType != null ? contentType : "application/octet-stream")
+                    .build();
+
+            PutObjectResponse response = r2Client.putObject(request, RequestBody.fromBytes(content));
+            log.info("File uploaded with custom key: {} (ETag: {})", storageKey, response.eTag());
+
+            String fileName = storageKey.contains("/") ? storageKey.substring(storageKey.lastIndexOf("/") + 1) : storageKey;
+            return new FileUploadResponse(
+                    fileName,
+                    storageKey,
+                    getFileUrl(storageKey),
+                    contentType != null ? contentType : "application/octet-stream",
+                    (long) content.length,
+                    "Upload successful");
+        } catch (S3Exception e) {
+            log.error("R2 upload with custom key failed: {}", e.getMessage());
             throw new RuntimeException("File upload failed: " + e.getMessage());
         }
     }
@@ -188,9 +227,6 @@ public class R2FileStorageService implements FileStorageService {
 
     @Override
     public String getFileUrl(String storageKey) {
-        // If the bucket is public, use this format.
-        // For private buckets, use presigned URLs instead.
-        // This can be customized with a CDN or custom domain.
         return String.format("%s/%s/%s", properties.getEndpoint(), properties.getBucketName(), storageKey);
     }
 
@@ -249,9 +285,6 @@ public class R2FileStorageService implements FileStorageService {
         String rawName = fileName != null && fileName.contains(".")
                 ? fileName.substring(0, fileName.lastIndexOf("."))
                 : "file";
-        // Strip path separators and traversal sequences from the client-
-        // supplied original filename so it can never influence which
-        // "folder" the object lands in outside of pathPrefix.
         String name = sanitizeFileNameComponent(rawName);
         String finalFileName = name + "_" + uuid + extension;
 

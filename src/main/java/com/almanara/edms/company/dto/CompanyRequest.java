@@ -22,6 +22,8 @@ public record CompanyRequest(
         @Size(max = 100)
         String exportRegistrationNo,
         @Size(max = 500)
-        String logoUrl
+        String logoUrl,
+        @Size(max = 10)
+        String userStatus
 ) {
 }

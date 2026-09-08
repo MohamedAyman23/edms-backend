@@ -1,0 +1,169 @@
+package com.almanara.edms.document.template.service;
+
+import com.almanara.edms.common.exception.DuplicateResourceException;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
+import com.almanara.edms.common.repository.BaseRepository;
+import com.almanara.edms.common.service.AbstractCrudService;
+import com.almanara.edms.document.template.dto.*;
+import com.almanara.edms.document.template.entity.Template;
+import com.almanara.edms.document.template.entity.TemplateVersion;
+import com.almanara.edms.document.template.mapper.TemplateMapper;
+import com.almanara.edms.document.template.mapper.TemplateVersionMapper;
+import com.almanara.edms.document.template.repository.TemplateRepository;
+import com.almanara.edms.document.template.repository.TemplateVersionRepository;
+import com.almanara.edms.document.type.DocumentTypeRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Set;
+import java.util.UUID;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class TemplateService extends AbstractCrudService<Template, UUID, TemplateResponse, TemplateRequest> {
+
+    private final TemplateRepository repository;
+    private final TemplateMapper mapper;
+    private final DocumentTypeRepository documentTypeRepository;
+    private final TemplateVersionRepository versionRepository;
+    private final TemplateVersionMapper versionMapper;
+
+    @Override
+    protected BaseRepository<Template, UUID> repository() {
+        return repository;
+    }
+
+    @Override
+    protected TemplateMapper mapper() {
+        return mapper;
+    }
+
+    @Override
+    protected String entityName() {
+        return "Template";
+    }
+
+    @Override
+    protected Set<String> filterableFields() {
+        return Set.of("name", "documentType.id", "format");
+    }
+
+    @Override
+    protected Set<String> searchableFields() {
+        return Set.of("name");
+    }
+
+    @Override
+    protected Set<String> sortableFields() {
+        return Set.of("name", "format", "createdAt", "updatedAt");
+    }
+
+    @Override
+    protected boolean isReferencedElsewhere(UUID id) {
+        return repository.hasPublishedVersions(id);
+    }
+
+    @Override
+    protected String referencedElsewhereMessage(UUID id) {
+        return "Cannot delete or purge template – it has published versions. Archive versions first.";
+    }
+
+    @Override
+    @Transactional
+    public TemplateResponse create(TemplateRequest request) {
+        log.debug("Creating template: {}", request.name());
+
+        var documentType = documentTypeRepository.findById(request.documentTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
+
+        if (repository.existsByDocumentTypeIdAndFormat(request.documentTypeId(), request.format())) {
+            throw new DuplicateResourceException("A template for this document type and format already exists.");
+        }
+
+        Template entity = mapper.toEntity(request);
+        entity.setDocumentType(documentType);
+        Template saved = repository.save(entity);
+        log.info("Template created: {}", saved.getName());
+        return mapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public TemplateResponse update(UUID id, TemplateRequest request) {
+        log.debug("Updating template: {}", id);
+
+        Template existing = getOrThrow(id);
+
+        if (!existing.getDocumentType().getId().equals(request.documentTypeId()) ||
+                !existing.getFormat().equals(request.format())) {
+            if (repository.existsByDocumentTypeIdAndFormat(request.documentTypeId(), request.format())) {
+                throw new DuplicateResourceException("A template for this document type and format already exists.");
+            }
+        }
+
+        var documentType = documentTypeRepository.findById(request.documentTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
+
+        mapper.updateEntityFromRequest(request, existing);
+        existing.setDocumentType(documentType);
+        Template saved = repository.save(existing);
+        log.info("Template updated: {}", saved.getName());
+        return mapper.toResponse(saved);
+    }
+
+    @Transactional
+    public CreateTemplateWithVersionResponse createWithVersion(CreateTemplateWithVersionRequest request) {
+        log.debug("Creating template with version: {}", request.name());
+
+        var documentType = documentTypeRepository.findById(request.documentTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
+
+        if (repository.existsByDocumentTypeIdAndFormat(request.documentTypeId(), request.format())) {
+            throw new DuplicateResourceException("A template for this document type and format already exists.");
+        }
+
+        Template template = new Template();
+        template.setDocumentType(documentType);
+        template.setName(request.name());
+        template.setFormat(request.format());
+        template.setActive(true);
+        Template savedTemplate = repository.save(template);
+
+        TemplateVersion version = new TemplateVersion();
+        version.setTemplate(savedTemplate);
+        version.setVersionNumber(1);
+        version.setStatus(TemplateVersion.Status.DRAFT);
+        version.setSourceType(request.sourceType());
+        version.setActive(true);
+
+        switch (request.sourceType()) {
+            case DESIGNER -> {
+                if (request.definition() == null || request.definition().isBlank()) {
+                    throw new IllegalArgumentException("Definition is required for sourceType = DESIGNER");
+                }
+                version.setDefinition(request.definition());
+                version.setStorageKey(null);
+            }
+            case UPLOADED_EXCEL -> {
+                if (request.storageKey() == null || request.storageKey().isBlank()) {
+                    throw new IllegalArgumentException("Storage key is required for sourceType = UPLOADED_EXCEL");
+                }
+                version.setStorageKey(request.storageKey());
+                version.setDefinition(null);
+            }
+            default -> throw new IllegalArgumentException("Invalid sourceType");
+        }
+
+        TemplateVersion savedVersion = versionRepository.save(version);
+
+        log.info("Created template '{}' with draft version 1 for document type: {}",
+                request.name(), documentType.getCode());
+
+        return new CreateTemplateWithVersionResponse(
+                mapper.toResponse(savedTemplate),
+                versionMapper.toResponse(savedVersion));
+    }
+}

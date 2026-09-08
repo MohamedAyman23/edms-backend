@@ -12,6 +12,7 @@ public record NotifyPartyRequest(
         @Size(max = 100)
         String country,
         @Size(max = 300)
-        String contactDetails
+        String contactDetails,
+        String userStatus
 ) {
 }

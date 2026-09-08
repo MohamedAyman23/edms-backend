@@ -22,6 +22,8 @@ public interface CustomerMapper extends EntityMapper<Customer, CustomerResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "customerCode", ignore = true) // Prevent overwriting with null
+    @Mapping(target = "userStatus", ignore = true)
     Customer toEntity(CustomerRequest request);
 
     @Override
@@ -32,6 +34,7 @@ public interface CustomerMapper extends EntityMapper<Customer, CustomerResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     @Mapping(target = "customerCode", ignore = true) // Prevent overwriting with null
     void updateEntityFromRequest(CustomerRequest request, @MappingTarget Customer entity);
 }

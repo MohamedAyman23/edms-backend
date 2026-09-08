@@ -22,6 +22,7 @@ public interface PortMapper extends EntityMapper<Port, PortResponse, PortRequest
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Port toEntity(PortRequest request);
 
     @Override

@@ -1,0 +1,653 @@
+package com.almanara.edms.document.engine.renderer;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import org.apache.poi.common.usermodel.HyperlinkType;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Hyperlink;
+import org.apache.poi.ss.usermodel.RichTextString;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellAddress;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.springframework.stereotype.Service;
+
+import com.almanara.edms.document.engine.dto.DocumentContext;
+import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.service.ExcelTemplateMetadataService;
+import com.almanara.edms.document.engine.service.ExcelWorkbookService;
+import com.almanara.edms.file.dto.FileDownloadResponse;
+import com.almanara.edms.file.service.FileStorageService;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ExcelTemplateRenderer {
+
+    private static final Pattern TOKEN_PATTERN = Pattern.compile(
+            "\\{\\{([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
+
+    private static final Pattern SOLE_TOKEN_PATTERN = Pattern.compile(
+            "\\{\\{[a-zA-Z_][a-zA-Z0-9_]*\\.[a-zA-Z_][a-zA-Z0-9_]*\\}\\}");
+
+    // avoid mistaking LOG10, ATAN2, etc. as cell references
+    private static final Pattern CELL_REF_PATTERN = Pattern.compile(
+            "(\\$?[A-Z]+)(\\$?)(\\d+)(?!\\()");
+
+    private static final Pattern COLLECTION_TOKEN_PATTERN = Pattern.compile(
+            "\\{\\{collection:([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)(?:\\|([^}]*))?\\}\\}");
+
+    private static final Pattern SUM_TOKEN_PATTERN = Pattern.compile(
+            "\\{\\{sum:([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
+
+    private static final Pattern RUNTIME_TOKEN_PATTERN = Pattern.compile(
+            "\\{\\{runtime:([a-zA-Z_][a-zA-Z0-9_]*)(?:\\|([^}]*))?\\}\\}");
+
+    private static final int MAX_TEMPLATE_SIZE = 50 * 1024 * 1024; // 50 MB
+
+    private final FileStorageService fileStorageService;
+    private final ExcelWorkbookService workbookService;
+    private final ExcelTemplateMetadataService metadataService;
+
+    // ---------- Public API ----------
+
+    public byte[] render(String storageKey, DocumentContext context) {
+        if (storageKey == null || storageKey.isBlank()) {
+            throw new IllegalArgumentException("Template storage key is required.");
+        }
+        FileDownloadResponse file = fileStorageService.downloadFile(storageKey);
+        if (file == null || file.content() == null) {
+            throw new IllegalArgumentException("Excel template not found: " + storageKey);
+        }
+        return renderBytes(file.content(), context);
+    }
+
+    public byte[] renderBytes(byte[] templateBytes, DocumentContext context) {
+        validateArguments(templateBytes, context);
+
+        try (Workbook workbook = workbookService.open(templateBytes);
+                ByteArrayOutputStream out = new ByteArrayOutputStream(
+                        Math.max(templateBytes.length, 8192))) {
+
+            ExcelTemplateMetadataService.ExcelTemplateMetadata metadata = metadataService.readMetadata(workbook);
+            Map<String, TableData> tables = buildTableIndex(context);
+
+            // Expand blocks bottom-to-top
+            List<ExcelTemplateMetadataService.ExcelTemplateBlock> blocks = new ArrayList<>(metadata.blocks());
+            blocks.sort((b1, b2) -> {
+                int sheetCompare = b1.sheet().compareTo(b2.sheet());
+                if (sheetCompare != 0)
+                    return sheetCompare;
+                return Integer.compare(b1.startRow(), b2.startRow());
+            });
+            Collections.reverse(blocks);
+
+            for (ExcelTemplateMetadataService.ExcelTemplateBlock block : blocks) {
+                TableData table = tables.get(normalize(block.table()));
+                int rowCount = (table == null || table.rows() == null) ? 0 : table.rows().size();
+                Sheet sheet = workbook.getSheet(block.sheet());
+                if (sheet == null) {
+                    throw new IllegalStateException("Repeating block sheet not found: " + block.sheet());
+                }
+                expandBlock(sheet, block.startRow(), block.endRow(), rowCount);
+            }
+
+            fillTokens(workbook, context, tables, metadata);
+
+            workbook.write(out);
+            byte[] result = out.toByteArray();
+            validateGeneratedWorkbook(result);
+            return result;
+
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to render Excel template.", e);
+        }
+    }
+
+    // ---------- Validation ----------
+
+    private void validateArguments(byte[] bytes, DocumentContext context) {
+        if (bytes == null || bytes.length == 0) {
+            throw new IllegalArgumentException("Excel template is empty.");
+        }
+        if (bytes.length > MAX_TEMPLATE_SIZE) {
+            throw new IllegalArgumentException("Excel template exceeds " + (MAX_TEMPLATE_SIZE / 1024 / 1024) + " MB.");
+        }
+        if (context == null) {
+            throw new IllegalArgumentException("Document context cannot be null.");
+        }
+    }
+
+    // ---------- Indexing ----------
+
+    private Map<String, TableData> buildTableIndex(DocumentContext context) {
+        Map<String, TableData> result = new HashMap<>();
+        if (context.tables() == null)
+            return result;
+        for (TableData table : context.tables()) {
+            if (table == null || table.tableName() == null || table.tableName().isBlank())
+                continue;
+            String key = normalize(table.tableName());
+            if (result.putIfAbsent(key, table) != null) {
+                throw new IllegalStateException("Duplicate table in document context: " + table.tableName());
+            }
+        }
+        return result;
+    }
+
+    // ---------- Block Expansion ----------
+
+    private void expandBlock(Sheet sheet, int startRow, int endRow, int rowCount) {
+        if (startRow < 0 || endRow < startRow) {
+            throw new IllegalArgumentException("Invalid repeating block.");
+        }
+
+        int height = endRow - startRow + 1;
+        if (rowCount <= 0) {
+            clearTokens(sheet, startRow, endRow);
+            return;
+        }
+        if (rowCount == 1)
+            return;
+
+        int extraRows = Math.multiplyExact(rowCount - 1, height);
+
+        List<RowSnapshot> sourceRows = new ArrayList<>(height);
+        for (int r = startRow; r <= endRow; r++) {
+            sourceRows.add(snapshotRow(sheet.getRow(r)));
+        }
+
+        List<CellRangeAddress> blockMerges = sheet.getMergedRegions().stream()
+                .filter(merge -> merge.getFirstRow() >= startRow && merge.getLastRow() <= endRow)
+                .toList();
+        removeMergedRegions(sheet, blockMerges);
+
+        int lastRow = sheet.getLastRowNum();
+        if (lastRow > endRow) {
+            sheet.shiftRows(endRow + 1, lastRow, extraRows, true, true);
+        }
+
+        for (int copy = 1; copy < rowCount; copy++) {
+            int destStart = startRow + copy * height;
+            for (int offset = 0; offset < height; offset++) {
+                Row target = sheet.getRow(destStart + offset);
+                if (target == null)
+                    target = sheet.createRow(destStart + offset);
+                copyRow(sourceRows.get(offset), target, sheet, startRow + offset, destStart + offset);
+            }
+        }
+
+        for (int copy = 0; copy < rowCount; copy++) {
+            int offset = copy * height;
+            for (CellRangeAddress merge : blockMerges) {
+                sheet.addMergedRegion(new CellRangeAddress(
+                        merge.getFirstRow() + offset,
+                        merge.getLastRow() + offset,
+                        merge.getFirstColumn(),
+                        merge.getLastColumn()));
+            }
+        }
+    }
+
+    // ---------- Token Replacement ----------
+
+    // write to the merged anchor cell, not the clicked cell
+    private void fillTokens(Workbook workbook, DocumentContext context,
+            Map<String, TableData> tables,
+            ExcelTemplateMetadataService.ExcelTemplateMetadata metadata) {
+
+        // Scoped locally per render call — style indices are only meaningful within
+        // this one workbook, and this service is a singleton bean handling many
+        // different workbooks/requests, so this must NOT be a shared field.
+        Map<Integer, CellStyle> wrapStyleCache = new HashMap<>();
+
+        for (Sheet sheet : workbook) {
+            for (Row row : sheet) {
+                for (Cell cell : row) {
+                    if (cell.getCellType() != CellType.STRING)
+                        continue;
+
+                    String original = cell.getStringCellValue();
+                    if (original == null || !original.contains("{{"))
+                        continue;
+
+                    // ----- RESOLVE MERGED ANCHOR -----
+                    CellAddress anchor = resolveMergedAnchor(sheet, cell.getRowIndex(), cell.getColumnIndex());
+                    Cell targetCell = sheet.getRow(anchor.getRow()).getCell(anchor.getColumn());
+                    if (targetCell == null) {
+                        targetCell = sheet.getRow(anchor.getRow()).createCell(anchor.getColumn());
+                    }
+
+                    String replaced = replaceTokens(original, sheet.getSheetName(), row.getRowNum(),
+                            context, tables, metadata);
+
+                    if (!original.equals(replaced)) {
+                        log.debug("Cell {} (anchor {}) : '{}' -> '{}'",
+                                cell.getAddress().formatAsString(),
+                                anchor.formatAsString(),
+                                original, replaced);
+                        setSmartValue(targetCell, original, replaced, wrapStyleCache);
+                    }
+                }
+            }
+        }
+    }
+
+    private void setSmartValue(Cell cell, String original, String value, Map<Integer, CellStyle> wrapStyleCache) {
+        if (SOLE_TOKEN_PATTERN.matcher(original.trim()).matches()) {
+            try {
+                if (value != null && !value.isBlank()) {
+                    cell.setCellValue(Double.parseDouble(value.trim()));
+                    return;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+
+        if (value != null && value.contains("\n") && !cell.getCellStyle().getWrapText()) {
+            int originalStyleIndex = cell.getCellStyle().getIndex();
+            CellStyle wrapped = wrapStyleCache.computeIfAbsent(originalStyleIndex, idx -> {
+                CellStyle style = cell.getSheet().getWorkbook().createCellStyle();
+                style.cloneStyleFrom(cell.getCellStyle());
+                style.setWrapText(true);
+                return style;
+            });
+            cell.setCellStyle(wrapped);
+        }
+
+        cell.setCellValue(value);
+    }
+
+    private String replaceTokens(String text, String sheetName, int rowIndex,
+            DocumentContext context,
+            Map<String, TableData> tables,
+            ExcelTemplateMetadataService.ExcelTemplateMetadata metadata) {
+
+        if (text == null || !text.contains("{{")) {
+            return text;
+        }
+
+        // ============================================================
+        // 1. Replace SUM tokens: {{sum:table.field}}
+        // ============================================================
+        Matcher sumMatcher = SUM_TOKEN_PATTERN.matcher(text);
+        StringBuffer sb = new StringBuffer();
+        while (sumMatcher.find()) {
+            String tableName = sumMatcher.group(1);
+            String fieldName = sumMatcher.group(2);
+            TableData table = tables.get(normalize(tableName));
+            double sum = 0.0;
+
+            log.debug("SUM token: table={}, field={}", tableName, fieldName);
+            if (table != null && table.rows() != null) {
+                for (Map<String, Object> row : table.rows()) {
+                    Object value = row.get(fieldName);
+                    switch (value) {
+                        case Number n -> sum += n.doubleValue();
+                        case String s -> {
+                            try {
+                                sum += Double.parseDouble(s);
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
+                        default -> {
+                        }
+                    }
+                }
+            } else {
+                log.debug("Table or rows is null for table: {}", tableName);
+            }
+            log.debug("SUM result: {}", sum);
+
+            String replacement = String.valueOf(sum);
+            sumMatcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+        }
+        sumMatcher.appendTail(sb);
+        text = sb.toString();
+
+        // ============================================================
+        // 2. Replace COLLECTION tokens: {{collection:table.field|delimiter}}
+        // ============================================================
+        Matcher collMatcher = COLLECTION_TOKEN_PATTERN.matcher(text);
+        sb = new StringBuffer();
+        while (collMatcher.find()) {
+            String tableName = collMatcher.group(1);
+            String fieldName = collMatcher.group(2);
+            String delimiter = unescapeSpecialChars(collMatcher.group(3));
+            if (delimiter == null) {
+                delimiter = ", ";
+            }
+            TableData table = tables.get(normalize(tableName));
+            String result = "";
+            if (table != null && table.rows() != null && !table.rows().isEmpty()) {
+                result = table.rows().stream()
+                        .map(row -> row.get(fieldName))
+                        .filter(Objects::nonNull)
+                        .map(String::valueOf)
+                        .collect(Collectors.joining(delimiter));
+            }
+            collMatcher.appendReplacement(sb, Matcher.quoteReplacement(result));
+        }
+        collMatcher.appendTail(sb);
+        text = sb.toString();
+
+        // ============================================================
+        // 2.5 Replace RUNTIME tokens: {{runtime:key|default}}
+        // ============================================================
+        Matcher runtimeMatcher = RUNTIME_TOKEN_PATTERN.matcher(text);
+        sb = new StringBuffer();
+        while (runtimeMatcher.find()) {
+            String key = runtimeMatcher.group(1);
+            String defaultValue = unescapeSpecialChars(runtimeMatcher.group(2));
+
+            Map<String, String> runtimeValues = context.runtimeValues();
+            String provided = runtimeValues != null ? runtimeValues.get(key) : null;
+            String resolved = (provided != null && !provided.isBlank()) ? provided : defaultValue;
+
+            log.debug("RUNTIME token: key={}, hasUserValue={}", key, provided != null && !provided.isBlank());
+            runtimeMatcher.appendReplacement(sb, Matcher.quoteReplacement(resolved == null ? "" : resolved));
+        }
+        runtimeMatcher.appendTail(sb);
+        text = sb.toString();
+
+        // ============================================================
+        // 3. Replace SCALAR tokens: {{table.field}}
+        // ============================================================
+        Matcher matcher = TOKEN_PATTERN.matcher(text);
+        sb = new StringBuffer();
+        while (matcher.find()) {
+            String namespace = matcher.group(1);
+            String field = matcher.group(2);
+            String value;
+            if ("document".equalsIgnoreCase(namespace)) {
+                value = resolveDocumentField(field, context);
+            } else {
+                value = resolveTableField(namespace, field, sheetName, rowIndex, tables, metadata);
+            }
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(value == null ? "" : value));
+        }
+        matcher.appendTail(sb);
+        text = sb.toString();
+
+        return text;
+    }
+
+    private String resolveDocumentField(String field, DocumentContext context) {
+        return switch (field) {
+            case "number" -> context.documentNumber();
+            case "typeCode" -> context.documentTypeCode();
+            case "typeName" -> context.documentTypeName();
+            case "version" -> context.documentVersion();
+            default -> "";
+        };
+    }
+
+    private String resolveTableField(String tableName, String fieldName,
+            String sheetName, int rowIndex,
+            Map<String, TableData> tables,
+            ExcelTemplateMetadataService.ExcelTemplateMetadata metadata) {
+
+        TableData table = tables.get(normalize(tableName));
+        if (table == null || table.rows() == null || table.rows().isEmpty()) {
+            log.warn("Table not found or empty: {}", tableName);
+            return "";
+        }
+
+        int dataRowIndex = 0;
+        for (var block : metadata.blocks()) {
+            if (!block.sheet().equals(sheetName))
+                continue;
+            if (!block.table().equalsIgnoreCase(tableName))
+                continue;
+
+            int height = block.endRow() - block.startRow() + 1;
+            int rowCount = table.rows().size();
+            int expandedEndRow = block.startRow() + Math.max(rowCount, 1) * height - 1;
+
+            if (rowIndex >= block.startRow() && rowIndex <= expandedEndRow) {
+                dataRowIndex = (rowIndex - block.startRow()) / height;
+                break;
+            }
+        }
+
+        if (dataRowIndex >= table.rows().size()) {
+            log.warn("Data row index {} exceeds rows.size() {}", dataRowIndex, table.rows().size());
+            return "";
+        }
+
+        Object value = table.rows().get(dataRowIndex).get(fieldName);
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    /*
+     * private void setSmartValue(Cell cell, String original, String value) {
+     * if (SOLE_TOKEN_PATTERN.matcher(original.trim()).matches()) {
+     * try {
+     * if (value != null && !value.isBlank()) {
+     * cell.setCellValue(Double.parseDouble(value.trim()));
+     * return;
+     * }
+     * } catch (NumberFormatException ignored) {
+     * }
+     * }
+     * cell.setCellValue(value);
+     * }
+     */
+
+    // ---------- Helper Methods ----------
+
+    private void clearTokens(Sheet sheet, int start, int end) {
+        for (int r = start; r <= end; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null)
+                continue;
+            for (Cell cell : row) {
+                if (cell.getCellType() == CellType.STRING && cell.getStringCellValue().contains("{{")) {
+                    cell.setBlank();
+                }
+            }
+        }
+    }
+
+    // ---------- Row and Cell Snapshotting ----------
+
+    private RowSnapshot snapshotRow(Row row) {
+        if (row == null) {
+            return new RowSnapshot(null, false, List.of());
+        }
+        List<CellSnapshot> cells = new ArrayList<>();
+        for (Cell cell : row) {
+            cells.add(snapshotCell(cell));
+        }
+        return new RowSnapshot(row.getHeight(), row.getZeroHeight(), cells);
+    }
+
+    private CellSnapshot snapshotCell(Cell cell) {
+        return new CellSnapshot(
+                cell.getColumnIndex(),
+                cell.getCellType(),
+                cell.getCellStyle(),
+                copyCellValue(cell),
+                copyHyperlink(cell));
+    }
+
+    private Object copyCellValue(Cell cell) {
+        return switch (cell.getCellType()) {
+            case STRING -> cell.getRichStringCellValue();
+            case NUMERIC -> cell.getNumericCellValue();
+            case BOOLEAN -> cell.getBooleanCellValue();
+            case FORMULA -> cell.getCellFormula();
+            case ERROR -> cell.getErrorCellValue();
+            case BLANK -> null;
+            default -> null;
+        };
+    }
+
+    private HyperlinkSnapshot copyHyperlink(Cell cell) {
+        Hyperlink h = cell.getHyperlink();
+        if (h == null)
+            return null;
+        return new HyperlinkSnapshot(h.getType(), h.getAddress(), h.getLabel());
+    }
+
+    // ---------- Row Copying ----------
+
+    private void copyRow(RowSnapshot source, Row target, Sheet sheet, int sourceRow, int targetRow) {
+        if (source.height() != null) {
+            target.setHeight(source.height());
+        } else {
+            target.setHeight(sheet.getDefaultRowHeight());
+        }
+        target.setZeroHeight(source.zeroHeight());
+
+        for (CellSnapshot srcCell : source.cells()) {
+            Cell targetCell = target.getCell(srcCell.columnIndex(), Row.MissingCellPolicy.CREATE_NULL_AS_BLANK);
+            targetCell.setCellStyle(srcCell.style());
+
+            switch (srcCell.type()) {
+                case STRING -> targetCell.setCellValue((RichTextString) srcCell.value());
+                case NUMERIC -> targetCell.setCellValue((Double) srcCell.value());
+                case BOOLEAN -> targetCell.setCellValue((Boolean) srcCell.value());
+                case ERROR -> targetCell.setCellErrorValue((Byte) srcCell.value());
+                case FORMULA -> {
+                    String formula = (String) srcCell.value();
+                    targetCell.setCellFormula(adjustFormulaRowNumbers(formula, sourceRow, targetRow));
+                }
+                case BLANK -> targetCell.setBlank();
+                default -> {
+                    /* ignore */ }
+            }
+
+            restoreHyperlink(sheet.getWorkbook(), srcCell.hyperlink(), targetCell);
+        }
+    }
+
+    // ---------- Formula Adjustment ----------
+
+    private String adjustFormulaRowNumbers(String formula, int sourceRow, int targetRow) {
+        if (formula == null || formula.isBlank() || sourceRow == targetRow) {
+            return formula;
+        }
+
+        int rowShift = targetRow - sourceRow;
+        Matcher matcher = CELL_REF_PATTERN.matcher(formula);
+        StringBuilder sb = new StringBuilder();
+
+        while (matcher.find()) {
+            String colPart = matcher.group(1);
+            String rowAbsolute = matcher.group(2); // "$" or ""
+            String rowNumStr = matcher.group(3);
+
+            if (!"$".equals(rowAbsolute)) {
+                int rowNum = Integer.parseInt(rowNumStr);
+                rowNum += rowShift;
+                if (rowNum < 1)
+                    rowNum = 1;
+                matcher.appendReplacement(sb, colPart + rowAbsolute + rowNum);
+            } else {
+                matcher.appendReplacement(sb, matcher.group(0));
+            }
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    // ---------- Hyperlink Restoration ----------
+
+    private void restoreHyperlink(Workbook workbook, HyperlinkSnapshot src, Cell target) {
+        if (src == null || src.address() == null)
+            return;
+
+        Hyperlink h = workbook.getCreationHelper().createHyperlink(src.type());
+        h.setAddress(src.address());
+        if (src.label() != null)
+            h.setLabel(src.label());
+        target.setHyperlink(h);
+    }
+
+    // ---------- Merged Regions ----------
+
+    private void removeMergedRegions(Sheet sheet, List<CellRangeAddress> regions) {
+        Set<String> targetSet = new HashSet<>();
+        for (CellRangeAddress region : regions) {
+            targetSet.add(region.formatAsString());
+        }
+
+        for (int i = sheet.getNumMergedRegions() - 1; i >= 0; i--) {
+            CellRangeAddress current = sheet.getMergedRegion(i);
+            if (targetSet.contains(current.formatAsString())) {
+                sheet.removeMergedRegion(i);
+            }
+        }
+    }
+
+    // ---------- Validation ----------
+
+    private void validateGeneratedWorkbook(byte[] bytes) {
+        try (Workbook ignored = workbookService.open(bytes)) {
+            if (ignored.getNumberOfSheets() == 0) {
+                throw new IllegalStateException("Generated workbook has no sheets.");
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Generated Excel workbook is invalid.", e);
+        }
+    }
+
+    private String normalize(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String unescapeSpecialChars(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return raw
+                .replace("\\\\n", "\n")
+                .replace("\\n", "\n")
+                .replace("\\\\t", "\t")
+                .replace("\\t", "\t")
+                .replace("\\|", "|")
+                .replace("\\\\", "\\");
+    }
+
+    // ---------- Helper to resolve merged anchor ----------
+    private CellAddress resolveMergedAnchor(Sheet sheet, int rowIndex, int columnIndex) {
+        for (CellRangeAddress region : sheet.getMergedRegions()) {
+            if (region.isInRange(rowIndex, columnIndex)) {
+                return new CellAddress(region.getFirstRow(), region.getFirstColumn());
+            }
+        }
+        return new CellAddress(rowIndex, columnIndex);
+    }
+
+    // ---------- Inner Snapshot Records ----------
+
+    private record RowSnapshot(Short height, boolean zeroHeight, List<CellSnapshot> cells) {
+    }
+
+    private record CellSnapshot(int columnIndex, CellType type, CellStyle style,
+            Object value, HyperlinkSnapshot hyperlink) {
+    }
+
+    private record HyperlinkSnapshot(HyperlinkType type, String address, String label) {
+    }
+}

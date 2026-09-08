@@ -6,7 +6,7 @@ public record IncotermResponse(
     java.util.UUID id,
     String code,
     String name,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

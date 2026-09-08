@@ -25,6 +25,7 @@ public interface IncotermMapper extends EntityMapper<Incoterm, IncotermResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Incoterm toEntity(IncotermRequest request);
 
     @Override

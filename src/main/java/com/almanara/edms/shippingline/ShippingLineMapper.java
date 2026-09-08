@@ -22,6 +22,7 @@ public interface ShippingLineMapper extends EntityMapper<ShippingLine, ShippingL
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     ShippingLine toEntity(ShippingLineRequest request);
 
     @Override

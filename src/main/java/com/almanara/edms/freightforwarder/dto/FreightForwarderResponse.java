@@ -8,7 +8,7 @@ public record FreightForwarderResponse(
     String contactPerson,
     String email,
     String phone,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

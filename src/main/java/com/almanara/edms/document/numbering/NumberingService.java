@@ -35,8 +35,14 @@ public class NumberingService {
     private final AuditLogService auditLogService;
     private final DocumentTypeRepository documentTypeRepository;
 
-    // ==================== EXISTING METHOD ====================
 
+    /**
+     * Generates the next number for the specified document type.
+     * @param documentTypeCode The code of the document type for which to generate the next number.
+     * @return The generated number.
+     * @throws ResourceNotFoundException If the document type or numbering configuration is not found.
+     * @throws RuntimeException If there is an error during the number generation process.
+     */
     @Transactional
     @Retryable(retryFor = { OptimisticLockingFailureException.class }, maxAttempts = 3, backoff = @Backoff(delay = 50))
     public String generateNextNumber(String documentTypeCode) {
@@ -80,14 +86,25 @@ public class NumberingService {
         return generatedNumber;
     }
 
-    // ==================== NEW: CRUD METHODS ====================
+    // ==================== CRUD METHODS ====================
 
+    /**
+     * Validates that a document type exists.
+     * @param documentTypeId The ID of the document type to validate.
+     * @throws ResourceNotFoundException If the document type is not found.
+     */
     private void validateDocumentTypeExists(UUID documentTypeId) {
         if (!documentTypeRepository.existsById(documentTypeId)) {
             throw new ResourceNotFoundException("Document type not found: " + documentTypeId);
         }
     }
 
+    /**
+     * Validates that a document type is unique.
+     * @param documentTypeId The ID of the document type to validate.
+     * @param excludeId The ID of the configuration to exclude from the check.
+     * @throws DuplicateResourceException If the document type is not unique.
+     */
     private void validateDocumentTypeUniqueness(UUID documentTypeId, UUID excludeId) {
         if (excludeId == null) {
             if (configurationRepository.existsByDocumentTypeId(documentTypeId)) {
@@ -102,6 +119,13 @@ public class NumberingService {
         }
     }
 
+    /**
+     * Creates a new numbering configuration.
+     * @param request The request containing the details for the new configuration.
+     * @return The response containing the created configuration.
+     * @throws ResourceNotFoundException If the document type is not found.
+     * @throws DuplicateResourceException If a configuration already exists for the document type.
+     */
     @Transactional
     public NumberingConfigurationResponse createConfiguration(NumberingConfigurationRequest request) {
         log.debug("Creating numbering configuration for document type: {}", request.documentTypeId());
@@ -130,6 +154,14 @@ public class NumberingService {
         return configurationMapper.toResponse(saved);
     }
 
+    /**
+     * Updates an existing numbering configuration.
+     * @param id The ID of the configuration to update.
+     * @param request The request containing the updated details.
+     * @return The response containing the updated configuration.
+     * @throws ResourceNotFoundException If the configuration or document type is not found.
+     * @throws DuplicateResourceException If a configuration already exists for the document type.
+     */
     @Transactional
     public NumberingConfigurationResponse updateConfiguration(UUID id, NumberingConfigurationRequest request) {
         log.debug("Updating numbering configuration: {}", id);
@@ -153,6 +185,11 @@ public class NumberingService {
         return configurationMapper.toResponse(saved);
     }
 
+    /**
+     * Soft-deletes a numbering configuration.
+     * @param id The ID of the configuration to delete.
+     * @throws ResourceNotFoundException If the configuration is not found.
+     */
     @Transactional
     public void deleteConfiguration(UUID id) {
         log.debug("Soft-deleting numbering configuration: {}", id);
@@ -163,6 +200,11 @@ public class NumberingService {
         log.info("Numbering configuration soft-deleted for document type: {}", config.getDocumentType().getCode());
     }
 
+    /**
+     * Purges a numbering configuration.
+     * @param id The ID of the configuration to purge.
+     * @throws ResourceNotFoundException If the configuration is not found.
+     */
     @Transactional
     public void purgeConfiguration(UUID id) {
         log.debug("Purging numbering configuration: {}", id);
@@ -172,6 +214,13 @@ public class NumberingService {
         log.info("Numbering configuration purged for document type: {}", config.getDocumentType().getCode());
     }
 
+    /**
+     * Finds all numbering configurations.
+     * @param filters The list of filters to apply.
+     * @param search The search term to use.
+     * @param pageable The pagination information.
+     * @return The page of numbering configurations.
+     */
     @Transactional(readOnly = true)
     public PageResponse<NumberingConfigurationResponse> findAllConfigurations(
             List<String> filters, String search, Pageable pageable) {
@@ -184,6 +233,13 @@ public class NumberingService {
         return PageResponse.from(page.map(configurationMapper::toResponse));
     }
 
+    /**
+     * Finds all deleted numbering configurations.
+     * @param filters The list of filters to apply.
+     * @param search The search term to use.
+     * @param pageable The pagination information.
+     * @return The page of deleted numbering configurations.
+     */
     @Transactional(readOnly = true)
     public PageResponse<NumberingConfigurationResponse> findAllDeletedConfigurations(
             List<String> filters, String search, Pageable pageable) {
@@ -194,6 +250,12 @@ public class NumberingService {
         return PageResponse.from(page.map(configurationMapper::toResponse));
     }
 
+    /**
+     * Finds a numbering configuration by its ID.
+     * @param id The ID of the configuration to find.
+     * @return The response containing the found configuration.
+     * @throws ResourceNotFoundException If the configuration is not found.
+     */
     @Transactional(readOnly = true)
     public NumberingConfigurationResponse findConfigurationById(UUID id) {
         NumberingConfiguration config = configurationRepository.findById(id)
@@ -201,6 +263,12 @@ public class NumberingService {
         return configurationMapper.toResponse(config);
     }
 
+    /**
+     * Finds a numbering configuration by its document type code.
+     * @param documentTypeCode The code of the document type to find the configuration for.
+     * @return The response containing the found configuration.
+     * @throws ResourceNotFoundException If the configuration is not found.
+     */
     @Transactional(readOnly = true)
     public NumberingConfigurationResponse findConfigurationByDocumentTypeCode(String documentTypeCode) {
         NumberingConfiguration config = configurationRepository.findByDocumentTypeCode(documentTypeCode)

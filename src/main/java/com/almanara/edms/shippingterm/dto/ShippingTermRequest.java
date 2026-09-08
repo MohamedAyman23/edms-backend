@@ -8,6 +8,8 @@ public record ShippingTermRequest(
         @NotBlank @Size(max = 100)
         String name,
         @Size(max = 300)
-        String description
+        String description,
+        @Size(max = 10)
+        String userStatus
 ) {
 }

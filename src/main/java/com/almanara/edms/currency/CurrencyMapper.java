@@ -22,6 +22,7 @@ public interface CurrencyMapper extends EntityMapper<Currency, CurrencyResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Currency toEntity(CurrencyRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface CurrencyMapper extends EntityMapper<Currency, CurrencyResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(CurrencyRequest request, @MappingTarget Currency entity);
 }

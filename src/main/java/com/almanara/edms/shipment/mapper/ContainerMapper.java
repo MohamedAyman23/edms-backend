@@ -31,6 +31,7 @@ public interface ContainerMapper extends EntityMapper<Container, ContainerRespon
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "shipment", ignore = true)
     @Mapping(target = "containerType", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Container toEntity(ContainerRequest request);
 
     @Override

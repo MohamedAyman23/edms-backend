@@ -25,6 +25,7 @@ public interface ProductMapper extends EntityMapper<Product, ProductResponse, Pr
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Product toEntity(ProductRequest request);
 
     @Override

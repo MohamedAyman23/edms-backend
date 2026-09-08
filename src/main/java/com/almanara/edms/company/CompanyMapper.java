@@ -22,6 +22,7 @@ public interface CompanyMapper extends EntityMapper<Company, CompanyResponse, Co
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Company toEntity(CompanyRequest request);
 
     @Override

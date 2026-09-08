@@ -8,6 +8,9 @@ import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
 import com.almanara.edms.document.engine.exception.DocumentNotFoundException;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
+import com.almanara.edms.document.template.dto.TemplateValidationResult;
+import com.almanara.edms.document.template.exception.TemplateValidationException;
+
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -43,7 +46,8 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(InvalidStateTransitionException.class)
-    public ResponseEntity<ApiError> handleInvalidStateTransition(InvalidStateTransitionException ex, HttpServletRequest req) {
+    public ResponseEntity<ApiError> handleInvalidStateTransition(InvalidStateTransitionException ex,
+            HttpServletRequest req) {
         log.warn("Invalid state transition: {}", ex.getMessage());
         return build(HttpStatus.BAD_REQUEST, ex.getMessage(), req);
     }
@@ -95,6 +99,11 @@ public class GlobalExceptionHandler {
         log.error("Permanent failure during document generation: {}", ex.getMessage(), ex);
         // Return 409 Conflict – operation cannot be retried or is permanently invalid
         return build(HttpStatus.CONFLICT, ex.getMessage(), req);
+    }
+
+    @ExceptionHandler(TemplateValidationException.class)
+    public ResponseEntity<TemplateValidationResult> handleTemplateValidation(TemplateValidationException ex) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(ex.getResult());
     }
 
     // ---------- Generic Fallback ----------

@@ -12,6 +12,7 @@ public record FreightForwarderRequest(
         @Size(max = 150)
         String email,
         @Size(max = 50)
-        String phone
+        String phone,
+        String userStatus
 ) {
 }

@@ -10,6 +10,8 @@ public record StandardClauseRequest(
         @Size(max = 100)
         String category,
         @NotBlank @Size(max = 4000)
-        String content
+        String content,
+        @Size(max = 10)
+        String userStatus
 ) {
 }

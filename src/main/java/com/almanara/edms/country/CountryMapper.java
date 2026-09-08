@@ -22,6 +22,7 @@ public interface CountryMapper extends EntityMapper<Country, CountryResponse, Co
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Country toEntity(CountryRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface CountryMapper extends EntityMapper<Country, CountryResponse, Co
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(CountryRequest request, @MappingTarget Country entity);
 }

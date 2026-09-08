@@ -30,6 +30,12 @@ public class ExcelGeneratorService {
 
     private static final int DEFAULT_COLUMN_WIDTH = 4000;
 
+    /**
+     * Generates an Excel file from the provided document context.
+     * @param context The document context containing the data to be included in the Excel file.
+     * @return The generated Excel file as a byte array.
+     * @throws Exception If there is an error during the Excel generation process.
+     */
     public byte[] generateExcel(DocumentContext context) {
         try (Workbook workbook = new XSSFWorkbook();
                 ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
@@ -64,7 +70,7 @@ public class ExcelGeneratorService {
                         }
                     }
 
-                    // NOTE: intentionally NOT calling sheet.autoSizeColumn() here.
+                    // intentionally NOT calling sheet.autoSizeColumn() here.
                     // It depends on AWT font metrics, which frequently fails or
                     // silently misbehaves on headless/slim container images
                     // without fontconfig installed. The fixed width set above
@@ -90,6 +96,8 @@ public class ExcelGeneratorService {
      * in the spreadsheet: no sorting, no summing, no numeric formatting for
      * the recipient. Falls back to string for anything not explicitly
      * handled, so no value type causes a hard failure.
+     * @param cell The cell to set the value for.
+     * @param value The value to set in the cell.
      */
     private void setCellValue(Cell cell, Object value) {
         if (value == null) {
@@ -115,6 +123,11 @@ public class ExcelGeneratorService {
         }
     }
 
+    /**
+     * Creates a header cell style.
+     * @param workbook The workbook to create the style for.
+     * @return The created cell style.
+     */
     private CellStyle createHeaderStyle(Workbook workbook) {
         CellStyle style = workbook.createCellStyle();
         Font font = workbook.createFont();

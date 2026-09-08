@@ -22,6 +22,7 @@ public interface ShippingTermMapper extends EntityMapper<ShippingTerm, ShippingT
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     ShippingTerm toEntity(ShippingTermRequest request);
 
     @Override

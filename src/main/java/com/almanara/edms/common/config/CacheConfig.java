@@ -94,6 +94,7 @@ public class CacheConfig {
                                 .allowIfSubType("java.util.")
                                 .allowIfSubType("java.util.concurrent.")
                                 .allowIfSubType("org.springframework.data.domain.")
+                                .allowIfSubType("java.math.")
                                 .allowIfSubTypeIsArray()
                                 .build();
         }

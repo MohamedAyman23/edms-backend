@@ -13,7 +13,7 @@ public record CompanyResponse(
     String commercialRegistrationNo,
     String exportRegistrationNo,
     String logoUrl,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

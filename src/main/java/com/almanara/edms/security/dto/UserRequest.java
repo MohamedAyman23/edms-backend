@@ -8,9 +8,10 @@ import java.util.Set;
 import java.util.UUID;
 
 public record UserRequest(
-    @NotBlank @Size(min = 3, max = 50) String username,
-    @NotBlank @Email @Size(max = 150) String email,
-    @NotBlank @Size(min = 8) String password,
-    @NotBlank @Size(max = 150) String fullName,
-    Set<UUID> roleIds
-) {}
+        @NotBlank @Size(min = 3, max = 50) String username,
+        @NotBlank @Email @Size(max = 150) String email,
+        @NotBlank @Size(min = 8) String password,
+        @NotBlank @Size(max = 150) String fullName,
+        String userStatus,
+        Set<UUID> roleIds) {
+}

@@ -22,6 +22,7 @@ public interface UnitOfMeasureMapper extends EntityMapper<UnitOfMeasure, UnitOfM
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     UnitOfMeasure toEntity(UnitOfMeasureRequest request);
 
     @Override

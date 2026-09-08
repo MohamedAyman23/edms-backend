@@ -5,18 +5,19 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record ContainerResponse(
-    UUID id,
-    UUID shipmentId,
-    String containerNumber,
-    UUID containerTypeId,
-    String containerTypeCode,
-    String containerTypeDescription,
-    String sealNumber,
-    BigDecimal weightKg,
-    BigDecimal volumeCbm,
-    boolean active,
-    Instant createdAt,
-    Instant updatedAt,
-    String createdBy,
-    String updatedBy
+        UUID id,
+        UUID shipmentId,
+        String containerNumber,
+        UUID containerTypeId,
+        String containerTypeCode,
+        String containerTypeDescription,
+        String sealNumber,
+        BigDecimal grossWeight,
+        BigDecimal netWeight,
+        BigDecimal volumeCbm,
+        boolean active,
+        Instant createdAt,
+        Instant updatedAt,
+        String createdBy,
+        String updatedBy
 ) {}

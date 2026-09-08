@@ -7,7 +7,9 @@ package com.almanara.edms.document.engine.dto;
  */
 public enum DocumentFormat {
     PDF,
-    EXCEL;
+    EXCEL,
+    WORD
+    ;
 
     /**
      * Resolves a format string, defaulting to PDF when null/blank

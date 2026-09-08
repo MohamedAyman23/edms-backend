@@ -2,6 +2,8 @@ package com.almanara.edms.common.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.EntityListeners;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -51,12 +53,25 @@ public abstract class BaseEntity {
     @Column(name = "updated_by", length = 100)
     private String updatedBy;
 
-    /** Optimistic locking so concurrent Master Data / document edits don't silently overwrite each other. */
+    /**
+     * Optimistic locking so concurrent Master Data / document edits don't silently
+     * overwrite each other.
+     */
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
 
-    /** Soft-delete flag. Master Data referenced by historical generated documents must never be hard-deleted. */
+    /**
+     * Soft-delete flag. Master Data referenced by historical generated documents
+     * must never be hard-deleted.
+     */
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
+
+    /**
+     * The user Status
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "user_status", nullable = false, length = 20)
+    private UserStatus userStatus = UserStatus.ACTIVE;
 }

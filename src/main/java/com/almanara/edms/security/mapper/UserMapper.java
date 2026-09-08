@@ -33,6 +33,7 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "roles", ignore = true) // handled in service
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     User toEntity(UserRequest request);
 
     @Override
@@ -47,6 +48,7 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "roles", ignore = true) // handled in service
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
+
     void updateEntityFromRequest(UserRequest request, @MappingTarget User entity);
 
     @Named("toRoleResponses")

@@ -26,6 +26,8 @@ public record ProductSpecificationRequest(
         @Size(max = 20)
         String brix,
         @Size(max = 50)
-        String storageTemperature
+        String storageTemperature,
+        @Size(max = 10)
+        String userStatus
 ) {
 }

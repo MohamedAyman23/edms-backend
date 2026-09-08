@@ -22,6 +22,7 @@ public interface PaymentTermMapper extends EntityMapper<PaymentTerm, PaymentTerm
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     PaymentTerm toEntity(PaymentTermRequest request);
 
     @Override

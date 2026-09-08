@@ -34,9 +34,7 @@ public class GeneratedDocumentController
     private final FileStorageService fileStorageService;
 
     @Override
-    protected GeneratedDocumentService service() {
-        return service;
-    }
+    protected GeneratedDocumentService service() { return service; }
 
     @Override
     @GetMapping
@@ -133,16 +131,9 @@ public class GeneratedDocumentController
         return super.purge(id);
     }
 
-    /**
-     * create() sets a placeholder storageKey before any file actually
-     * exists — fileSize is only ever populated once generation or
-     * regeneration actually uploads something. Checking it here turns an
-     * opaque storage-layer 404 into a clear, actionable error.
-     */
     private void requireFileGenerated(GeneratedDocumentResponse docResponse) {
         if (docResponse.fileSize() == null) {
-            throw new IllegalStateException(
-                    "Document has not been generated yet: " + docResponse.id());
+            throw new IllegalStateException("Document has not been generated yet: " + docResponse.id());
         }
     }
 }

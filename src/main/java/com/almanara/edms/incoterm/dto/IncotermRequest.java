@@ -8,6 +8,7 @@ public record IncotermRequest(
         @NotBlank @Size(max = 5)
         String code,
         @NotBlank @Size(max = 150)
-        String name
+        String name,
+        String userStatus
 ) {
 }

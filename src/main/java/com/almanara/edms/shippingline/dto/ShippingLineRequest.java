@@ -10,6 +10,8 @@ public record ShippingLineRequest(
         @Size(max = 150)
         String contact,
         @Size(max = 200)
-        String website
+        String website,
+        @Size(max = 10)
+        String userStatus
 ) {
 }

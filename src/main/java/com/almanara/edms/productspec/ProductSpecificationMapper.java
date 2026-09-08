@@ -9,7 +9,8 @@ import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 
 @Mapper(componentModel = "spring")
-public interface ProductSpecificationMapper extends EntityMapper<ProductSpecification, ProductSpecificationResponse, ProductSpecificationRequest> {
+public interface ProductSpecificationMapper
+        extends EntityMapper<ProductSpecification, ProductSpecificationResponse, ProductSpecificationRequest> {
 
     @Override
     ProductSpecificationResponse toResponse(ProductSpecification entity);
@@ -22,6 +23,7 @@ public interface ProductSpecificationMapper extends EntityMapper<ProductSpecific
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     ProductSpecification toEntity(ProductSpecificationRequest request);
 
     @Override

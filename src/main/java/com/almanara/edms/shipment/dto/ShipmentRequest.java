@@ -1,6 +1,5 @@
 package com.almanara.edms.shipment.dto;
 
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -9,7 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 public record ShipmentRequest(
-    @NotBlank @Size(max = 50) String shipmentNumber,
+    @Size(max = 50) String shipmentNumber,
     @NotNull UUID customerId,
     UUID consigneeId,
     UUID notifyPartyId,
@@ -27,5 +26,6 @@ public record ShipmentRequest(
     String status,
     String notes,
     List<ContainerRequest> containers,
+    List<UUID> attachContainerIds,
     List<UUID> documentIds
 ) {}

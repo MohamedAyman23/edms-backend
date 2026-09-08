@@ -15,6 +15,7 @@ public record DocumentContext(
     String status,
     String documentVersion,
     Instant generatedAt,
-    Map<String, Object> metadata,   // extra info like generation date, user, etc.
-    List<TableData> tables
+    Map<String, Object> metadata,
+    List<TableData> tables,
+    Map<String, String> runtimeValues   // optional per-generation user input, never Master Data
 ) {}

@@ -6,7 +6,7 @@ public record PaymentTermResponse(
     java.util.UUID id,
     String name,
     String description,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

@@ -22,6 +22,7 @@ public interface CustomsBrokerMapper extends EntityMapper<CustomsBroker, Customs
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     CustomsBroker toEntity(CustomsBrokerRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface CustomsBrokerMapper extends EntityMapper<CustomsBroker, Customs
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(CustomsBrokerRequest request, @MappingTarget CustomsBroker entity);
 }

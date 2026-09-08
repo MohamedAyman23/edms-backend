@@ -22,6 +22,7 @@ public interface ContainerTypeMapper extends EntityMapper<ContainerType, Contain
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     ContainerType toEntity(ContainerTypeRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface ContainerTypeMapper extends EntityMapper<ContainerType, Contain
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(ContainerTypeRequest request, @MappingTarget ContainerType entity);
 }

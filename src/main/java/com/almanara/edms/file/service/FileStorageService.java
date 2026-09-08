@@ -10,6 +10,7 @@ import com.almanara.edms.file.dto.FileUploadResponse;
 public interface FileStorageService {
     FileUploadResponse uploadFile(MultipartFile file, String pathPrefix);
     FileUploadResponse uploadFile(byte[] content, String fileName, String contentType, String pathPrefix);
+    FileUploadResponse uploadFileWithKey(byte[] content, String storageKey, String contentType); // Uploads a file with a specific storage key
     FileDownloadResponse downloadFile(String storageKey);
     String generatePresignedUrl(String storageKey, Duration expiry);
     void deleteFile(String storageKey);

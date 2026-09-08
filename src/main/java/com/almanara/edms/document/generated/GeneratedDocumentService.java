@@ -16,6 +16,8 @@ import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.template.entity.TemplateVersion;
+import com.almanara.edms.document.template.repository.TemplateVersionRepository;
 import com.almanara.edms.document.type.DocumentTypeRepository;
 import com.almanara.edms.document.type.entity.DocumentType;
 import com.almanara.edms.file.dto.FileUploadResponse;
@@ -24,30 +26,6 @@ import com.almanara.edms.file.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-/**
- * Service for managing GeneratedDocument entities.
- * Audit logging is handled centrally by AuditAspect for CRUD operations.
- * Business events (changeStatus, regenerate, updateStatus) keep manual audit
- * calls.
- *
- * <p>
- * Key design decisions:
- * <ul>
- * <li><b>Document Number:</b> auto‑generated via NumberingService, unique
- * across ALL records.</li>
- * <li><b>Number generation:</b> happens AFTER validation (document type exists,
- * etc.)</li>
- * <li><b>Document Type:</b> immutable after creation, same as documentNumber –
- * the number is
- * generated from the document type's own numbering sequence, so the two are
- * permanently
- * linked. update() rejects any request that tries to change
- * documentTypeId.</li>
- * <li><b>Reference guard:</b> no active references from other entities (child
- * DocumentSelection is soft‑deleted with parent).</li>
- * <li><b>Status transitions:</b> validated via state machine.</li>
- * </ul>
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -60,8 +38,7 @@ public class GeneratedDocumentService
     private final AuditLogService auditLogService;
     private final NumberingService numberingService;
     private final DocumentTypeRepository documentTypeRepository;
-
-    // ==================== BASE CLASS OVERRIDES ====================
+    private final TemplateVersionRepository templateVersionRepository;
 
     @Override
     protected BaseRepository<GeneratedDocument, UUID> repository() {
@@ -80,14 +57,8 @@ public class GeneratedDocumentService
 
     @Override
     protected Set<String> filterableFields() {
-        return Set.of(
-                "documentNumber",
-                "status",
-                "documentType.id",
-                "documentType.code",
-                "documentVersion",
-                "createdAt",
-                "updatedAt");
+        return Set.of("documentNumber", "status", "documentType.id", "documentType.code", "documentVersion",
+                "createdAt", "updatedAt");
     }
 
     @Override
@@ -100,28 +71,19 @@ public class GeneratedDocumentService
         return Set.of("documentNumber", "status", "documentVersion", "createdAt", "updatedAt");
     }
 
-    // ==================== REFERENCE GUARD ====================
-    // DocumentSelection is a child – it is automatically soft‑deleted when the
-    // parent is deleted.
-    // No other entity references GeneratedDocument.
     @Override
     protected boolean isReferencedElsewhere(UUID id) {
         return false;
     }
 
-    // ==================== PUBLIC WRAPPER ====================
-
     public GeneratedDocument getEntityOrThrow(UUID id) {
         return getOrThrow(id);
     }
-
-    // ==================== PRIVATE HELPERS ====================
 
     private void validateStatusTransition(GeneratedDocument.DocumentStatus current,
             GeneratedDocument.DocumentStatus target) {
         if (current == target)
             return;
-
         switch (current) {
             case DRAFT -> {
                 if (target != GeneratedDocument.DocumentStatus.PROCESSING &&
@@ -169,63 +131,74 @@ public class GeneratedDocumentService
         }
     }
 
-    /**
-     * Generates a document number for the given document type.
-     * This method is called ONLY after the document type has been validated to
-     * exist.
-     */
-    private String generateDocumentNumber(DocumentType documentType) {
-        return numberingService.generateNextNumber(documentType.getCode());
-    }
-
-    // ==================== CREATE ====================
-
     @Override
     @Transactional
     public GeneratedDocumentResponse create(GeneratedDocumentRequest request) {
         log.debug("Creating new generated document");
 
-        // 1. Validate that the document type exists (throws if not found)
         DocumentType documentType = documentTypeRepository.findById(request.documentTypeId())
-                .orElseThrow(
-                        () -> new ResourceNotFoundException("Document type not found: " + request.documentTypeId()));
+                .orElseThrow(() -> new ResourceNotFoundException("Document type not found: " + request.documentTypeId()));
 
-        // 2. Determine document number – generate if not provided
+        // Determine format from request – default to PDF if not provided
+        String format = (request.format() != null && !request.format().isBlank())
+                ? request.format().toUpperCase()
+                : "PDF";
+
+        // Fetch the latest published template version for this document type and format
+        TemplateVersion templateVersion = templateVersionRepository
+                .findLatestPublishedVersionByDocumentTypeAndFormat(documentType.getId(), format)
+                .orElseThrow(() -> new IllegalStateException(
+                        "No published template found for format: " + format + ". Please publish a template first."));
+
+        UUID templateVersionId = templateVersion.getId();
+        log.info("Using template version ID: {} for format: {}", templateVersionId, format);
+
+        // Generate document number
         String documentNumber = request.documentNumber();
         if (documentNumber == null || documentNumber.isBlank()) {
-            documentNumber = generateDocumentNumber(documentType);
+            documentNumber = numberingService.generateNextNumber(documentType.getCode());
             log.debug("Auto-generated document number: {}", documentNumber);
         }
 
-        // 3. Defensive uniqueness check (sequence already guarantees uniqueness)
         if (repository.existsByDocumentNumber(documentNumber)) {
             throw new DuplicateResourceException("Document number already exists: " + documentNumber);
         }
 
-        // 4. Build entity. documentType is intentionally left unmapped by
-        // GeneratedDocumentMapper — set it here from the already-loaded,
-        // already-validated entity rather than a transient stub.
         GeneratedDocument doc = mapper.toEntity(request);
         doc.setDocumentNumber(documentNumber);
         doc.setDocumentType(documentType);
+        doc.setTemplateVersion(templateVersion);   // critical
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
 
         if (request.fileName() == null || request.fileName().isBlank()) {
-            doc.setFileName(documentNumber + ".pdf");
+            doc.setFileName(documentNumber + (format.equals("PDF") ? ".pdf" : ".xlsx"));
         }
         if (request.storageKey() == null || request.storageKey().isBlank()) {
-            doc.setStorageKey("documents/pending/" + documentNumber + ".pdf");
+            doc.setStorageKey("documents/pending/" + documentNumber + (format.equals("PDF") ? ".pdf" : ".xlsx"));
         }
 
-        // 5. Save
+        // Save and force immediate flush to persist the foreign key
         GeneratedDocument saved = repository.save(doc);
-        log.info("Generated document created: {}", saved.getDocumentNumber());
+        repository.flush();
 
-        // Audit is handled by AuditAspect
+        // Reload to verify the foreign key was persisted
+        GeneratedDocument reloaded = repository.findById(saved.getId())
+                .orElseThrow(() -> new RuntimeException("Failed to reload saved document"));
+        UUID persistedTemplateVersionId = reloaded.getTemplateVersion() != null
+                ? reloaded.getTemplateVersion().getId()
+                : null;
+        log.info("After flush – document ID: {}, template_version_id: {}", saved.getId(), persistedTemplateVersionId);
+
+        if (persistedTemplateVersionId == null) {
+            throw new IllegalStateException(
+                    "Failed to persist template_version_id. Check entity mapping. Document ID: " + saved.getId());
+        }
+
+        log.info("Generated document created: {} (template version: {})",
+                saved.getDocumentNumber(), templateVersion.getVersionNumber());
+
         return mapper.toResponse(saved);
     }
-
-    // ==================== UPDATE ====================
 
     @Override
     @Transactional
@@ -234,39 +207,22 @@ public class GeneratedDocumentService
 
         GeneratedDocument existing = getOrThrow(id);
 
-        // Only allow updates if document is in a mutable state
         if (existing.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
                 existing.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED ||
                 existing.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
             throw new IllegalStateException("Cannot update document with status: " + existing.getStatus());
         }
 
-        // documentType cannot be changed after creation: documentNumber is
-        // generated from the document type's own numbering sequence, so
-        // reassigning the type without regenerating the number would leave
-        // the number pointing at the wrong type's sequence. Reject loudly
-        // rather than silently ignoring the field.
         if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
-            throw new IllegalArgumentException(
-                    "Document type cannot be changed after creation. Current: "
-                            + existing.getDocumentType().getId() + ", requested: " + request.documentTypeId());
+            throw new IllegalArgumentException("Document type cannot be changed after creation.");
         }
 
-        // documentNumber cannot be changed (it's the immutable identifier)
-        // Only metadata fields (fileName, mimeType, etc.) can be updated via this
-        // endpoint.
-        // documentType is intentionally left unmapped by the mapper (see
-        // validation above and GeneratedDocumentMapper) — existing already
-        // holds the correct, unchanged, managed reference.
         mapper.updateEntityFromRequest(request, existing);
         GeneratedDocument saved = repository.save(existing);
         log.info("Generated document updated: {}", saved.getDocumentNumber());
 
-        // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
     }
-
-    // ==================== DELETE ====================
 
     @Override
     @Transactional
@@ -274,18 +230,15 @@ public class GeneratedDocumentService
         log.debug("Soft-deleting generated document: {}", id);
         GeneratedDocument doc = getOrThrow(id);
 
-        // Check if document is in a state that allows soft-deletion
         if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
                 doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED) {
             throw new IllegalStateException("Cannot delete document with status: " + doc.getStatus() +
                     ". Issued or Archived documents cannot be deleted.");
         }
 
-        super.delete(id); // calls isReferencedElsewhere() automatically
+        super.delete(id);
         log.info("Generated document soft-deleted successfully: {}", doc.getDocumentNumber());
     }
-
-    // ==================== STATUS CHANGE ====================
 
     @Transactional
     public GeneratedDocumentResponse changeStatus(UUID id, String newStatus) {
@@ -304,7 +257,6 @@ public class GeneratedDocumentService
         doc.setStatus(targetStatus);
         GeneratedDocument saved = repository.save(doc);
 
-        // Business event – keep manual audit
         auditLogService.logAction("GeneratedDocument", id.toString(), "STATUS_CHANGE",
                 oldStatus.name(), targetStatus.name());
 
@@ -312,8 +264,6 @@ public class GeneratedDocumentService
                 saved.getDocumentNumber(), oldStatus, targetStatus);
         return mapper.toResponse(saved);
     }
-
-    // ==================== REGENERATE ====================
 
     @Transactional
     public GeneratedDocumentResponse regenerate(UUID id, byte[] newFileContent, String newFileName, String mimeType) {
@@ -329,12 +279,15 @@ public class GeneratedDocumentService
         String oldVersion = doc.getDocumentVersion();
         String oldFileName = doc.getFileName();
 
-        String pathPrefix = doc.getDocumentType().getCode().toLowerCase();
+        // Determine format folder from mimeType
+        String formatFolder = "application/pdf".equalsIgnoreCase(mimeType) ? "pdf" : "excel";
+        String pathPrefix = "generated/" + formatFolder + "/" + doc.getDocumentType().getCode().toLowerCase();
+
         FileUploadResponse uploadResponse = fileStorageService.uploadFile(
                 newFileContent,
                 newFileName != null ? newFileName : doc.getFileName(),
                 mimeType,
-                "documents/" + pathPrefix);
+                pathPrefix);
 
         doc.setFileName(uploadResponse.fileName());
         doc.setStorageKey(uploadResponse.storageKey());
@@ -344,7 +297,6 @@ public class GeneratedDocumentService
 
         GeneratedDocument saved = repository.save(doc);
 
-        // Business event – keep manual audit
         auditLogService.logAction("GeneratedDocument", id.toString(), "REGENERATE",
                 "Version: " + oldVersion + ", File: " + oldFileName,
                 "Version: " + saved.getDocumentVersion() + ", File: " + saved.getFileName());
@@ -353,8 +305,6 @@ public class GeneratedDocumentService
                 saved.getDocumentNumber(), oldVersion, saved.getDocumentVersion());
         return mapper.toResponse(saved);
     }
-
-    // ==================== UPDATE STATUS (internal) ====================
 
     @Transactional
     public GeneratedDocumentResponse updateStatus(UUID id, GeneratedDocument.DocumentStatus newStatus, String userId) {
@@ -366,7 +316,6 @@ public class GeneratedDocumentService
         doc.setUpdatedBy(userId);
         GeneratedDocument saved = repository.save(doc);
 
-        // Business event – keep manual audit
         auditLogService.logAction("GeneratedDocument", id.toString(), "STATUS_CHANGE",
                 old.name(), newStatus.name());
 

@@ -1,16 +1,19 @@
 package com.almanara.edms.shipment.entity;
 
 import com.almanara.edms.common.entity.BaseEntity;
-import com.almanara.edms.customer.entity.Customer;
 import com.almanara.edms.consignee.entity.Consignee;
+import com.almanara.edms.customer.entity.Customer;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.freightforwarder.entity.FreightForwarder;
+import com.almanara.edms.incoterm.entity.Incoterm;
 import com.almanara.edms.notifyparty.entity.NotifyParty;
 import com.almanara.edms.port.entity.Port;
-import com.almanara.edms.incoterm.entity.Incoterm;
-import com.almanara.edms.shippingterm.entity.ShippingTerm;
-import com.almanara.edms.shippingline.entity.ShippingLine;
-import com.almanara.edms.freightforwarder.entity.FreightForwarder;
 import com.almanara.edms.shipment.enums.ShipmentStatus;
+import com.almanara.edms.shippingline.entity.ShippingLine;
+import com.almanara.edms.shippingterm.entity.ShippingTerm;
+
+import org.hibernate.annotations.BatchSize;
+
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -148,16 +151,21 @@ public class Shipment extends BaseEntity {
      * List of containers in this shipment.
      */
     @OneToMany(mappedBy = "shipment", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @BatchSize(size = 20)
     private List<Container> containers = new ArrayList<>();
 
     /**
      * Generated documents linked to this shipment (many‑to‑many).
      */
     @ManyToMany(fetch = FetchType.LAZY)
-    @JoinTable(
-        name = "shipment_documents",
-        joinColumns = @JoinColumn(name = "shipment_id"),
-        inverseJoinColumns = @JoinColumn(name = "document_id")
-    )
+    @JoinTable(name = "shipment_documents", joinColumns = @JoinColumn(name = "shipment_id"), inverseJoinColumns = @JoinColumn(name = "document_id"))
+    @BatchSize(size = 20)
     private Set<GeneratedDocument> documents = new HashSet<>();
+
+    /**
+     * Government files uploaded for this shipment.
+     */
+    @OneToMany(mappedBy = "shipment", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @BatchSize(size = 20)
+    private List<GovernmentFile> governmentFiles = new ArrayList<>();
 }

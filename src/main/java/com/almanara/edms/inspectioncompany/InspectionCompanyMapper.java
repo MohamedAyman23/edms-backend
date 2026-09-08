@@ -25,6 +25,7 @@ public interface InspectionCompanyMapper extends EntityMapper<InspectionCompany,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true) // ignore userStatus when creating entity from request
     InspectionCompany toEntity(InspectionCompanyRequest request);
 
     @Override

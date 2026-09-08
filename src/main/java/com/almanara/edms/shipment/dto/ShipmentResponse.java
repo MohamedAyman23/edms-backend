@@ -36,6 +36,7 @@ public record ShipmentResponse(
     String notes,
     List<ContainerResponse> containers,
     List<GeneratedDocumentResponse> documents,
+    List<GovernmentFileResponse> governmentFiles,
     boolean active,
     Instant createdAt,
     Instant updatedAt,

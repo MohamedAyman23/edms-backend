@@ -27,7 +27,8 @@ public interface DocumentTemplateMapper
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "templateVersion", ignore = true)
-    @Mapping(target = "documentType", ignore = true) // <-- IGNORE
+    @Mapping(target = "documentType", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     DocumentTemplate toEntity(DocumentTemplateRequest request);
 
     @Override
@@ -39,6 +40,7 @@ public interface DocumentTemplateMapper
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "templateVersion", ignore = true)
-    @Mapping(target = "documentType", ignore = true) // <-- IGNORE
+    @Mapping(target = "documentType", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(DocumentTemplateRequest request, @MappingTarget DocumentTemplate entity);
 }

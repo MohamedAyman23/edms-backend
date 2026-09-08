@@ -22,6 +22,7 @@ public interface PermissionMapper extends EntityMapper<Permission, PermissionRes
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Permission toEntity(PermissionRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface PermissionMapper extends EntityMapper<Permission, PermissionRes
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(PermissionRequest request, @MappingTarget Permission entity);
 }

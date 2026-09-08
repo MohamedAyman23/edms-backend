@@ -9,7 +9,8 @@ import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 
 @Mapper(componentModel = "spring")
-public interface ShippingMarkTemplateMapper extends EntityMapper<ShippingMarkTemplate, ShippingMarkTemplateResponse, ShippingMarkTemplateRequest> {
+public interface ShippingMarkTemplateMapper
+        extends EntityMapper<ShippingMarkTemplate, ShippingMarkTemplateResponse, ShippingMarkTemplateRequest> {
 
     @Override
     ShippingMarkTemplateResponse toResponse(ShippingMarkTemplate entity);
@@ -22,6 +23,7 @@ public interface ShippingMarkTemplateMapper extends EntityMapper<ShippingMarkTem
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     ShippingMarkTemplate toEntity(ShippingMarkTemplateRequest request);
 
     @Override

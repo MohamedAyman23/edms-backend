@@ -6,7 +6,7 @@ public record InspectionCompanyResponse(
     java.util.UUID id,
     String name,
     String contactDetails,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

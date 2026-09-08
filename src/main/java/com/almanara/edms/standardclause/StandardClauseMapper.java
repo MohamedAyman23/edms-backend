@@ -9,7 +9,8 @@ import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 
 @Mapper(componentModel = "spring")
-public interface StandardClauseMapper extends EntityMapper<StandardClause, StandardClauseResponse, StandardClauseRequest> {
+public interface StandardClauseMapper
+        extends EntityMapper<StandardClause, StandardClauseResponse, StandardClauseRequest> {
 
     @Override
     StandardClauseResponse toResponse(StandardClause entity);
@@ -22,6 +23,7 @@ public interface StandardClauseMapper extends EntityMapper<StandardClause, Stand
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     StandardClause toEntity(StandardClauseRequest request);
 
     @Override

@@ -18,9 +18,13 @@ public class DocumentGenerationDlqListener {
 
     private final OutboxRepository outboxRepository;
 
+    /**
+     * Handles messages that have been moved to the Dead Letter Queue.
+     * @param message The document generation message.
+     */
     @RabbitListener(queues = RabbitMQConfig.DOC_DLQ)
     public void handleDlq(DocumentGenerationMessage message) {
-        log.error("🚨 Document moved to DLQ: {}", message.documentId());
+        log.error("Document moved to DLQ: {}", message.documentId());
 
         List<OutboxMessage> outboxList = outboxRepository.findByAggregateIdAndType(
                 message.documentId(), "DOCUMENT_GENERATION");
@@ -31,6 +35,6 @@ public class DocumentGenerationDlqListener {
         } else {
             log.warn("No outbox record found for document: {}", message.documentId());
         }
-        // 🔔 Send alert (Slack/email)
+        // Send alert (Slack/email) if we need to notify someone about the failure(future feature "Hassan")
     }
 }

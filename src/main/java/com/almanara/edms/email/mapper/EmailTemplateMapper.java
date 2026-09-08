@@ -22,6 +22,7 @@ public interface EmailTemplateMapper extends EntityMapper<EmailTemplate, EmailTe
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     EmailTemplate toEntity(EmailTemplateRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface EmailTemplateMapper extends EntityMapper<EmailTemplate, EmailTe
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(EmailTemplateRequest request, @MappingTarget EmailTemplate entity);
 }

@@ -9,7 +9,8 @@ import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 
 @Mapper(componentModel = "spring")
-public interface CertificateTypeMapper extends EntityMapper<CertificateType, CertificateTypeResponse, CertificateTypeRequest> {
+public interface CertificateTypeMapper
+        extends EntityMapper<CertificateType, CertificateTypeResponse, CertificateTypeRequest> {
 
     @Override
     CertificateTypeResponse toResponse(CertificateType entity);
@@ -22,6 +23,7 @@ public interface CertificateTypeMapper extends EntityMapper<CertificateType, Cer
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     CertificateType toEntity(CertificateTypeRequest request);
 
     @Override

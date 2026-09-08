@@ -2,26 +2,32 @@ package com.almanara.edms.shipment.service;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.DuplicateResourceException;
+import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.InvalidStateTransitionException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
+import com.almanara.edms.common.filter.GenericSpecificationBuilder;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.consignee.ConsigneeRepository;
 import com.almanara.edms.consignee.entity.Consignee;
+import com.almanara.edms.containertype.ContainerTypeRepository;
+import com.almanara.edms.containertype.entity.ContainerType;
 import com.almanara.edms.customer.CustomerRepository;
 import com.almanara.edms.customer.entity.Customer;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
@@ -51,22 +57,6 @@ import com.almanara.edms.shippingterm.entity.ShippingTerm;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-/**
- * Service for managing Shipment entities.
- * Audit logging is handled centrally by AuditAspect – no manual audit calls
- * needed.
- *
- * <p>
- * Key design decisions:
- * <ul>
- * <li><b>Shipment Number:</b> auto‑generated in format YYMMDDXXX (daily
- * sequence).</li>
- * <li><b>Uniqueness:</b> unique across ALL records (active + inactive) – never
- * reused.</li>
- * <li><b>Reference guard:</b> blocks deletion/purge if active containers or
- * documents exist.</li>
- * </ul>
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -86,8 +76,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     private final ContainerService containerService;
     private final ContainerMapper containerMapper;
     private final SequenceNumberService sequenceNumberService;
-
-    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyMMdd");
+    private final ContainerTypeRepository containerTypeRepository;
 
     // ==================== BASE OVERRIDES ====================
 
@@ -136,38 +125,23 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
 
     // ==================== CODE GENERATION ====================
 
-    /**
-     * Generates a shipment number in the format: YYMMDDXXX
-     * where YYMMDD = current date, X XX = 3‑digit daily sequence.
-     *
-     * <p>
-     * The sequence is stored in sequence_numbers with key "shipment_YYMMDD".
-     * It only increments, never decrements or resets within the same day.
-     */
     private String generateShipmentNumber() {
-        String dateStr = LocalDate.now().format(DATE_FORMATTER);
+        String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd"));
         long seq = sequenceNumberService.getNextSequenceForKey("shipment_" + dateStr);
-        return dateStr + String.format("%03d", seq);
+        return "SHP-" + dateStr + "-" + String.format("%03d", seq);
     }
 
     // ==================== UNIQUENESS VALIDATION ====================
 
-    /**
-     * Validates that the shipment number is unique across ALL records (active +
-     * inactive).
-     * This prevents reuse after soft‑delete.
-     */
     private void validateShipmentNumberUniqueness(String shipmentNumber, UUID excludeId) {
         if (shipmentNumber == null || shipmentNumber.isBlank())
             return;
 
         if (excludeId == null) {
-            // Create: check if any record (active or inactive) has this number
             if (repository.existsByShipmentNumber(shipmentNumber)) {
                 throw new DuplicateResourceException("Shipment number already exists: " + shipmentNumber);
             }
         } else {
-            // Update: check if any OTHER record (active or inactive) has this number
             repository.findByShipmentNumber(shipmentNumber)
                     .filter(existing -> !existing.getId().equals(excludeId))
                     .ifPresent(existing -> {
@@ -209,82 +183,51 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
         }
     }
 
-    // ==================== PRIVATE HELPERS ====================
+    // ==================== PRIVATE HELPERS - OPTIMISED REFERENCES
+    // ====================
 
-    private Customer getActiveCustomer(UUID id) {
-        if (id == null)
-            return null;
-        return customerRepository.findById(id)
-                .filter(customer -> customer.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Customer not found: " + id));
+    private Customer getCustomerReference(UUID id) {
+        return id == null ? null : customerRepository.getReferenceById(id);
     }
 
-    private Consignee getActiveConsignee(UUID id) {
-        if (id == null)
-            return null;
-        return consigneeRepository.findById(id)
-                .filter(consignee -> consignee.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Consignee not found: " + id));
+    private Consignee getConsigneeReference(UUID id) {
+        return id == null ? null : consigneeRepository.getReferenceById(id);
     }
 
-    private NotifyParty getActiveNotifyParty(UUID id) {
-        if (id == null)
-            return null;
-        return notifyPartyRepository.findById(id)
-                .filter(notifyParty -> notifyParty.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Notify Party not found: " + id));
+    private NotifyParty getNotifyPartyReference(UUID id) {
+        return id == null ? null : notifyPartyRepository.getReferenceById(id);
     }
 
-    private Port getActivePort(UUID id) {
-        if (id == null)
-            return null;
-        return portRepository.findById(id)
-                .filter(port -> port.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Port not found: " + id));
+    private Port getPortReference(UUID id) {
+        return id == null ? null : portRepository.getReferenceById(id);
     }
 
-    private Incoterm getActiveIncoterm(UUID id) {
-        if (id == null)
-            return null;
-        return incotermRepository.findById(id)
-                .filter(incoterm -> incoterm.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Incoterm not found: " + id));
+    private Incoterm getIncotermReference(UUID id) {
+        return id == null ? null : incotermRepository.getReferenceById(id);
     }
 
-    private ShippingTerm getActiveShippingTerm(UUID id) {
-        if (id == null)
-            return null;
-        return shippingTermRepository.findById(id)
-                .filter(shippingTerm -> shippingTerm.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Shipping Term not found: " + id));
+    private ShippingTerm getShippingTermReference(UUID id) {
+        return id == null ? null : shippingTermRepository.getReferenceById(id);
     }
 
-    private ShippingLine getActiveShippingLine(UUID id) {
-        if (id == null)
-            return null;
-        return shippingLineRepository.findById(id)
-                .filter(shippingLine -> shippingLine.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Shipping Line not found: " + id));
+    private ShippingLine getShippingLineReference(UUID id) {
+        return id == null ? null : shippingLineRepository.getReferenceById(id);
     }
 
-    private FreightForwarder getActiveFreightForwarder(UUID id) {
-        if (id == null)
-            return null;
-        return freightForwarderRepository.findById(id)
-                .filter(freightForwarder -> freightForwarder.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Freight Forwarder not found: " + id));
+    private FreightForwarder getFreightForwarderReference(UUID id) {
+        return id == null ? null : freightForwarderRepository.getReferenceById(id);
     }
 
     private void setRelations(ShipmentRequest request, Shipment shipment) {
-        shipment.setCustomer(getActiveCustomer(request.customerId()));
-        shipment.setConsignee(getActiveConsignee(request.consigneeId()));
-        shipment.setNotifyParty(getActiveNotifyParty(request.notifyPartyId()));
-        shipment.setPortOfLoading(getActivePort(request.portOfLoadingId()));
-        shipment.setPortOfDischarge(getActivePort(request.portOfDischargeId()));
-        shipment.setIncoterm(getActiveIncoterm(request.incotermId()));
-        shipment.setShippingTerm(getActiveShippingTerm(request.shippingTermId()));
-        shipment.setShippingLine(getActiveShippingLine(request.shippingLineId()));
-        shipment.setFreightForwarder(getActiveFreightForwarder(request.freightForwarderId()));
+        shipment.setCustomer(getCustomerReference(request.customerId()));
+        shipment.setConsignee(getConsigneeReference(request.consigneeId()));
+        shipment.setNotifyParty(getNotifyPartyReference(request.notifyPartyId()));
+        shipment.setPortOfLoading(getPortReference(request.portOfLoadingId()));
+        shipment.setPortOfDischarge(getPortReference(request.portOfDischargeId()));
+        shipment.setIncoterm(getIncotermReference(request.incotermId()));
+        shipment.setShippingTerm(getShippingTermReference(request.shippingTermId()));
+        shipment.setShippingLine(getShippingLineReference(request.shippingLineId()));
+        shipment.setFreightForwarder(getFreightForwarderReference(request.freightForwarderId()));
     }
 
     // ==================== CREATE ====================
@@ -299,41 +242,74 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
             throw new IllegalArgumentException("Customer is required");
         }
 
-        
-
-        Shipment shipment = mapper.toEntity(request);
-        
-        setRelations(request, shipment);
-
-        if (request.containers() != null && !request.containers().isEmpty()) {
-            for (ContainerRequest containerRequest : request.containers()) {
-                Container container = containerMapper.toEntity(containerRequest);
-                container.setShipment(shipment);
-                shipment.getContainers().add(container);
-            }
-        }
-
-        if (request.documentIds() != null && !request.documentIds().isEmpty()) {
-            Set<GeneratedDocument> documents = new HashSet<>(
-                    generatedDocumentRepository.findAllById(request.documentIds()));
-            shipment.setDocuments(documents);
-        }
-
-        // Auto‑generate shipment number if not provided
         String shipmentNumber = request.shipmentNumber();
         if (shipmentNumber == null || shipmentNumber.isBlank()) {
             shipmentNumber = generateShipmentNumber();
             log.debug("Auto-generated shipment number: {}", shipmentNumber);
         }
 
-        // Validate uniqueness across ALL records
         validateShipmentNumberUniqueness(shipmentNumber, null);
 
+        Shipment shipment = mapper.toEntity(request);
         shipment.setShipmentNumber(shipmentNumber);
+        setRelations(request, shipment);
+
+        // Batch‑fetch container types
+        Map<UUID, ContainerType> containerTypeMap = null;
+        if (request.containers() != null && !request.containers().isEmpty()) {
+            Set<UUID> typeIds = request.containers().stream()
+                    .map(containerRequest -> containerRequest.containerTypeId())
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            if (!typeIds.isEmpty()) {
+                containerTypeMap = containerTypeRepository.findAllById(typeIds)
+                        .stream()
+                        .collect(Collectors.toMap(containerType -> containerType.getId(), Function.identity()));
+            }
+        }
+
+        // Inline containers
+        if (request.containers() != null && !request.containers().isEmpty()) {
+            for (ContainerRequest containerRequest : request.containers()) {
+                Container container = containerMapper.toEntity(containerRequest);
+                container.setShipment(shipment);
+                if (containerRequest.containerTypeId() != null) {
+                    ContainerType type = containerTypeMap != null
+                            ? containerTypeMap.get(containerRequest.containerTypeId())
+                            : null;
+                    if (type == null) {
+                        throw new ResourceNotFoundException(
+                                "Container type not found: " + containerRequest.containerTypeId());
+                    }
+                    container.setContainerType(type);
+                }
+                shipment.getContainers().add(container);
+            }
+        }
+
+        // Attach existing containers
+        if (request.attachContainerIds() != null && !request.attachContainerIds().isEmpty()) {
+            for (UUID containerId : request.attachContainerIds()) {
+                Container existing = containerService.findEntityById(containerId);
+                if (existing.getShipment() != null) {
+                    throw new IllegalArgumentException(
+                            "Container " + containerId + " is already assigned to shipment "
+                                    + existing.getShipment().getId());
+                }
+                existing.setShipment(shipment);
+                shipment.getContainers().add(existing);
+            }
+        }
+
+        // Link documents
+        if (request.documentIds() != null && !request.documentIds().isEmpty()) {
+            Set<GeneratedDocument> documents = new HashSet<>(
+                    generatedDocumentRepository.findAllById(request.documentIds()));
+            shipment.setDocuments(documents);
+        }
+
         Shipment saved = repository.save(shipment);
         log.info("Shipment created: {}", saved.getShipmentNumber());
-
-        // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
     }
 
@@ -358,14 +334,55 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
 
         // Replace containers
         containerService.deleteByShipmentId(id);
+
+        // Batch‑fetch container types
+        Map<UUID, ContainerType> containerTypeMap = null;
+        if (request.containers() != null && !request.containers().isEmpty()) {
+            Set<UUID> typeIds = request.containers().stream()
+                    .map(containerRequest -> containerRequest.containerTypeId())
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            if (!typeIds.isEmpty()) {
+                containerTypeMap = containerTypeRepository.findAllById(typeIds)
+                        .stream()
+                        .collect(Collectors.toMap(containerType -> containerType.getId(), Function.identity()));
+            }
+        }
+
+        // Add inline containers
         if (request.containers() != null && !request.containers().isEmpty()) {
             for (ContainerRequest containerRequest : request.containers()) {
                 Container container = containerMapper.toEntity(containerRequest);
                 container.setShipment(shipment);
+                if (containerRequest.containerTypeId() != null) {
+                    ContainerType type = containerTypeMap != null
+                            ? containerTypeMap.get(containerRequest.containerTypeId())
+                            : null;
+                    if (type == null) {
+                        throw new ResourceNotFoundException(
+                                "Container type not found: " + containerRequest.containerTypeId());
+                    }
+                    container.setContainerType(type);
+                }
                 shipment.getContainers().add(container);
             }
         }
 
+        // Attach existing containers
+        if (request.attachContainerIds() != null && !request.attachContainerIds().isEmpty()) {
+            for (UUID containerId : request.attachContainerIds()) {
+                Container existing = containerService.findEntityById(containerId);
+                if (existing.getShipment() != null && !existing.getShipment().getId().equals(id)) {
+                    throw new IllegalArgumentException(
+                            "Container " + containerId + " is already assigned to another shipment: "
+                                    + existing.getShipment().getId());
+                }
+                existing.setShipment(shipment);
+                shipment.getContainers().add(existing);
+            }
+        }
+
+        // Update documents
         if (request.documentIds() != null) {
             Set<GeneratedDocument> documents = new HashSet<>(
                     generatedDocumentRepository.findAllById(request.documentIds()));
@@ -374,8 +391,6 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
 
         Shipment saved = repository.save(shipment);
         log.info("Shipment updated: {}", saved.getShipmentNumber());
-
-        // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
     }
 
@@ -387,7 +402,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     public void delete(UUID id) {
         log.debug("Soft-deleting shipment: {}", id);
         Shipment shipment = getOrThrow(id);
-        super.delete(id); // calls isReferencedElsewhere() automatically
+        super.delete(id);
         log.info("Shipment soft-deleted: {}", shipment.getShipmentNumber());
     }
 
@@ -415,8 +430,6 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
         shipment.setStatus(newStatus);
         Shipment saved = repository.save(shipment);
 
-        // Business event – keep manual audit (optional, but we can let aspect handle it
-        // if we want)
         log.info("Shipment status changed: {} → {}", oldStatus, newStatus);
         return mapper.toResponse(saved);
     }
@@ -428,7 +441,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     public void addDocument(UUID shipmentId, UUID documentId) {
         Shipment shipment = getOrThrow(shipmentId);
         GeneratedDocument document = generatedDocumentRepository.findById(documentId)
-                .filter(generatedDocument -> generatedDocument.isActive())
+                .filter(f -> f.isActive())
                 .orElseThrow(() -> new ResourceNotFoundException("Active Document not found: " + documentId));
 
         shipment.getDocuments().add(document);
@@ -450,18 +463,58 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
         log.info("Document {} removed from shipment {}", documentId, shipmentId);
     }
 
-    // ==================== CUSTOM READ METHODS (Cached) ====================
+    // ==================== OPTIMISED READ METHODS ====================
 
     @Override
     @Cacheable(value = "shipment", key = "#id", unless = "#result == null")
     public ShipmentResponse findById(UUID id) {
-        return super.findById(id);
+        // Overridden findById with EntityGraph loads all associations
+        Shipment shipment = repository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + id));
+        return mapper.toResponse(shipment);
     }
 
     @Override
     @Cacheable(value = "shipmentList", key = "T(java.util.Objects).hash(#filters, #search, #pageable)", unless = "#result == null")
-    public PageResponse<ShipmentResponse> findAll(
-            List<String> filters, String search, Pageable pageable) {
-        return super.findAll(filters, search, pageable);
+    public PageResponse<ShipmentResponse> findAll(List<String> filters, String search, Pageable pageable) {
+        // Validate sort fields
+        validateSort(pageable.getSort());
+
+        // Build the same specification as the base class
+        List<String> safeFilters = filters != null ? filters : List.of();
+
+        Specification<Shipment> spec = new GenericSpecificationBuilder<Shipment>(filterableFields(), searchableFields())
+                .withFilters(safeFilters)
+                .build(search)
+                .and((root, query, cb) -> cb.isTrue(root.get("active")));
+
+        // Execute the query with EntityGraph to load all associations in one go
+        Page<Shipment> page = repository.findAll(spec, pageable);
+
+        // Map to response DTOs and return
+        return PageResponse.from(page.map(mapper::toResponse));
+    }
+
+    /**
+     * Validates that the sort fields are allowed (copied from base class).
+     */
+    private void validateSort(Sort sort) {
+        Set<String> allowed = sortableFields();
+        for (Sort.Order order : sort) {
+            if (!allowed.contains(order.getProperty())) {
+                throw new InvalidFilterException(
+                        "Field '" + order.getProperty() + "' is not sortable on this resource. Allowed: " + allowed);
+            }
+        }
+    }
+
+    // ==================== UTILITY ====================
+
+    /**
+     * Exposes a method to get the entity by ID (throws if not found).
+     * Used by other services that need the raw entity.
+     */
+    public Shipment getEntityOrThrow(UUID id) {
+        return getOrThrow(id);
     }
 }

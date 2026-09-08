@@ -5,7 +5,7 @@ import java.util.UUID;
 
 public record DocumentGenerationMessage(
         UUID messageId,
-        UUID outboxId,      // <-- now included to let DLQ listener update outbox
+        UUID outboxId,      // included to let DLQ listener update outbox
         UUID documentId,
         String format,
         String userId

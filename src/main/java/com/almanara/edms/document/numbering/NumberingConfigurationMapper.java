@@ -36,6 +36,7 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     // which returns a proper managed proxy.
     @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy")
+    @Mapping(target = "userStatus", ignore = true)
     NumberingConfiguration toEntity(NumberingConfigurationRequest request);
 
     @Override
@@ -46,11 +47,13 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    
     @Mapping(target = "currentSequence", ignore = true)
     // Same reasoning as toEntity above — documentType is resolved and set
     // explicitly in NumberingService, not here.
     @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy")
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(NumberingConfigurationRequest request, @MappingTarget NumberingConfiguration entity);
 
     @Named("toResetPolicy")

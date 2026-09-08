@@ -1,5 +1,6 @@
 package com.almanara.edms.document.engine.controller;
 
+import java.util.Arrays;
 import java.util.UUID;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -7,6 +8,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,6 +20,7 @@ import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
 import com.almanara.edms.document.engine.dto.DocumentGenerationResponse;
 import com.almanara.edms.document.engine.dto.UnifiedDocumentGenerationRequest;
+import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
@@ -34,6 +38,7 @@ public class DocumentGenerationController {
         private final DocumentSelectionService selectionService;
         private final OutboxMessagePublisher outboxPublisher;
         private final ApplicationEventPublisher eventPublisher;
+        private final DocumentEngineService documentEngineService;
 
         @PostMapping("/generate")
         @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
@@ -43,7 +48,7 @@ public class DocumentGenerationController {
 
                 String userId = SecurityContextHolder.getContext().getAuthentication().getName();
 
-                // 1. Create the document (DRAFT) – auto‑numbers
+                // 1. Create the document (DRAFT) – auto‑numbers and pins the correct template
                 GeneratedDocumentRequest createReq = new GeneratedDocumentRequest(
                                 null, // documentNumber – auto
                                 request.documentTypeId(),
@@ -51,12 +56,14 @@ public class DocumentGenerationController {
                                 null, // fileName – auto
                                 null, // storageKey – auto
                                 null, // fileSize
-                                null // mimeType
+                                null, // mimeType
+                                request.format(), // pass the format
+                                request.runtimeValues() // Pass the runtime map to save in DB
                 );
                 var docResponse = documentService.create(createReq);
                 UUID docId = docResponse.id();
 
-                // 2. Save selections (using the new helper)
+                // 2. Save selections
                 selectionService.saveSelectionsFromRequests(docId, request.selections());
 
                 // 3. Update status to PROCESSING
@@ -64,6 +71,7 @@ public class DocumentGenerationController {
 
                 // 4. Queue async generation
                 UUID messageId = UUID.randomUUID();
+                // ===== Add the message to the outbox =====
                 DocumentGenerationMessage message = new DocumentGenerationMessage(
                                 messageId, null, docId, request.format(), userId);
                 outboxPublisher.saveOutboxMessage(docId, "DOCUMENT_GENERATION", message);
@@ -74,5 +82,19 @@ public class DocumentGenerationController {
                                                 docResponse,
                                                 "Document created and generation queued.",
                                                 null));
+        }
+
+        // ==================== TEST ENDPOINT (TEMPORARY) ====================
+        @GetMapping("/test-generate/{docId}")
+        @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
+        public ResponseEntity<String> testGenerate(@PathVariable UUID docId) {
+                try {
+                        documentEngineService.generateDocument(docId, "EXCEL");
+                        return ResponseEntity.ok("Generation succeeded.");
+                } catch (Exception e) {
+                        return ResponseEntity.status(500).body(
+                                        "Error: " + e.getMessage() + "\n" +
+                                                        "Stack Trace:\n" + Arrays.toString(e.getStackTrace()));
+                }
         }
 }

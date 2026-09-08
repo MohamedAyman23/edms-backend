@@ -8,7 +8,7 @@ public record NotifyPartyResponse(
     String address,
     String country,
     String contactDetails,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

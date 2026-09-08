@@ -22,6 +22,7 @@ public interface AuditLogMapper extends EntityMapper<AuditLog, AuditLogResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     AuditLog toEntity(AuditLogRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface AuditLogMapper extends EntityMapper<AuditLog, AuditLogResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(AuditLogRequest request, @MappingTarget AuditLog entity);
 }

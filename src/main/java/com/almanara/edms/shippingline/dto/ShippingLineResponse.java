@@ -7,7 +7,7 @@ public record ShippingLineResponse(
     String companyName,
     String contact,
     String website,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

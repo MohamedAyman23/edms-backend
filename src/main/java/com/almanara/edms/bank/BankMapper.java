@@ -22,6 +22,7 @@ public interface BankMapper extends EntityMapper<Bank, BankResponse, BankRequest
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Bank toEntity(BankRequest request);
 
     @Override

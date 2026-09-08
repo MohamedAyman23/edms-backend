@@ -22,6 +22,7 @@ public interface SystemSettingMapper extends EntityMapper<SystemSetting, SystemS
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     SystemSetting toEntity(SystemSettingRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface SystemSettingMapper extends EntityMapper<SystemSetting, SystemS
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(SystemSettingRequest request, @MappingTarget SystemSetting entity);
 }

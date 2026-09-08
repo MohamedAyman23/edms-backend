@@ -10,6 +10,13 @@ import java.io.ByteArrayOutputStream;
 @Service
 public class PdfGeneratorService {
 
+    /**
+     * Generates a PDF from the given HTML content.
+     * @param htmlContent The HTML content to convert to PDF.
+     * @return The generated PDF as a byte array.
+     * @throws RuntimeException If the PDF generation fails.
+     * @throws IllegalArgumentException If the input parameter is null or invalid.
+     */
     public byte[] generatePdf(String htmlContent) {
         try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
             PdfRendererBuilder builder = new PdfRendererBuilder();

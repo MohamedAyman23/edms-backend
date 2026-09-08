@@ -13,7 +13,7 @@ public record ProductResponse(
     String defaultPacking,
     String unitOfMeasure,
     String description,
-    boolean active,
+    String userStatus,
     java.time.Instant createdAt,
     java.time.Instant updatedAt,
     String createdBy,

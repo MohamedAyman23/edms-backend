@@ -22,6 +22,8 @@ public interface SupplierMapper extends EntityMapper<Supplier, SupplierResponse,
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "supplierCode", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Supplier toEntity(SupplierRequest request);
 
     @Override

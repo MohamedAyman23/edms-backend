@@ -1,11 +1,14 @@
 package com.almanara.edms.document.generated.entity;
 
 import com.almanara.edms.common.entity.BaseEntity;
+import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.type.entity.DocumentType;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+
+import java.util.Map;
 
 @Getter
 @Setter
@@ -20,6 +23,10 @@ public class GeneratedDocument extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "document_type_id", nullable = false)
     private DocumentType documentType;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "template_version_id")
+    private TemplateVersion templateVersion;
 
     @Column(name = "status", nullable = false, length = 20)
     @Enumerated(EnumType.STRING)
@@ -40,8 +47,6 @@ public class GeneratedDocument extends BaseEntity {
     @Column(name = "document_version", nullable = false, length = 20)
     private String documentVersion = "V1.0";
 
-    // ==================== ASYNC GENERATION TRACKING (V5 migration) ====================
-
     @Column(name = "generation_status", nullable = false, length = 20)
     @Enumerated(EnumType.STRING)
     private GenerationStatus generationStatus = GenerationStatus.PENDING;
@@ -52,15 +57,26 @@ public class GeneratedDocument extends BaseEntity {
     @Column(name = "generation_error", length = 1000)
     private String generationError;
 
+    @Convert(converter = RuntimeValuesConverter.class)
+    @Column(name = "runtime_values", columnDefinition = "TEXT")
+    private Map<String, String> runtimeValues;
+
     public enum DocumentStatus {
         DRAFT,
-        PROCESSING, //  generation in progress
-        COMPLETED,  // generation completed successfully
+        PROCESSING,
+        COMPLETED,
         PENDING_APPROVAL,
         APPROVED,
         ISSUED,
         CANCELLED,
-        ARCHIVED
+        ARCHIVED,
+        FAILED,
+        SENT,
+        PAID,
+        REJECTED,
+        REVOKED,
+        EXPIRED,
+        ON_HOLD
     }
 
     public void bumpMinorVersion() {
@@ -70,8 +86,7 @@ public class GeneratedDocument extends BaseEntity {
         }
         String clean = documentVersion.replace("V", "").trim();
         String[] parts = clean.split("\\.");
-        int major;
-        int minor;
+        int major, minor;
         try {
             major = Integer.parseInt(parts[0]);
             minor = parts.length > 1 ? Integer.parseInt(parts[1]) + 1 : 1;

@@ -12,7 +12,8 @@ import org.mapstruct.MappingTarget;
  * Mapper for FreightForwarder entities.
  */
 @Mapper(componentModel = "spring")
-public interface FreightForwarderMapper extends EntityMapper<FreightForwarder, FreightForwarderResponse, FreightForwarderRequest> {
+public interface FreightForwarderMapper
+        extends EntityMapper<FreightForwarder, FreightForwarderResponse, FreightForwarderRequest> {
 
     @Override
     FreightForwarderResponse toResponse(FreightForwarder entity);
@@ -25,6 +26,7 @@ public interface FreightForwarderMapper extends EntityMapper<FreightForwarder, F
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true) // ignore userStatus when creating entity from request
     FreightForwarder toEntity(FreightForwarderRequest request);
 
     @Override

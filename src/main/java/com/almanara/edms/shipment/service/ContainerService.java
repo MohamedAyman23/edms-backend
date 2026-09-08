@@ -3,6 +3,8 @@ package com.almanara.edms.shipment.service;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
+import com.almanara.edms.containertype.entity.ContainerType;
+import com.almanara.edms.containertype.ContainerTypeRepository;
 import com.almanara.edms.shipment.dto.ContainerRequest;
 import com.almanara.edms.shipment.dto.ContainerResponse;
 import com.almanara.edms.shipment.entity.Container;
@@ -25,9 +27,9 @@ public class ContainerService extends AbstractCrudService<Container, UUID, Conta
     private final ContainerRepository repository;
     private final ContainerMapper mapper;
     private final ShipmentRepository shipmentRepository;
+    private final ContainerTypeRepository containerTypeRepository;
 
-    // ==================== BASE CLASS OVERRIDES ====================
-
+    // ========== BASE OVERRIDES ==========
     @Override
     protected BaseRepository<Container, UUID> repository() {
         return repository;
@@ -55,72 +57,103 @@ public class ContainerService extends AbstractCrudService<Container, UUID, Conta
 
     @Override
     protected Set<String> sortableFields() {
-        return Set.of("containerNumber", "weightKg", "volumeCbm", "createdAt", "updatedAt");
+        return Set.of("containerNumber", "grossWeight", "netWeight", "volumeCbm", "createdAt", "updatedAt");
     }
 
-    // ==================== REFERENCE GUARD ====================
-    // Containers are not referenced by other entities.
     @Override
     protected boolean isReferencedElsewhere(UUID id) {
         return false;
     }
 
-    // ==================== CREATE ====================
-
+    // ========== CREATE ==========
     @Override
     @Transactional
     public ContainerResponse create(ContainerRequest request) {
-        log.debug("Creating container for shipment: {}", request.shipmentId());
-
-        var shipment = shipmentRepository.findById(request.shipmentId())
-                .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + request.shipmentId()));
+        log.debug("Creating container...");
 
         Container container = mapper.toEntity(request);
-        container.setShipment(shipment);
+
+        // ⬇️ Link shipment only if provided
+        if (request.shipmentId() != null) {
+            var shipment = shipmentRepository.findById(request.shipmentId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + request.shipmentId()));
+            container.setShipment(shipment);
+        } else {
+            container.setShipment(null);
+        }
+
+        // Set containerType if provided
+        if (request.containerTypeId() != null) {
+            ContainerType containerType = containerTypeRepository.findById(request.containerTypeId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Container type not found: " + request.containerTypeId()));
+            container.setContainerType(containerType);
+        }
+
         Container saved = repository.save(container);
         log.info("Container created: {}", saved.getContainerNumber());
-
-        // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
     }
 
-    // ==================== UPDATE ====================
-
+    // ========== UPDATE ==========
     @Override
     @Transactional
     public ContainerResponse update(UUID id, ContainerRequest request) {
         log.debug("Updating container: {}", id);
         Container existing = getOrThrow(id);
 
-        if (!shipmentRepository.existsById(request.shipmentId())) {
-            throw new ResourceNotFoundException("Shipment not found: " + request.shipmentId());
+        // Update scalar fields
+        mapper.updateEntityFromRequest(request, existing);
+
+        // Update shipment if provided
+        if (request.shipmentId() != null) {
+            if (!shipmentRepository.existsById(request.shipmentId())) {
+                throw new ResourceNotFoundException("Shipment not found: " + request.shipmentId());
+            }
+            // We need to fetch the Shipment entity to set it
+            var shipment = shipmentRepository.getReferenceById(request.shipmentId());
+            existing.setShipment(shipment);
+        } else {
+            // If shipmentId is null, detach from current shipment
+            existing.setShipment(null);
         }
 
-        mapper.updateEntityFromRequest(request, existing);
+        // Update containerType
+        if (request.containerTypeId() != null) {
+            ContainerType containerType = containerTypeRepository.findById(request.containerTypeId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Container type not found: " + request.containerTypeId()));
+            existing.setContainerType(containerType);
+        } else {
+            existing.setContainerType(null);
+        }
+
         Container saved = repository.save(existing);
         log.info("Container updated: {}", saved.getContainerNumber());
-
-        // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
     }
 
-    // ==================== DELETE (uses base implementation with reference guard) ====================
-
+    // ========== DELETE ==========
     @Override
     @Transactional
     public void delete(UUID id) {
         log.debug("Soft-deleting container: {}", id);
         Container container = getOrThrow(id);
-        super.delete(id); // calls isReferencedElsewhere() (currently false)
+        super.delete(id);
         log.info("Container soft-deleted: {}", container.getContainerNumber());
     }
 
-
-    // ==================== CUSTOM BUSINESS METHOD (hard delete for shipment updates) ====================
-
+    // ========== CUSTOM METHOD FOR SHIPMENT SERVICE ==========
     @Transactional
     public void deleteByShipmentId(UUID shipmentId) {
         repository.deleteByShipmentId(shipmentId);
         log.debug("Containers hard-deleted for shipment: {}", shipmentId);
     }
+
+    /**
+     * Fetches a Container entity by ID, throwing ResourceNotFoundException if not found.
+     * Public wrapper for the protected getOrThrow method.
+     */
+    public Container findEntityById(UUID id) {
+        return getOrThrow(id);
+    }
+
 }

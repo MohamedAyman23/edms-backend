@@ -22,6 +22,7 @@ public interface ConsigneeMapper extends EntityMapper<Consignee, ConsigneeRespon
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     Consignee toEntity(ConsigneeRequest request);
 
     @Override
@@ -32,5 +33,6 @@ public interface ConsigneeMapper extends EntityMapper<Consignee, ConsigneeRespon
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(ConsigneeRequest request, @MappingTarget Consignee entity);
 }
