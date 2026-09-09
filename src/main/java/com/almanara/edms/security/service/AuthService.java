@@ -96,15 +96,18 @@ public class AuthService {
 
         User saved = userRepository.save(user);
 
-        UserDetails userDetails = new org.springframework.security.core.userdetails.User(
-                saved.getUsername(),
-                saved.getPasswordHash(),
-                saved.isEnabled(),
-                true, true, true,
-                Set.of());
+        /*
+         * UserDetails userDetails = new
+         * org.springframework.security.core.userdetails.User(
+         * saved.getUsername(),
+         * saved.getPasswordHash(),
+         * saved.isEnabled(),
+         * true, true, true,
+         * Set.of());
+         */
 
-        String accessToken = jwtService.generateAccessToken(userDetails);
-        String refreshToken = jwtService.generateRefreshToken(userDetails);
+        // String accessToken = jwtService.generateAccessToken(userDetails);
+        // String refreshToken = jwtService.generateRefreshToken(userDetails);
 
         return new AuthResponse(
                 saved.getId(),
@@ -113,8 +116,8 @@ public class AuthService {
                 saved.getFullName(),
                 Set.of("ADMINISTRATOR"),
                 Set.of(),
-                accessToken,
-                refreshToken);
+                null,
+                null);
     }
 
     public AuthResponse refresh(String refreshToken) {
@@ -150,7 +153,7 @@ public class AuthService {
         Set<String> roles = user.getRoles().stream().map(r -> r.getName()).collect(Collectors.toSet());
         Set<String> permissions = user.getRoles().stream()
                 .flatMap(r -> r.getPermissions().stream())
-            .map(p -> p.getName())
+                .map(p -> p.getName())
                 .collect(Collectors.toSet());
 
         return new AuthResponse(
