@@ -1,10 +1,13 @@
 -- ============================================================
--- V2__seed_data.sql
--- ALL SEED DATA INSERTS (Permissions, Roles, and Role Links)
+-- V3__seed_data.sql
+-- Seeds all Permissions, Roles, and assigns permissions to roles.
 -- ============================================================
 
--- 1. Seed Default Permissions (from original V2)
+SET search_path TO edms;
+
+-- 1. Seed Default Permissions (all from V2 + additions)
 INSERT INTO permissions (id, name, description) VALUES
+    -- Core CRUD
     (gen_random_uuid(), 'USER_READ', 'Can view users'),
     (gen_random_uuid(), 'USER_CREATE', 'Can create users'),
     (gen_random_uuid(), 'USER_UPDATE', 'Can update users'),
@@ -51,10 +54,8 @@ INSERT INTO permissions (id, name, description) VALUES
     (gen_random_uuid(), 'REPORT_READ', 'Can view reports'),
     (gen_random_uuid(), 'SETTINGS_READ', 'Can view system settings'),
     (gen_random_uuid(), 'SETTINGS_UPDATE', 'Can update system settings'),
-    (gen_random_uuid(), 'SETTINGS_DELETE', 'Can delete system settings');
-
--- 1.1 Add missing permissions from V4, V9, V10
-INSERT INTO permissions (id, name, description) VALUES
+    (gen_random_uuid(), 'SETTINGS_DELETE', 'Can delete system settings'),
+    -- Additional master data permissions
     (gen_random_uuid(), 'PERMISSION_READ', 'Can view permissions'),
     (gen_random_uuid(), 'PERMISSION_CREATE', 'Can create permissions'),
     (gen_random_uuid(), 'PERMISSION_UPDATE', 'Can update permissions'),
@@ -144,7 +145,7 @@ INSERT INTO permissions (id, name, description) VALUES
     (gen_random_uuid(), 'DOCUMENT_TYPE_UPDATE', 'Can update document types'),
     (gen_random_uuid(), 'DOCUMENT_TYPE_DELETE', 'Can delete document types'),
     (gen_random_uuid(), 'SETTINGS_CREATE', 'Can create system settings'),
-    -- VIEW_DELETED and PURGE permissions from V9
+    -- View Deleted & Purge
     (gen_random_uuid(), 'BANK_VIEW_DELETED', 'Can view deleted banks'),
     (gen_random_uuid(), 'BANK_PURGE', 'Can permanently purge banks'),
     (gen_random_uuid(), 'CERTIFICATE_TYPE_VIEW_DELETED', 'Can view deleted certificate types'),
@@ -209,10 +210,9 @@ INSERT INTO permissions (id, name, description) VALUES
     (gen_random_uuid(), 'SYSTEM_SETTING_PURGE', 'Can permanently purge system settings'),
     (gen_random_uuid(), 'TEMPLATE_VIEW_DELETED', 'Can view deleted templates'),
     (gen_random_uuid(), 'TEMPLATE_PURGE', 'Can permanently purge templates'),
-    -- TEMPLATE_PUBLISH from V10
     (gen_random_uuid(), 'TEMPLATE_PUBLISH', 'Can publish template versions');
 
--- 2. Seed Default Roles (same as original)
+-- 2. Seed Default Roles
 INSERT INTO roles (id, name, description) VALUES
     (gen_random_uuid(), 'ADMINISTRATOR', 'Full system access'),
     (gen_random_uuid(), 'SALES', 'Sales operations: customers, quotations, sales contracts'),
@@ -221,7 +221,7 @@ INSERT INTO roles (id, name, description) VALUES
     (gen_random_uuid(), 'FINANCE', 'Financial data: currencies, payment terms, banks'),
     (gen_random_uuid(), 'MANAGEMENT', 'Read-only access to dashboards and reports');
 
--- 3. Assign all permissions to ADMINISTRATOR (including all new ones)
+-- 3. Assign all permissions to ADMINISTRATOR
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r, permissions p
@@ -231,7 +231,7 @@ WHERE r.name = 'ADMINISTRATOR'
     WHERE rp.role_id = r.id AND rp.permission_id = p.id
   );
 
--- 4. Assign limited permissions to SALES (original + some new? We'll keep original set)
+-- 4. Assign permissions to SALES
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r, permissions p
@@ -243,7 +243,7 @@ WHERE r.name = 'SALES'
     WHERE rp.role_id = r.id AND rp.permission_id = p.id
   );
 
--- 5. Assign permissions to DOCUMENTATION (original + TEMPLATE_PUBLISH)
+-- 5. Assign permissions to DOCUMENTATION (including TEMPLATE_PUBLISH)
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r, permissions p
@@ -257,7 +257,7 @@ WHERE r.name = 'DOCUMENTATION'
     WHERE rp.role_id = r.id AND rp.permission_id = p.id
   );
 
--- 6. Assign permissions to LOGISTICS (original)
+-- 6. Assign permissions to LOGISTICS
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r, permissions p
@@ -269,7 +269,7 @@ WHERE r.name = 'LOGISTICS'
     WHERE rp.role_id = r.id AND rp.permission_id = p.id
   );
 
--- 7. Assign permissions to FINANCE (original)
+-- 7. Assign permissions to FINANCE
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r, permissions p
@@ -280,7 +280,7 @@ WHERE r.name = 'FINANCE'
     WHERE rp.role_id = r.id AND rp.permission_id = p.id
   );
 
--- 8. Assign permissions to MANAGEMENT (read-only)
+-- 8. Assign READ permissions to MANAGEMENT (all *_READ, AUDIT_READ, REPORT_READ)
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r, permissions p
