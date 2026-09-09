@@ -12,6 +12,8 @@ import org.mapstruct.MappingTarget;
 public interface CustomerMapper extends EntityMapper<Customer, CustomerResponse, CustomerRequest> {
 
     @Override
+    @Mapping(target = "totalOrders", ignore = true)
+    @Mapping(target = "totalOrderValue", ignore = true)
     CustomerResponse toResponse(Customer entity);
 
     @Override

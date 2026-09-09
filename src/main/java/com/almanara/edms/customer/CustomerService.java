@@ -9,6 +9,14 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
+import com.almanara.edms.order.dto.CustomerOrderSummaryResponse;
+import com.almanara.edms.order.dto.OrderPageResponse;
+import com.almanara.edms.order.repository.CustomerOrderSummaryProjection;
+import com.almanara.edms.order.repository.OrderRepository;
+import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -16,7 +24,10 @@ import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.customer.dto.CustomerRequest;
 import com.almanara.edms.customer.dto.CustomerResponse;
+import com.almanara.edms.customer.dto.CustomerWithStatisticsResponse;
 import com.almanara.edms.customer.entity.Customer;
+import com.almanara.edms.customer.repository.CustomerRepository;
+import com.almanara.edms.customer.repository.CustomerWithStatisticsProjection;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -47,6 +58,7 @@ public class CustomerService extends AbstractCrudService<Customer, UUID, Custome
     private final CustomerMapper mapper;
     private final DocumentSelectionRepository documentSelectionRepository;
     private final SequenceNumberService sequenceNumberService;
+    private final OrderRepository orderRepository;
 
     // ==================== BASE CLASS OVERRIDES ====================
 
@@ -219,7 +231,6 @@ public class CustomerService extends AbstractCrudService<Customer, UUID, Custome
 
         // Validate uniqueness
         validateCustomerCodeUniqueness(customerCode, null);
-        
 
         Customer customer = mapper.toEntity(request);
         customer.setCustomerCode(customerCode);
@@ -300,5 +311,64 @@ public class CustomerService extends AbstractCrudService<Customer, UUID, Custome
     @Transactional(readOnly = true)
     public boolean existsByEmail(String email) {
         return repository.existsByEmailAndActiveTrue(email);
+    }
+
+    /**
+     * Get all orders for a specific customer.
+     *
+     * @param customerId the ID of the customer
+     * @param pageable   the pagination information
+     * @return a page of orders for the customer
+     */
+    @Transactional(readOnly = true)
+    public OrderPageResponse getCustomerOrders(UUID customerId, Pageable pageable) {
+
+        if (!repository.existsById(customerId)) {
+            throw new ResourceNotFoundException(
+                    "Customer not found: " + customerId);
+        }
+
+        Page<CustomerOrderSummaryProjection> page = orderRepository.findCustomerOrderSummaries(
+                customerId,
+                pageable);
+
+        Page<CustomerOrderSummaryResponse> response = page.map(projection -> new CustomerOrderSummaryResponse(
+                projection.getId(),
+                projection.getOrderNumber(),
+                projection.getOrderType(),
+                projection.getStatus(),
+                projection.getCurrency(),
+                projection.getTotalAmount(),
+                projection.getOrderedAt()));
+
+        return OrderPageResponse.from(response);
+    }
+
+    /**
+     * Find all customers with their order statistics.
+     *
+     * @param pageable the pagination information
+     * @return a page of customers with their order statistics
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<CustomerWithStatisticsResponse> findAllWithStatistics(Pageable pageable) {
+
+        Page<CustomerWithStatisticsProjection> page = repository.findAllWithStatistics(pageable);
+
+        Page<CustomerWithStatisticsResponse> response = page.map(projection -> new CustomerWithStatisticsResponse(
+                projection.getId(),
+                projection.getCustomerCode(),
+                projection.getCompanyName(),
+                projection.getCountry(),
+                projection.getCity(),
+                projection.getEmail(),
+                projection.getPhone(),
+                projection.getPreferredCurrency(),
+                projection.getTotalOrders(),
+                projection.getTotalOrderValue(),
+                projection.getCreatedAt(),
+                projection.getUpdatedAt()));
+
+        return PageResponse.from(response);
     }
 }

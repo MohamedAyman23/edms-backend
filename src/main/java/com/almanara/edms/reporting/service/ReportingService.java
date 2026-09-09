@@ -1,6 +1,6 @@
 package com.almanara.edms.reporting.service;
 
-import com.almanara.edms.customer.CustomerRepository;
+import com.almanara.edms.customer.repository.CustomerRepository;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.product.ProductRepository;
 import com.almanara.edms.reporting.ReportingRepository;

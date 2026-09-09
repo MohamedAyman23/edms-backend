@@ -1,0 +1,88 @@
+package com.almanara.edms.order.repository;
+
+import com.almanara.edms.common.repository.BaseRepository;
+import com.almanara.edms.order.entity.Order;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface OrderRepository extends BaseRepository<Order, UUID> {
+
+    long countByActiveTrue();
+
+    Optional<Order> findByOrderNumber(String orderNumber);
+
+    boolean existsByOrderNumber(String orderNumber);
+
+    boolean existsByCustomerIdAndActiveTrue(UUID customerId);
+
+    /**
+     * Full order read.
+     *
+     * Loads:
+     * Order -> Customer
+     * Order -> Items -> Product
+     *
+     * in one controlled fetch plan.
+     */
+    @EntityGraph(attributePaths = {
+            "customer",
+            "items",
+            "items.product"
+    })
+    @Query("""
+            SELECT DISTINCT o
+            FROM Order o
+            WHERE o.id = :id
+              AND o.active = true
+            """)
+    Optional<Order> findActiveByIdWithDetails(
+            @Param("id") UUID id
+    );
+
+    @EntityGraph(attributePaths = {
+            "customer",
+            "items",
+            "items.product"
+    })
+    @Query("""
+            SELECT DISTINCT o
+            FROM Order o
+            WHERE o.orderNumber = :orderNumber
+              AND o.active = true
+            """)
+    Optional<Order> findActiveByOrderNumberWithDetails(
+            @Param("orderNumber") String orderNumber
+    );
+
+    /**
+     * Used for Customer -> Orders page.
+     *
+     * IMPORTANT:
+     * This intentionally returns lightweight projections rather than
+     * full Order entities.
+     */
+    @Query("""
+            SELECT
+                o.id AS id,
+                o.orderNumber AS orderNumber,
+                o.orderType AS orderType,
+                o.status AS status,
+                o.currency AS currency,
+                o.totalAmount AS totalAmount,
+                o.orderedAt AS orderedAt
+            FROM Order o
+            WHERE o.customer.id = :customerId
+              AND o.active = true
+            ORDER BY o.createdAt DESC
+            """)
+    Page<CustomerOrderSummaryProjection> findCustomerOrderSummaries(
+            @Param("customerId") UUID customerId,
+            Pageable pageable
+    );
+}
