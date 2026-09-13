@@ -1,14 +1,9 @@
 package com.almanara.edms.security.service;
 
-import com.almanara.edms.security.dto.AuthResponse;
-import com.almanara.edms.security.dto.LoginRequest;
-import com.almanara.edms.security.dto.RegisterRequest;
-import com.almanara.edms.security.entity.User;
-import com.almanara.edms.security.jwt.JwtService;
-import com.almanara.edms.security.repository.RoleRepository;
-import com.almanara.edms.security.repository.UserRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import java.util.Date;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -20,9 +15,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Date;
-import java.util.Set;
-import java.util.stream.Collectors;
+import com.almanara.edms.security.dto.AuthResponse;
+import com.almanara.edms.security.dto.LoginRequest;
+import com.almanara.edms.security.dto.RegisterRequest;
+import com.almanara.edms.security.entity.User;
+import com.almanara.edms.security.jwt.JwtService;
+import com.almanara.edms.security.repository.RoleRepository;
+import com.almanara.edms.security.repository.UserRepository;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
@@ -57,15 +59,16 @@ public class AuthService {
                 .map(p -> p.getName())
                 .collect(Collectors.toSet());
 
-        return new AuthResponse(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail(),
-                user.getFullName(),
-                roles,
-                permissions,
-                accessToken,
-                refreshToken);
+        return AuthResponse.builder()
+                .id(user.getId())
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .roles(roles)
+                .permissions(permissions)
+                .accessToken(accessToken)
+                .refreshToken(refreshToken)
+                .build();
     }
 
     /**
@@ -104,20 +107,17 @@ public class AuthService {
          * saved.isEnabled(),
          * true, true, true,
          * Set.of());
+         *
+         * String accessToken = jwtService.generateAccessToken(userDetails);
+         * String refreshToken = jwtService.generateRefreshToken(userDetails);
          */
 
-        // String accessToken = jwtService.generateAccessToken(userDetails);
-        // String refreshToken = jwtService.generateRefreshToken(userDetails);
-
-        return new AuthResponse(
-                saved.getId(),
-                saved.getUsername(),
-                saved.getEmail(),
-                saved.getFullName(),
-                Set.of("ADMINISTRATOR"),
-                Set.of(),
-                null,
-                null);
+        return AuthResponse.builder()
+                .id(saved.getId())
+                .username(saved.getUsername())
+                .email(saved.getEmail())
+                .fullName(saved.getFullName())
+                .build();
     }
 
     public AuthResponse refresh(String refreshToken) {
@@ -156,15 +156,16 @@ public class AuthService {
                 .map(p -> p.getName())
                 .collect(Collectors.toSet());
 
-        return new AuthResponse(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail(),
-                user.getFullName(),
-                roles,
-                permissions,
-                newAccessToken,
-                newRefreshToken);
+        return AuthResponse.builder()
+        .id(user.getId())
+        .username(user.getUsername())
+        .email(user.getEmail())
+        .fullName(user.getFullName())
+        .roles(roles)
+        .permissions(permissions)
+        .accessToken(newAccessToken)
+        .refreshToken(newRefreshToken)
+        .build();
     }
 
     /**

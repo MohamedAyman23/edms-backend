@@ -1,21 +1,29 @@
 package com.almanara.edms.security.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
 import java.util.Set;
 import java.util.UUID;
 
-public record AuthResponse(
-        UUID id,
-        String username,
-        String email,
-        String fullName,
-        Set<String> roles,
-        Set<String> permissions,
-        String accessToken,
-        String refreshToken,
-        String tokenType) {
-    public AuthResponse(UUID id, String username, String email, String fullName,
-            Set<String> roles, Set<String> permissions,
-            String accessToken, String refreshToken) {
-        this(id, username, email, fullName, roles, permissions, accessToken, refreshToken, "Bearer");
-    }
+@Getter
+@Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public class AuthResponse {
+
+    private UUID id;
+    private String username;
+    private String email;
+    private String fullName;
+    private Set<String> roles;
+    private Set<String> permissions;
+    private String accessToken;
+    private String refreshToken;
 }
