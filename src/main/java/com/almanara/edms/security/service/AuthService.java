@@ -47,6 +47,9 @@ public class AuthService {
 
         UserDetails userDetails = (UserDetails) auth.getPrincipal();
 
+        if (!userDetails.isEnabled() || !userDetails.isAccountNonLocked()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User account is disabled");
+        }
         User user = userRepository.findByUsernameWithRolesAndPermissions(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
@@ -129,6 +132,10 @@ public class AuthService {
         User user = userRepository.findByUsernameWithRolesAndPermissions(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
+        if (!user.isEnabled() || !user.isAccountNonLocked()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User account is disabled");
+        }
+
         UserDetails userDetails = new org.springframework.security.core.userdetails.User(
                 user.getUsername(),
                 user.getPasswordHash(),
@@ -157,15 +164,15 @@ public class AuthService {
                 .collect(Collectors.toSet());
 
         return AuthResponse.builder()
-        .id(user.getId())
-        .username(user.getUsername())
-        .email(user.getEmail())
-        .fullName(user.getFullName())
-        .roles(roles)
-        .permissions(permissions)
-        .accessToken(newAccessToken)
-        .refreshToken(newRefreshToken)
-        .build();
+                .id(user.getId())
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .roles(roles)
+                .permissions(permissions)
+                .accessToken(newAccessToken)
+                .refreshToken(newRefreshToken)
+                .build();
     }
 
     /**
