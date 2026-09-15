@@ -6,6 +6,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import com.almanara.edms.common.entity.BaseEntity;
+import com.almanara.edms.document.signature.entity.Signature;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -53,6 +54,17 @@ public class TemplateVersion extends BaseEntity {
 
     @Column(name = "published_at")
     private Instant publishedAt;
+
+    /**
+     * Optional signature to stamp on documents generated from this version.
+     * Nullable — a template version with no signature simply doesn't stamp
+     * anything, even if the user selected a signature at generation time.
+     * The FK is ON DELETE SET NULL (see V6 migration), so purging a
+     * signature doesn't break templates — it just clears the reference.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "signature_id")
+    private Signature signature;
 
     public enum Status {
         DRAFT, PUBLISHED

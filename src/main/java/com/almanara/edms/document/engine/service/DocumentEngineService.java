@@ -1,37 +1,40 @@
 package com.almanara.edms.document.engine.service;
 
+import java.io.IOException;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+
 import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
-import com.almanara.edms.document.engine.renderer.ExcelJsonRenderer;
 import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
-import com.almanara.edms.document.engine.renderer.PdfFileTemplateRenderer;
 import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
+import com.almanara.edms.document.signature.entity.Signature;
+import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.template.entity.TemplateVersion;
+import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Async;
-import org.springframework.stereotype.Service;
-
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class DocumentEngineService {
 
+        private final DocumentConversionService conversionService;
+        private final SignatureStamper signatureStamper;
+        private final SignatureService signatureService;
         private final DocumentGenerationTransactionService transactionService;
-        private final PdfGeneratorService pdfGeneratorService;
-        private final ExcelGeneratorService excelGeneratorService;
         private final ExcelTemplateRenderer excelTemplateRenderer;
-        private final ExcelJsonRenderer excelJsonRenderer;
-        private final PdfFileTemplateRenderer pdfFileTemplateRenderer;
         private final FileStorageService fileStorageService;
         private final GeneratedDocumentService generatedDocumentService;
         private final DocumentSelectionRepository documentSelectionRepository;
@@ -40,13 +43,10 @@ public class DocumentEngineService {
         /**
          * Generates a document for the given ID and format.
          * @param documentId The ID of the document to generate.
-         * @param formatValue The desired format (e.g., PDF, EXCEL, WORD
+         * @param formatValue The desired output format (PDF, EXCEL, WORD).
          * @return A response containing details of the generated document.
          * @throws IllegalArgumentException If the document ID or format is invalid, or if the document is not in a valid state for generation.
-         * @throws DocumentGenerationException If there is an error during the document generation process.
-         * @throws DocumentNotFoundException If the document with the given ID does not exist.
          * @throws IllegalStateException If the generated content is invalid or missing for the specified format.
-         * @throws Exception For any other unexpected errors during generation.
          */
         public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue) {
                 DocumentFormat format = DocumentFormat.fromString(formatValue);
@@ -54,120 +54,167 @@ public class DocumentEngineService {
 
                 RenderedDocument rendered = transactionService.loadAndRender(documentId, format);
 
-                byte[] fileContent;
-                String mimeType;
-                String fileExtension;
-                String formatFolder;
+                // Load doc + its template version once
+                GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
+                TemplateVersion templateVersion = doc.getTemplateVersion();
+                if (templateVersion == null) {
+                        throw new IllegalStateException(
+                                        "No template version associated with document " + documentId);
+                }
+                TemplateVersion.SourceType sourceType = templateVersion.getSourceType();
 
-                switch (format) {
-                        case EXCEL -> {
-                                GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
-                                var templateVersion = doc.getTemplateVersion();
+                // ---- 1. Render the template in its NATIVE shape ----
+                byte[] renderedNative;
+                switch (sourceType) {
+                        case UPLOADED_EXCEL -> renderedNative = excelTemplateRenderer.render(
+                                        templateVersion.getStorageKey(), rendered.context());
+                        case UPLOADED_WORD -> renderedNative = wordFileTemplateRenderer.render(
+                                        templateVersion.getStorageKey(), rendered.context());
+                        default -> throw new IllegalArgumentException(
+                                        "Only Excel and Word templates are supported. " +
+                                                        "PDF and Designer templates are no longer accepted (PDF is derived).");
+                }
 
-                                if (templateVersion != null &&
-                                                templateVersion.getSourceType() == TemplateVersion.SourceType.UPLOADED_EXCEL
-                                                &&
-                                                templateVersion.getStorageKey() != null) {
-
-                                        fileContent = excelTemplateRenderer.render(templateVersion.getStorageKey(),
-                                                        rendered.context());
-
-                                        // ----- Use template extension -----
-                                        String storageKey = templateVersion.getStorageKey();
-                                        String ext = getExtensionFromStorageKey(storageKey);
-                                        fileExtension = ext.isBlank() ? ".xlsx" : ext;
-                                        mimeType = getMimeTypeForExtension(fileExtension);
-                                        formatFolder = "excel";
-
-                                } else if (templateVersion != null &&
-                                                templateVersion.getSourceType() == TemplateVersion.SourceType.DESIGNER
-                                                &&
-                                                templateVersion.getDefinition() != null) {
-                                        fileContent = excelJsonRenderer.render(templateVersion.getDefinition(),
-                                                        rendered.context());
-                                        fileExtension = ".xlsx";
-                                        mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-                                        formatFolder = "excel";
+                // ---- 2. Resolve + stamp the signature ----
+                // Priority: per-generation override > template version's pinned signature.
+                UUID signatureId = resolveSignatureIdForDocument(doc, templateVersion);
+                if (signatureId != null) {
+                        Signature sig = signatureService.resolveForStamping(signatureId);
+                        if (sig == null) {
+                                log.warn("Signature {} was not found or is inactive — skipping.", signatureId);
+                        } else {
+                                FileDownloadResponse sigDownload = fileStorageService.downloadFile(sig.getStorageKey());
+                                if (sigDownload == null) {
+                                        log.warn("Signature {} image (storage key '{}') could not be downloaded — skipping.",
+                                                        signatureId, sig.getStorageKey());
                                 } else {
-                                        fileContent = excelGeneratorService.generateExcel(rendered.context());
-                                        fileExtension = ".xlsx";
-                                        mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-                                        formatFolder = "excel";
-                                }
-                        }
-                        case WORD -> {
-                                GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
-                                var templateVersion = doc.getTemplateVersion();
-
-                                if (templateVersion != null &&
-                                                templateVersion.getSourceType() == TemplateVersion.SourceType.UPLOADED_WORD
-                                                &&
-                                                templateVersion.getStorageKey() != null) {
-                                        fileContent = wordFileTemplateRenderer.render(templateVersion.getStorageKey(),
-                                                        rendered.context());
-                                        fileExtension = ".docx";
-                                        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-                                        formatFolder = "word";
-                                } else {
-                                        throw new IllegalArgumentException(
-                                                        "WORD output requires an uploaded Word template (sourceType = UPLOADED_WORD). "
-                                                                        +
-                                                                        "No such template found for document: "
-                                                                        + documentId);
-                                }
-                        }
-                        default -> { // PDF
-                                GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
-                                var templateVersion = doc.getTemplateVersion();
-
-                                if (templateVersion != null &&
-                                                templateVersion.getSourceType() == TemplateVersion.SourceType.UPLOADED_PDF
-                                                &&
-                                                templateVersion.getStorageKey() != null) {
-                                        fileContent = pdfFileTemplateRenderer.render(templateVersion.getStorageKey(),
-                                                        rendered.context());
-                                        fileExtension = ".pdf";
-                                        mimeType = "application/pdf";
-                                        formatFolder = "pdf";
-                                } else {
-                                        if (rendered.html() == null) {
-                                                throw new IllegalStateException(
-                                                                "No HTML content generated for PDF rendering");
+                                        byte[] sigImage = sigDownload.content();
+                                        try {
+                                                renderedNative = switch (sourceType) {
+                                                        case UPLOADED_EXCEL -> signatureStamper.stampExcel(renderedNative, sigImage);
+                                                        case UPLOADED_WORD -> signatureStamper.stampWord(renderedNative, sigImage);
+                                                        default -> renderedNative;
+                                                };
+                                                log.info("Stamped signature {} onto document {}", signatureId, documentId);
+                                        } catch (IOException e) {
+                                                throw new RuntimeException(
+                                                                "Failed to stamp signature " + signatureId + " onto document "
+                                                                                + documentId,
+                                                                e);
                                         }
-                                        fileContent = pdfGeneratorService.generatePdf(rendered.html());
-                                        fileExtension = ".pdf";
-                                        mimeType = "application/pdf";
-                                        formatFolder = "pdf";
                                 }
                         }
                 }
 
-                // ----- Build meaningful file name: DocumentTypeName_DocumentNumber.extension
-                // -----
+                // ---- 3. Decide the final export format ----
+                boolean templateIsExcel = sourceType == TemplateVersion.SourceType.UPLOADED_EXCEL;
+                boolean templateIsWord = sourceType == TemplateVersion.SourceType.UPLOADED_WORD;
+                boolean wantsPdf = format == DocumentFormat.PDF;
+
+                // The requested format must be PDF (always derivable via conversion) or
+                // match the template's own native type. Without this, requesting e.g.
+                // EXCEL against a Word-sourced template silently returned a .docx file
+                // instead of failing — "format" was otherwise ignored for non-PDF requests.
+                if (!wantsPdf) {
+                        if (format == DocumentFormat.EXCEL && !templateIsExcel) {
+                                throw new IllegalArgumentException(
+                                                "EXCEL was requested but template version " + templateVersion.getId()
+                                                                + " is not an uploaded Excel template.");
+                        }
+                        if (format == DocumentFormat.WORD && !templateIsWord) {
+                                throw new IllegalArgumentException(
+                                                "WORD was requested but template version " + templateVersion.getId()
+                                                                + " is not an uploaded Word template.");
+                        }
+                }
+
+                byte[] fileContent;
+                String fileExtension;
+                String mimeType;
+                String formatFolder;
+
+                if (wantsPdf && (templateIsExcel || templateIsWord)) {
+                        // PDF conversion path. The source extension matters for LibreOffice —
+                        // it needs to know whether to invoke the Calc or Writer filter. For
+                        // Excel we read the extension off the storage key so that an .xlsm /
+                        // .xltx / .xltm template still converts correctly; for Word, only
+                        // .docx is accepted so we can hard-code it.
+                        String srcExt = templateIsExcel
+                                        ? resolveExcelSourceExtension(templateVersion.getStorageKey())
+                                        : "docx";
+                        fileContent = conversionService.toPdf(renderedNative, srcExt);
+                        fileExtension = ".pdf";
+                        mimeType = "application/pdf";
+                        formatFolder = "pdf";
+                } else if (templateIsExcel) {
+                        // Native Excel output — preserve the template's original extension
+                        // (.xlsx / .xlsm / .xltx / .xltm) and pick the matching MIME type, so
+                        // a macro-enabled template doesn't get silently renamed to .xlsx.
+                        fileContent = renderedNative;
+                        String storageKey = templateVersion.getStorageKey();
+                        String ext = getExtensionFromStorageKey(storageKey);
+                        fileExtension = ext.isBlank() ? ".xlsx" : ext;
+                        mimeType = getMimeTypeForExtension(fileExtension);
+                        formatFolder = "excel";
+                } else {
+                        fileContent = renderedNative;
+                        fileExtension = ".docx";
+                        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                        formatFolder = "word";
+                }
+
+                // ----- Build meaningful file name -----
                 String docTypeName = sanitizeFileName(rendered.context().documentTypeName());
                 String docNumber = rendered.context().documentNumber();
                 String finalFileName = docTypeName + "_" + docNumber + fileExtension;
 
-                // Build storage key: generated/{formatFolder}/{finalFileName}
                 String customKey = "generated/" + formatFolder + "/" + finalFileName;
 
-                // Upload with custom key
-                FileUploadResponse uploadResponse = fileStorageService.uploadFileWithKey(fileContent, customKey,
-                                mimeType);
+                FileUploadResponse uploadResponse = fileStorageService.uploadFileWithKey(
+                                fileContent, customKey, mimeType);
 
-                // Persist the generated file metadata
-                GeneratedDocumentResponse response = transactionService.persistGeneratedFile(documentId, uploadResponse,
-                                mimeType);
+                GeneratedDocumentResponse response = transactionService.persistGeneratedFile(
+                                documentId, uploadResponse, mimeType);
 
                 log.info("Document generated successfully: {} (version: {}) -> stored as {}",
                                 response.documentNumber(), response.documentVersion(), customKey);
                 return response;
         }
 
+        /**
+         * Resolves which signature (if any) to stamp on this document.
+         *
+         * Priority:
+         *   1. Per-generation override, read from the document's runtimeValues
+         *      (key {@code "_signatureId"}), if present.
+         *   2. The template version's pinned signature.
+         *   3. Null — no signature stamped.
+         */
+        private UUID resolveSignatureIdForDocument(GeneratedDocument doc,
+                        TemplateVersion templateVersion) {
+                var rv = doc.getRuntimeValues();
+                if (rv != null) {
+                        String raw = rv.get("_signatureId");
+                        if (raw != null && !raw.isBlank()) {
+                                try {
+                                        return UUID.fromString(raw);
+                                } catch (IllegalArgumentException e) {
+                                        log.warn("Invalid _signatureId in runtime values: {}", raw);
+                                }
+                        }
+                }
+                return templateVersion.getSignature() != null
+                                ? templateVersion.getSignature().getId()
+                                : null;
+        }
+
         // ---------- Helper Methods ----------
 
         /**
-         * Extracts the file extension from a storage key.
+         * Extracts the file extension from a storage key, including the leading dot.
+         * Returns an empty string when the storage key has no extension.
+         *
+         * Example: "templates/excel/{docTypeId}/Packing_List_<uuid>.xlsm" -> ".xlsm"
          */
         private String getExtensionFromStorageKey(String storageKey) {
                 if (storageKey == null || storageKey.isBlank()) {
@@ -183,13 +230,31 @@ public class DocumentEngineService {
         }
 
         /**
-         * Returns the MIME type for a given file extension.
+         * Maps an Excel storage key to the extension LibreOffice needs for PDF conversion.
+         * Falls back to "xlsx" if the storage key has no extension or the extension
+         * is not one LibreOffice recognises.
+         */
+        private String resolveExcelSourceExtension(String storageKey) {
+                String ext = getExtensionFromStorageKey(storageKey).toLowerCase();
+                if (ext.startsWith(".")) {
+                        ext = ext.substring(1);
+                }
+                return switch (ext) {
+                        case "xlsx", "xlsm", "xltx", "xltm" -> ext;
+                        default -> "xlsx";
+                };
+        }
+
+        /**
+         * Returns the MIME type for a given file extension. Accepts the extension
+         * with or without a leading dot.
          */
         private String getMimeTypeForExtension(String extension) {
                 if (extension == null || extension.isBlank()) {
                         return "application/octet-stream";
                 }
-                return switch (extension.toLowerCase()) {
+                String ext = extension.startsWith(".") ? extension.toLowerCase() : ("." + extension.toLowerCase());
+                return switch (ext) {
                         case ".xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                         case ".xlsm" -> "application/vnd.ms-excel.sheet.macroEnabled.12";
                         case ".xls" -> "application/vnd.ms-excel";
@@ -251,32 +316,18 @@ public class DocumentEngineService {
                         throw new IllegalArgumentException("No template version associated with this document.");
                 }
 
-                if (templateVersion.getSourceType() == TemplateVersion.SourceType.DESIGNER &&
-                                (templateVersion.getDefinition() == null
-                                                || templateVersion.getDefinition().isBlank())) {
-                        throw new IllegalArgumentException("Template definition is empty for document type: " +
-                                        doc.getDocumentType().getCode());
+                var sourceType = templateVersion.getSourceType();
+                if (sourceType != TemplateVersion.SourceType.UPLOADED_EXCEL
+                                && sourceType != TemplateVersion.SourceType.UPLOADED_WORD) {
+                        throw new IllegalArgumentException(
+                                        "Only Excel and Word templates are supported. Source type was: " + sourceType);
                 }
 
-                if (templateVersion.getSourceType() == TemplateVersion.SourceType.UPLOADED_EXCEL &&
-                                (templateVersion.getStorageKey() == null
-                                                || templateVersion.getStorageKey().isBlank())) {
-                        throw new IllegalArgumentException("Excel template file not found for document type: " +
-                                        doc.getDocumentType().getCode());
-                }
-
-                if (templateVersion.getSourceType() == TemplateVersion.SourceType.UPLOADED_PDF &&
-                                (templateVersion.getStorageKey() == null
-                                                || templateVersion.getStorageKey().isBlank())) {
-                        throw new IllegalArgumentException("PDF template file not found for document type: " +
-                                        doc.getDocumentType().getCode());
-                }
-
-                if (templateVersion.getSourceType() == TemplateVersion.SourceType.UPLOADED_WORD &&
-                                (templateVersion.getStorageKey() == null
-                                                || templateVersion.getStorageKey().isBlank())) {
-                        throw new IllegalArgumentException("Word template file not found for document type: " +
-                                        doc.getDocumentType().getCode());
+                if (templateVersion.getStorageKey() == null
+                                || templateVersion.getStorageKey().isBlank()) {
+                        throw new IllegalArgumentException("Template file not found for document type: "
+                                        + doc.getDocumentType().getCode()
+                                        + " (sourceType=" + sourceType + ")");
                 }
 
                 DocumentFormat.fromString(format);

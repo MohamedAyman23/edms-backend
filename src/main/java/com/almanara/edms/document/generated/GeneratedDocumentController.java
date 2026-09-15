@@ -34,7 +34,9 @@ public class GeneratedDocumentController
     private final FileStorageService fileStorageService;
 
     @Override
-    protected GeneratedDocumentService service() { return service; }
+    protected GeneratedDocumentService service() {
+        return service;
+    }
 
     @Override
     @GetMapping
@@ -84,6 +86,7 @@ public class GeneratedDocumentController
         ByteArrayResource resource = new ByteArrayResource(file.content());
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + file.fileName() + "\"")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")// prevent caching of sensitive documents
                 .contentType(MediaType.parseMediaType(file.contentType()))
                 .contentLength(file.size())
                 .body(resource);

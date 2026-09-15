@@ -1,27 +1,30 @@
 package com.almanara.edms.document.engine.service;
 
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.almanara.edms.document.engine.dto.DocumentContext;
 import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
 import com.almanara.edms.document.engine.exception.DocumentNotFoundException;
-import com.almanara.edms.document.engine.renderer.PdfTemplateRenderer;
 import com.almanara.edms.document.generated.GeneratedDocumentMapper;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.selection.entity.DocumentSelection;
-import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.file.dto.FileUploadResponse;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.Instant;
-import java.util.*;
 
 @Slf4j
 @Service
@@ -31,16 +34,25 @@ public class DocumentGenerationTransactionService {
         private final GeneratedDocumentRepository generatedDocumentRepository;
         private final DocumentSelectionRepository documentSelectionRepository;
         private final DataFetcherService dataFetcherService;
-        private final PdfTemplateRenderer pdfTemplateRenderer;
         private final GeneratedDocumentMapper generatedDocumentMapper;
 
         /**
          * Loads and renders a document.
+         *
+         * NOTE: {@code format} is accepted for compatibility with the caller
+         * (DocumentEngineService) but is no longer used to decide whether to
+         * produce HTML — HTML was only ever produced for DESIGNER-sourced PDF
+         * templates, and that path has been retired. The actual content is
+         * produced downstream by DocumentEngineService from the template
+         * version's storage key (Excel or Word).
+         *
          * @param documentId The ID of the document to load and render.
-         * @param format The format to render the document in.
+         * @param format     The requested output format (kept for signature stability).
          * @return The rendered document.
-         * @throws DocumentNotFoundException If the document with the given ID does not exist.
-         * @throws DocumentGenerationException If there is an error during the document generation process.
+         * @throws DocumentNotFoundException   If the document with the given ID does
+         *                                     not exist.
+         * @throws DocumentGenerationException If there is an error during the document
+         *                                     generation process.
          */
         @Transactional(readOnly = true)
         public RenderedDocument loadAndRender(UUID documentId, DocumentFormat format) {
@@ -90,16 +102,7 @@ public class DocumentGenerationTransactionService {
 
                 log.info(" DocumentContext tables: {}", tables);
 
-                String html = null;
-                if (format == DocumentFormat.PDF) {
-                        TemplateVersion version = document.getTemplateVersion();
-                        if (version == null || version.getDefinition() == null) {
-                                throw new DocumentGenerationException("No PDF template definition.");
-                        }
-                        html = pdfTemplateRenderer.render(version.getDefinition(), context);
-                }
-
-                return new RenderedDocument(documentId, document.getDocumentType().getCode(), context, html);
+                return new RenderedDocument(documentId, document.getDocumentType().getCode(), context);
         }
 
         /**

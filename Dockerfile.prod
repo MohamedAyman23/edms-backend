@@ -15,10 +15,26 @@ RUN mvn package -DskipTests
 
 # ============================================================
 # Stage 2: Runtime
+#
+# Base changed from Alpine to Ubuntu Jammy — see Dockerfile.dev
+# for the reasoning (glibc vs musl, security patch latency).
 # ============================================================
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:21-jre-jammy
 
 WORKDIR /app
+
+# ---- LibreOffice for Excel/Word -> PDF conversion ----
+# Only installed in the runtime stage — the build stage
+# (Maven + Alpine) never runs the app and doesn't need it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libreoffice-calc \
+        libreoffice-writer \
+        libreoffice-core \
+        fontconfig \
+        fonts-dejavu-core \
+        fonts-liberation \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy the JAR from the build stage
 COPY --from=build /app/target/*.jar app.jar

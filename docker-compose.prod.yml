@@ -16,6 +16,10 @@ services:
       FILE_MAX_SIZE: ${FILE_MAX_SIZE:-10MB}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
 
+      # LibreOffice settings
+      LIBREOFFICE_BINARY: /usr/bin/soffice
+      LIBREOFFICE_TIMEOUT_SECONDS: 120
+
     env_file:
       - .env.prod
 

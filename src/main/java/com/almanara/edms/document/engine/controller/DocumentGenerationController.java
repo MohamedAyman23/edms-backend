@@ -40,7 +40,7 @@ public class DocumentGenerationController {
         private final ApplicationEventPublisher eventPublisher;
         private final DocumentEngineService documentEngineService;
 
-        @PostMapping("/generate")
+                @PostMapping("/generate")
         @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
         @Transactional
         public ResponseEntity<DocumentGenerationResponse> generateUnified(
@@ -48,17 +48,17 @@ public class DocumentGenerationController {
 
                 String userId = SecurityContextHolder.getContext().getAuthentication().getName();
 
-                // 1. Create the document (DRAFT) – auto‑numbers and pins the correct template
+                // 1. Create the document (DRAFT) – auto-numbers and pins the correct template
                 GeneratedDocumentRequest createReq = new GeneratedDocumentRequest(
-                                null, // documentNumber – auto
+                                null,                    // documentNumber – auto
                                 request.documentTypeId(),
-                                null, // status – ignored
-                                null, // fileName – auto
-                                null, // storageKey – auto
-                                null, // fileSize
-                                null, // mimeType
-                                request.format(), // pass the format
-                                request.runtimeValues() // Pass the runtime map to save in DB
+                                null,                    // status – ignored
+                                null,                    // fileName – auto
+                                null,                    // storageKey – auto
+                                null,                    // fileSize
+                                null,                    // mimeType
+                                request.format(),        // template format (EXCEL/WORD)
+                                request.runtimeValues()
                 );
                 var docResponse = documentService.create(createReq);
                 UUID docId = docResponse.id();
@@ -71,9 +71,14 @@ public class DocumentGenerationController {
 
                 // 4. Queue async generation
                 UUID messageId = UUID.randomUUID();
-                // ===== Add the message to the outbox =====
                 DocumentGenerationMessage message = new DocumentGenerationMessage(
-                                messageId, null, docId, request.format(), userId);
+                                messageId,
+                                null,
+                                docId,
+                                request.format(),
+                                userId,
+                                request.wantsPdf(),
+                                request.signatureId());
                 outboxPublisher.saveOutboxMessage(docId, "DOCUMENT_GENERATION", message);
                 eventPublisher.publishEvent(new DocumentGenerationMessageEvent(message));
 

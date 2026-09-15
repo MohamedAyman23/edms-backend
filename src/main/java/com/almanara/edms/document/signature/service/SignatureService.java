@@ -1,10 +1,13 @@
 package com.almanara.edms.document.signature.service;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -12,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
@@ -33,6 +37,13 @@ public class SignatureService
         extends AbstractCrudService<Signature, UUID, SignatureResponse, UpdateSignatureRequest> {
 
     private static final String SIGNATURE_FOLDER = "signatures";
+
+    /**
+     * Hard cap on page size. Prevents a client from requesting
+     * ?size=100000, exhausting memory and inflating the Redis cache
+     * entry. Anything larger is silently clamped.
+     */
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final SignatureRepository repository;
     private final SignatureMapper mapper;
@@ -82,7 +93,7 @@ public class SignatureService
     public SignatureResponse create(UpdateSignatureRequest request) {
         throw new UnsupportedOperationException(
                 "Signature creation requires an image file — " +
-                "use POST /api/v1/signatures with multipart/form-data.");
+                        "use POST /api/v1/signatures with multipart/form-data.");
     }
 
     // ==================== Create (multipart) ====================
@@ -186,8 +197,13 @@ public class SignatureService
     public void purge(UUID id) {
         String owner = currentUsername();
 
-        Signature sig = repository.findById(id)
-                .filter(s -> s.getOwnerUsername().equals(owner))
+        // Owner-scoped: signatures are personal data. Even an ADMIN
+        // with SIGNATURE_PURGE cannot purge another user's signature
+        // through this API — the permission gate restricts WHO can
+        // call it, but the ownership filter restricts WHAT they can
+        // touch. 404 (not 403) so a guessed UUID doesn't confirm
+        // existence.
+        Signature sig = repository.findByIdAndOwnerUsername(id, owner)
                 .orElseThrow(() -> ResourceNotFoundException.of("Signature", id));
 
         if (sig.isActive()) {
@@ -203,7 +219,6 @@ public class SignatureService
             log.warn("Failed to delete signature image from storage: {}", e.getMessage());
             throw new IllegalStateException(
                     "Failed to delete signature image from storage: " + e.getMessage(), e);
-            
         }
 
         repository.delete(sig);
@@ -214,12 +229,53 @@ public class SignatureService
 
     // ==================== Owner-scoped reads ====================
 
+    /**
+     * Paginated active-signature listing for the caller.
+     *
+     * The Sort is FORCED here (not taken from the client) so the
+     * Redis cache key stays deterministic — a client passing
+     * ?sort=label would otherwise fragment the cache and, worse,
+     * could sort on a column with no index.
+     *
+     * Page size is clamped to MAX_PAGE_SIZE.
+     */
     @Transactional(readOnly = true)
-    public List<SignatureResponse> listMine() {
-        return repository.findByOwnerUsernameAndActiveTrueOrderByCreatedAtDesc(currentUsername())
-                .stream()
-                .map(this::toResponseWithUrl)
-                .toList();
+    public PageResponse<SignatureResponse> listMine(Pageable pageable) {
+        String owner = currentUsername();
+        Pageable safe = sanitizePageable(pageable, Sort.by(Sort.Direction.DESC, "createdAt"));
+
+        Page<Signature> page = repository.findByOwnerUsernameAndActiveTrue(owner, safe);
+        return PageResponse.from(page.map(this::toResponseWithUrl));
+    }
+
+    /**
+     * Paginated trash bin. Owner-scoped — returns only the CALLER'S
+     * soft-deleted signatures, never another user's. Signatures are
+     * personal data and must not be enumerable by anyone else, not
+     * even administrators. Sort is forced to updatedAt DESC so the
+     * most recently deleted signature appears first on page 0.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<SignatureResponse> listDeleted(Pageable pageable) {
+        String owner = currentUsername();
+        Pageable safe = sanitizePageable(pageable, Sort.by(Sort.Direction.DESC, "updatedAt"));
+
+        Page<Signature> page = repository.findByOwnerUsernameAndActiveFalse(owner, safe);
+        return PageResponse.from(page.map(this::toResponseWithUrl));
+    }
+
+    /**
+     * Owner-scoped fetch without the active filter — the owner can
+     * still see their own soft-deleted signature's image (needed
+     * for the trash bin UI). Another user's signature always 404s,
+     * regardless of active state. Used by the /{id}/image proxy
+     * endpoint.
+     */
+    @Transactional(readOnly = true)
+    public Signature getOwnedOrThrow(UUID id) {
+        String owner = currentUsername();
+        return repository.findByIdAndOwnerUsername(id, owner)
+                .orElseThrow(() -> ResourceNotFoundException.of("Signature", id));
     }
 
     /**
@@ -240,9 +296,22 @@ public class SignatureService
 
     // ==================== Helpers ====================
 
+    /**
+     * Clamps page size and forces the Sort so the cache key is
+     * deterministic and no unindexed column can be sorted on.
+     * A client's ?sort= is deliberately ignored.
+     */
+    private Pageable sanitizePageable(Pageable pageable, Sort forcedSort) {
+        int size = Math.min(pageable.getPageSize(), MAX_PAGE_SIZE);
+        return PageRequest.of(pageable.getPageNumber(), size, forcedSort);
+    }
+
     private SignatureResponse toResponseWithUrl(Signature entity) {
         SignatureResponse base = mapper.toResponse(entity);
-        String url = fileStorageService.getFileUrl(entity.getStorageKey());
+        // Relative path, not an absolute R2 URL. The frontend already knows
+        // its API base (via nginx reverse proxy or axios baseURL), so this
+        // works identically in dev, staging, and prod without config.
+        String url = "/api/v1/signatures/" + entity.getId() + "/image";
         return new SignatureResponse(
                 base.id(),
                 base.label(),

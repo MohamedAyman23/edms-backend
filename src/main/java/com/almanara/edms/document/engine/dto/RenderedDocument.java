@@ -11,6 +11,5 @@ import java.util.UUID;
 public record RenderedDocument(
     UUID documentId,
     String documentTypeCode,
-    DocumentContext context,
-    String html
+    DocumentContext context
 ) {}

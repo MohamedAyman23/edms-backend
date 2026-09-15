@@ -18,5 +18,7 @@ public record TemplateVersionResponse(
         Instant createdAt,
         Instant updatedAt,
         String createdBy,
-        String updatedBy) {
-}
+        String updatedBy,
+        UUID signatureId,
+        String signatureLabel
+) {}

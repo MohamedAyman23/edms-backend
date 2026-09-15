@@ -8,10 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.interactive.form.PDAcroForm;
-import org.apache.pdfbox.pdmodel.interactive.form.PDField;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
@@ -32,12 +28,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.document.engine.parser.ExcelTemplateAnalyzer;
-import com.almanara.edms.document.engine.parser.PdfTemplateAnalyzer;
 import com.almanara.edms.document.engine.parser.WordTemplateAnalyzer;
 import com.almanara.edms.document.engine.renderer.WordRunTextUtil;
 import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.engine.service.ExcelTemplateMetadataService;
 import com.almanara.edms.document.engine.service.ExcelWorkbookService;
+import com.almanara.edms.document.engine.service.SignatureAnchorDetector;
+import com.almanara.edms.document.engine.service.SignatureStamper;
+import com.almanara.edms.document.signature.entity.Signature;
+import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.template.dto.AnalyzeResponse;
 import com.almanara.edms.document.template.dto.AvailableTable;
 import com.almanara.edms.document.template.dto.BlockMapping;
@@ -67,8 +66,9 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class TemplateMappingService {
 
+    private final SignatureService signatureService;
+    private final SignatureAnchorDetector signatureAnchorDetector;
     private final ExcelTemplateAnalyzer excelAnalyzer;
-    private final PdfTemplateAnalyzer pdfAnalyzer;
     private final WordTemplateAnalyzer wordAnalyzer;
     private final DataFetcherService dataFetcherService;
     private final FileStorageService fileStorageService;
@@ -88,12 +88,7 @@ public class TemplateMappingService {
 
     /**
      * Analyzes a file and returns the analysis results.
-     * @param file The file to analyze.
-     * @param documentTypeId The ID of the document type.
-     * @param name The name of the file.
-     * @param format The format of the file.
-     * @return The analysis results.
-     * @throws IOException If an I/O error occurs.
+     * Supports EXCEL and WORD only.
      */
     public AnalyzeResponse analyzeFile(MultipartFile file, UUID documentTypeId, String name, String format)
             throws IOException {
@@ -113,7 +108,6 @@ public class TemplateMappingService {
                     detectedTexts = excelAnalyzer.extractAllTexts(workbook);
                 }
             }
-            case "PDF" -> detectedTexts = pdfAnalyzer.extractFieldNames(bytes);
             case "WORD" -> {
                 wordLayout = wordAnalyzer.analyzeLayout(bytes);
                 detectedTexts = wordAnalyzer.extractAllTexts(bytes);
@@ -135,10 +129,7 @@ public class TemplateMappingService {
     }
 
     /**
-     * Creates a new template from a mapping request.
-     * @param request The mapping request.
-     * @return The response containing the created template.
-     * @throws IOException If an I/O error occurs.
+     * Creates a new template from a mapping request. Supports EXCEL and WORD only.
      */
     @Transactional
     public CreateFromMappingResponse createFromMapping(TemplateMappingRequest request) throws IOException {
@@ -146,7 +137,7 @@ public class TemplateMappingService {
             throw new IllegalArgumentException("Mapping request cannot be null");
         }
         if (request.type() == null || request.type().isBlank()) {
-            throw new IllegalArgumentException("Type is required (EXCEL, PDF, or WORD)");
+            throw new IllegalArgumentException("Type is required (EXCEL or WORD)");
         }
         if (request.documentTypeId() == null) {
             throw new IllegalArgumentException("Document type ID is required");
@@ -156,7 +147,7 @@ public class TemplateMappingService {
         }
 
         String type = request.type();
-        if (!type.equals("EXCEL") && !type.equals("PDF") && !type.equals("WORD")) {
+        if (!type.equals("EXCEL") && !type.equals("WORD")) {
             throw new IllegalArgumentException("Unsupported type: " + type);
         }
 
@@ -169,11 +160,41 @@ public class TemplateMappingService {
         FileUploadResponse originalUpload = fileStorageService.uploadFile(
                 fileBytes, originalFileName, getMimeType(originalExtension), originalFolder);
 
+        // ============================================================
+        // Resolve the signature (optional) + detect the anchor.
+        // ============================================================
+        Signature resolvedSignature = null;
+        if (request.signatureId() != null) {
+            resolvedSignature = signatureService.resolveForStamping(request.signatureId());
+            if (resolvedSignature == null) {
+                throw new IllegalArgumentException(
+                        "Signature not found or inactive: " + request.signatureId());
+            }
+        }
+
+        String signatureLocation = request.signatureLocation();
+        if (signatureLocation == null || signatureLocation.isBlank()) {
+            switch (type) {
+                case "EXCEL" -> {
+                    try (Workbook wb = workbookService.open(fileBytes)) {
+                        signatureLocation = signatureAnchorDetector.detectExcelAnchor(wb);
+                    }
+                }
+                case "WORD" -> signatureLocation = signatureAnchorDetector.detectWordAnchor(fileBytes);
+                default -> { /* unreachable — validated above */ }
+            }
+        }
+        // Only write a {{signature}} token if we actually resolved a signature
+        // to stamp with later.
+        if (resolvedSignature == null) {
+            signatureLocation = null;
+        }
+        // ============================================================
+
         // ---- 2. Modify the file ----
         byte[] modifiedBytes = switch (type) {
-            case "EXCEL" -> modifyExcelWithPlaceholders(fileBytes, request);
-            case "PDF" -> modifyPdfWithPlaceholders(fileBytes, request);
-            case "WORD" -> modifyWordWithPlaceholders(fileBytes, request);
+            case "EXCEL" -> modifyExcelWithPlaceholders(fileBytes, request, signatureLocation);
+            case "WORD" -> modifyWordWithPlaceholders(fileBytes, request, signatureLocation);
             default -> throw new IllegalArgumentException("Unsupported type: " + type);
         };
 
@@ -213,12 +234,13 @@ public class TemplateMappingService {
         version.setSourceType(switch (type) {
             case "EXCEL" -> TemplateVersion.SourceType.UPLOADED_EXCEL;
             case "WORD" -> TemplateVersion.SourceType.UPLOADED_WORD;
-            default -> TemplateVersion.SourceType.UPLOADED_PDF;
+            default -> throw new IllegalArgumentException("Unsupported type: " + type);
         });
         version.setStorageKey(workingUpload.storageKey());
         version.setOriginalStorageKey(originalUpload.storageKey());
         version.setDefinition(null);
         version.setActive(true);
+        version.setSignature(resolvedSignature);
 
         TemplateVersion savedVersion = versionRepository.save(version);
 
@@ -230,11 +252,6 @@ public class TemplateMappingService {
 
     // ---------- Helper: Extension and MIME ---------- //
 
-    /**
-     * Gets the file extension from a file ID.
-     * @param fileId The ID of the file.
-     * @return The file extension.
-     */
     private String getExtensionFromFileId(String fileId) {
         if (fileId == null || fileId.isBlank()) {
             return ".xlsx";
@@ -248,11 +265,6 @@ public class TemplateMappingService {
         return fileName.substring(dot);
     }
 
-    /**
-     * Gets the MIME type for a given file extension.
-     * @param extension The file extension.
-     * @return The MIME type.
-     */
     private String getMimeType(String extension) {
         if (extension == null || extension.isBlank()) {
             return "application/octet-stream";
@@ -263,7 +275,6 @@ public class TemplateMappingService {
             case ".xls" -> "application/vnd.ms-excel";
             case ".xltx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.template";
             case ".xltm" -> "application/vnd.ms-excel.template.macroEnabled.12";
-            case ".pdf" -> "application/pdf";
             case ".docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
             default -> "application/octet-stream";
         };
@@ -271,51 +282,30 @@ public class TemplateMappingService {
 
     // ---------- Validation Helper ---------- //
 
-    /**
-     * Validates a modified file.
-     * @param type The type of the file.
-     * @param modifiedBytes The bytes of the modified file.
-     * @return The validation result.
-     * @throws IOException If an I/O error occurs.
-     */
     private TemplateValidationResult validateModifiedFile(String type, byte[] modifiedBytes) throws IOException {
-        switch (type) {
+        return switch (type) {
             case "EXCEL" -> {
                 try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(modifiedBytes))) {
-                    return excelAnalyzer.analyze(workbook).validation();
+                    yield excelAnalyzer.analyze(workbook).validation();
                 }
             }
-            case "WORD" -> {
-                return wordAnalyzer.validate(modifiedBytes);
-            }
-            case "PDF" -> {
-                return pdfAnalyzer.analyze(new ByteArrayInputStream(modifiedBytes));
-            }
+            case "WORD" -> wordAnalyzer.validate(modifiedBytes);
             default -> throw new IllegalArgumentException("Unsupported type: " + type);
-        }
+        };
     }
 
-    // ---------- Type Detection ----------
+    // ---------- Type Detection ---------- //
 
-    /**
-     * Normalizes the type of a file based on its format and content type.
-     * @param format The format of the file.
-     * @param contentType The content type of the file.
-     * @return The normalized type.
-     */
     private String normalizeType(String format, String contentType) {
         if (format != null) {
             String f = format.trim().toUpperCase();
-            if (f.equals("EXCEL") || f.equals("XLSX") || f.equals("XLSM") || f.equals("XLS"))
+            if (f.equals("EXCEL") || f.equals("XLSX") || f.equals("XLSM") || f.equals("XLS")
+                    || f.equals("XLTX") || f.equals("XLTM"))
                 return "EXCEL";
-            if (f.equals("PDF"))
-                return "PDF";
             if (f.equals("WORD") || f.equals("DOCX"))
                 return "WORD";
         }
         if (contentType != null) {
-            if (contentType.contains("pdf"))
-                return "PDF";
             if (contentType.contains("wordprocessingml"))
                 return "WORD";
             if (contentType.contains("spreadsheetml") || contentType.contains("excel"))
@@ -325,13 +315,8 @@ public class TemplateMappingService {
                 "Could not determine file type from format=" + format + " and contentType=" + contentType);
     }
 
-    // ---------- Excel Grid Layout ----------
+    // ---------- Excel Grid Layout ---------- //
 
-    /**
-     * Builds a list of sheet information for the given workbook.
-     * @param workbook The workbook to build sheet information for.
-     * @return The list of sheet information.
-     */
     private List<SheetInfo> buildSheetInfos(Workbook workbook) {
         List<SheetInfo> infos = new ArrayList<>();
         for (Sheet sheet : workbook) {
@@ -347,13 +332,6 @@ public class TemplateMappingService {
         return infos;
     }
 
-    /**
-     * Stores a temporary file.
-     * @param bytes The bytes of the file.
-     * @param type The type of the file.
-     * @param originalFilename The original filename of the file.
-     * @return The storage key of the stored file.
-     */
     private String storeTempFile(byte[] bytes, String type, String originalFilename) {
         String extension = ".xlsx";
         if (originalFilename != null && originalFilename.contains(".")) {
@@ -365,7 +343,6 @@ public class TemplateMappingService {
         if (!"EXCEL".equals(type)) {
             extension = switch (type) {
                 case "WORD" -> ".docx";
-                case "PDF" -> ".pdf";
                 default -> ".xlsx";
             };
         }
@@ -376,11 +353,6 @@ public class TemplateMappingService {
         return upload.storageKey();
     }
 
-    /**
-     * Fetches a temporary file by its ID.
-     * @param fileId The ID of the file to fetch.
-     * @return The bytes of the fetched file.
-     */
     private byte[] fetchTempFile(String fileId) {
         FileDownloadResponse download = fileStorageService.downloadFile(fileId);
         if (download == null) {
@@ -389,10 +361,6 @@ public class TemplateMappingService {
         return download.content();
     }
 
-    /**
-     * Deletes a temporary file by its ID.
-     * @param fileId The ID of the file to delete.
-     */
     private void deleteTempFile(String fileId) {
         try {
             fileStorageService.deleteFile(fileId);
@@ -403,16 +371,10 @@ public class TemplateMappingService {
 
     // ---------- Excel Modification ----------
 
-    /**
-     * Modifies an Excel file with the provided placeholders.
-     * @param bytes The bytes of the Excel file.
-     * @param request The request containing the mappings and other information.
-     * @return The modified Excel file as bytes.
-     * @throws IOException If an I/O error occurs.
-     */
-    private byte[] modifyExcelWithPlaceholders(byte[] bytes, TemplateMappingRequest request) throws IOException {
+    private byte[] modifyExcelWithPlaceholders(byte[] bytes, TemplateMappingRequest request,
+            String signatureLocation) throws IOException {
         Map<String, String> mappingsPreview = request.mappings();
-        log.info("🔍 Starting modifyExcelWithPlaceholders - mappings size: {}",
+        log.info("Starting modifyExcelWithPlaceholders - mappings size: {}",
                 mappingsPreview != null ? mappingsPreview.size() : 0);
 
         try (Workbook workbook = workbookService.open(bytes);
@@ -426,9 +388,12 @@ public class TemplateMappingService {
             Map<String, RuntimeMapping> runtimeMappings = request.runtimeMappings() != null
                     ? request.runtimeMappings()
                     : Map.of();
+            List<BlockMapping> blocks = request.blockMappings() != null ? request.blockMappings() : List.of();
+            boolean hasSignatureLocation = signatureLocation != null && !signatureLocation.isBlank();
 
-            if (mappings.isEmpty() && collectionMappings.isEmpty() && runtimeMappings.isEmpty()) {
-                log.warn("⚠️ No mappings provided – no placeholders will be written.");
+            if (mappings.isEmpty() && collectionMappings.isEmpty() && runtimeMappings.isEmpty()
+                    && blocks.isEmpty() && !hasSignatureLocation) {
+                log.warn("No mappings provided – no placeholders will be written.");
                 return bytes;
             }
 
@@ -445,13 +410,10 @@ public class TemplateMappingService {
                     continue;
                 }
                 try {
-                    // Use special token validation to handle "sum:" prefix
                     validateSpecialToken(tableField);
                     String placeholder = "{{" + tableField + "}}";
-                    log.debug("✏️ Writing placeholder '{}' to cell {}", placeholder, location);
                     writeExcelPlaceholder(workbook, location, placeholder);
                     writtenCount++;
-                    log.debug("✅ Written scalar placeholder for {} at {}", textId, location);
                 } catch (Exception e) {
                     errors.add("Failed to write placeholder for " + textId + " at " + location + ": " + e.getMessage());
                 }
@@ -470,11 +432,10 @@ public class TemplateMappingService {
                     String delimiter = coll.delimiter() != null ? coll.delimiter() : ", ";
                     String escapedDelimiter = escapeSpecialChars(delimiter);
 
-                    String token = "{{collection:" + coll.tableName() + "." + coll.fieldName() + "|" + escapedDelimiter
-                            + "}}";
+                    String token = "{{collection:" + coll.tableName() + "." + coll.fieldName() + "|"
+                            + escapedDelimiter + "}}";
                     writeExcelPlaceholder(workbook, location, token);
                     writtenCount++;
-                    log.debug("✅ Written collection placeholder for {} at {}", textId, location);
                 } catch (Exception e) {
                     errors.add("Failed to write collection placeholder for " + textId + " at " + location + ": "
                             + e.getMessage());
@@ -482,10 +443,6 @@ public class TemplateMappingService {
             }
 
             // ---- Runtime input mappings ----
-            // No validateSpecialToken/validateTableField here on purpose — there is no
-            // Master Data table to validate a runtime field against. The only
-            // requirement is a location; the actual value is supplied later, at
-            // generation time, by the user — and may never be supplied at all.
             for (Map.Entry<String, RuntimeMapping> entry : runtimeMappings.entrySet()) {
                 String textId = entry.getKey();
                 RuntimeMapping runtime = entry.getValue();
@@ -500,7 +457,6 @@ public class TemplateMappingService {
                     String token = "{{runtime:" + textId + "|" + escapedDefault + "}}";
                     writeExcelPlaceholder(workbook, location, token);
                     writtenCount++;
-                    log.debug("✅ Written runtime placeholder for {} at {}", textId, location);
                 } catch (Exception e) {
                     errors.add("Failed to write runtime placeholder for " + textId + " at " + location + ": "
                             + e.getMessage());
@@ -508,7 +464,6 @@ public class TemplateMappingService {
             }
 
             // ---- Repeating blocks ----
-            List<BlockMapping> blocks = request.blockMappings() != null ? request.blockMappings() : List.of();
             for (BlockMapping block : blocks) {
                 try {
                     validateBlockMapping(block);
@@ -539,6 +494,18 @@ public class TemplateMappingService {
                 }
             }
 
+            // ---- Signature token ----
+            if (hasSignatureLocation) {
+                try {
+                    writeExcelPlaceholder(workbook, signatureLocation, SignatureStamper.SIGNATURE_TOKEN);
+                    writtenCount++;
+                    log.info("Wrote {} at {}", SignatureStamper.SIGNATURE_TOKEN, signatureLocation);
+                } catch (Exception e) {
+                    errors.add("Failed to write signature token at " + signatureLocation
+                            + ": " + e.getMessage());
+                }
+            }
+
             // ---- Write metadata ----
             List<ExcelTemplateMetadataService.ExcelTemplateBlock> metaBlocks = new ArrayList<>();
             for (BlockMapping block : blocks) {
@@ -553,25 +520,19 @@ public class TemplateMappingService {
             if (writtenCount == 0
                     && !(mappings.isEmpty() && collectionMappings.isEmpty() && runtimeMappings.isEmpty())) {
                 throw new IllegalStateException(
-                        "❌ No placeholders were written! Errors: " + String.join("; ", errors));
+                        "No placeholders were written! Errors: " + String.join("; ", errors));
             }
 
             if (!errors.isEmpty()) {
                 log.warn("Some placeholders failed: {}", String.join("; ", errors));
             }
 
-            log.info("✅ Excel modification complete. Written {} placeholders.", writtenCount);
+            log.info("Excel modification complete. Written {} placeholders.", writtenCount);
             workbook.write(out);
             return out.toByteArray();
         }
     }
 
-    // Extracted from what used to be duplicated inline in the collection loop.
-    /**
-     * Escapes special characters in a string.
-     * @param raw The raw string to escape.
-     * @return The escaped string.
-     */
     private String escapeSpecialChars(String raw) {
         if (raw == null) {
             return "";
@@ -583,15 +544,6 @@ public class TemplateMappingService {
                 .replace("\t", "\\t");
     }
 
-    // ------------------------------------------------------------
-    // write to the merged region anchor, not to the clicked cell
-    // ------------------------------------------------------------
-    /**
-     * Writes an Excel placeholder to the specified location.
-     * @param workbook The workbook to write to.
-     * @param location The location to write the placeholder to.
-     * @param placeholder The placeholder to write.
-     */
     private void writeExcelPlaceholder(Workbook workbook, String location, String placeholder) {
         int bang = location.indexOf('!');
         if (bang < 0) {
@@ -607,7 +559,6 @@ public class TemplateMappingService {
         int rowIndex = ref.getRow();
         int colIndex = ref.getCol();
 
-        // ----- RESOLVE MERGED ANCHOR -----
         CellAddress anchor = resolveMergedAnchor(sheet, rowIndex, colIndex);
         rowIndex = anchor.getRow();
         colIndex = anchor.getColumn();
@@ -620,81 +571,15 @@ public class TemplateMappingService {
         if (cell == null) {
             cell = row.createCell(colIndex);
         } else if (cell.getCellType() == CellType.FORMULA) {
-            // The destination cell already held a formula (very likely a hand-authored
-            // "=SUM(...)" in a Sub Total style cell from the original uploaded template).
-            // Clear it explicitly before writing a string — otherwise the cell can end up
-            // in a state where the value is written but the cell's type/cached result
-            // metadata doesn't cleanly flip to STRING, which breaks token replacement
-            // later.
             cell.removeFormula();
         }
         cell.setCellValue(placeholder);
     }
 
-    // ---------- PDF Modification ----------
-
-    /**
-     * Modifies a PDF file with the provided placeholders.
-     * @param bytes The bytes of the PDF file.
-     * @param request The request containing the mappings and other information.
-     * @return The modified PDF file as bytes.
-     * @throws IOException If an I/O error occurs.
-     */
-    private byte[] modifyPdfWithPlaceholders(byte[] bytes, TemplateMappingRequest request) {
-        try (PDDocument doc = Loader.loadPDF(bytes);
-                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-
-            PDAcroForm form = doc.getDocumentCatalog().getAcroForm();
-            if (form == null) {
-                throw new IllegalStateException("No form fields found in the PDF");
-            }
-
-            Map<String, String> mappings = request.mappings() != null ? request.mappings() : Map.of();
-            Map<String, String> locations = request.locationMap() != null ? request.locationMap() : Map.of();
-
-            if (mappings.isEmpty()) {
-                log.warn("⚠️ No mappings provided – returning original PDF unchanged.");
-                return bytes;
-            }
-
-            int writtenCount = 0;
-            for (Map.Entry<String, String> entry : mappings.entrySet()) {
-                String textId = entry.getKey();
-                String tableField = entry.getValue();
-                String location = locations.get(textId);
-                if (location == null || location.isBlank()) {
-                    log.warn("Missing location for mapping: {}", textId);
-                    continue;
-                }
-                PDField field = form.getField(location);
-                if (field == null) {
-                    log.warn("Field not found: {}", location);
-                    continue;
-                }
-                field.setPartialName(tableField);
-                writtenCount++;
-                log.debug("✅ Renamed field '{}' to '{}'", location, tableField);
-            }
-
-            log.info("✅ PDF modification complete. Renamed {} fields.", writtenCount);
-            doc.save(out);
-            return out.toByteArray();
-        } catch (IOException e) {
-            log.error("❌ Failed to modify PDF with placeholders: {}", e.getMessage());
-            throw new RuntimeException("Failed to modify PDF with placeholders", e);
-        }
-    }
-
     // ---------- Word Modification ----------
 
-    /**
-     * Modifies a Word document with the provided placeholders.
-     * @param bytes The bytes of the Word document.
-     * @param request The request containing the mappings and other information.
-     * @return The modified Word document as bytes.
-     * @throws IOException If an I/O error occurs.
-     */
-    private byte[] modifyWordWithPlaceholders(byte[] bytes, TemplateMappingRequest request) throws IOException {
+    private byte[] modifyWordWithPlaceholders(byte[] bytes, TemplateMappingRequest request,
+            String signatureLocation) throws IOException {
         try (ByteArrayInputStream bais = new ByteArrayInputStream(bytes);
                 XWPFDocument doc = new XWPFDocument(bais);
                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -770,26 +655,34 @@ public class TemplateMappingService {
                 }
             }
 
+            // Signature token
+            if (signatureLocation != null && !signatureLocation.isBlank()) {
+                XWPFParagraph sigPara = wordAnalyzer.resolveParagraph(doc, signatureLocation);
+                if (sigPara == null) {
+                    errors.add("Invalid Word signature location: " + signatureLocation);
+                } else {
+                    writeParagraphPlaceholder(sigPara, SignatureStamper.SIGNATURE_TOKEN);
+                    writtenCount++;
+                    log.info("Wrote {} at {}", SignatureStamper.SIGNATURE_TOKEN, signatureLocation);
+                }
+            }
+
             if (writtenCount == 0 && !mappings.isEmpty()) {
                 throw new IllegalStateException(
-                        "❌ No placeholders were written to the Word template. Errors: " + String.join("; ", errors));
+                        "No placeholders were written to the Word template. Errors: "
+                                + String.join("; ", errors));
             }
 
             if (!errors.isEmpty()) {
                 log.warn("Some Word placeholders failed: {}", String.join("; ", errors));
             }
 
-            log.info("✅ Word modification complete. Written {} placeholders.", writtenCount);
+            log.info("Word modification complete. Written {} placeholders.", writtenCount);
             doc.write(out);
             return out.toByteArray();
         }
     }
 
-    /**
-     * Writes a placeholder to a Word paragraph.
-     * @param paragraph The paragraph to write the placeholder to.
-     * @param placeholder The placeholder to write.
-     */
     private void writeParagraphPlaceholder(XWPFParagraph paragraph, String placeholder) {
         List<XWPFRun> runs = paragraph.getRuns();
         XWPFRun run = runs.isEmpty() ? paragraph.createRun() : runs.get(0);
@@ -799,11 +692,6 @@ public class TemplateMappingService {
         run.setText(placeholder, 0);
     }
 
-    /**
-     * Sets a placeholder in a Word table cell.
-     * @param cell The cell to set the placeholder in.
-     * @param placeholder The placeholder to set.
-     */
     private void setCellPlaceholder(XWPFTableCell cell, String placeholder) {
         List<XWPFParagraph> paras = cell.getParagraphs();
         XWPFParagraph target = paras.isEmpty() ? cell.addParagraph() : paras.get(0);
@@ -820,10 +708,6 @@ public class TemplateMappingService {
 
     // ---------- Validation Methods ----------
 
-    /**
-     * Validates a table.field mapping.
-     * @param tableField The table.field string to validate.
-     */
     private void validateTableField(String tableField) {
         if (tableField == null || tableField.isBlank()) {
             throw new IllegalArgumentException("Mapped field cannot be empty.");
@@ -840,23 +724,14 @@ public class TemplateMappingService {
         dataFetcherService.validateFieldNames(tableName, List.of(fieldName));
     }
 
-    /**
-     * Validates a special token.
-     * @param tokenValue The token value to validate.
-     */
     private void validateSpecialToken(String tokenValue) {
         String stripped = tokenValue;
         if (tokenValue.startsWith("sum:") || tokenValue.startsWith("collection:")) {
             stripped = tokenValue.substring(tokenValue.indexOf(':') + 1);
         }
-        // Now validate the table.field part
         validateTableField(stripped);
     }
 
-    /**
-     * Validates a block mapping.
-     * @param block The block mapping to validate.
-     */
     private void validateBlockMapping(BlockMapping block) {
         if (block == null) {
             throw new IllegalArgumentException("Block mapping cannot be null");
@@ -895,14 +770,6 @@ public class TemplateMappingService {
         }
     }
 
-    // ---------- Helper to resolve merged anchor ----------
-    /**
-     * Resolves the anchor cell for a merged region in an Excel sheet.
-     * @param sheet The Excel sheet.
-     * @param rowIndex The row index of the cell.
-     * @param columnIndex The column index of the cell.
-     * @return The anchor cell address for the merged region, or the original cell address if not merged.
-     */
     private CellAddress resolveMergedAnchor(Sheet sheet, int rowIndex, int columnIndex) {
         for (CellRangeAddress region : sheet.getMergedRegions()) {
             if (region.isInRange(rowIndex, columnIndex)) {

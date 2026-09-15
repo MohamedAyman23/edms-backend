@@ -32,7 +32,7 @@ public class OutboxMessagePublisher {
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper jsonMapper;
 
-    @Transactional
+        @Transactional
     public void saveOutboxMessage(UUID aggregateId, String type, DocumentGenerationMessage payload) {
         try {
             // Step 1: Create and save a placeholder row to get the generated ID
@@ -51,7 +51,9 @@ public class OutboxMessagePublisher {
                     saved.getId(),
                     payload.documentId(),
                     payload.format(),
-                    payload.userId()
+                    payload.userId(),
+                    payload.wantsPdf(),
+                    payload.signatureId()
             );
 
             String json = jsonMapper.writeValueAsString(payloadWithOutboxId);

@@ -71,6 +71,10 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       FILE_MAX_SIZE: 50MB
 
+      # LibreOffice settings
+      LIBREOFFICE_BINARY: /usr/bin/soffice
+      LIBREOFFICE_TIMEOUT_SECONDS: 120
+
     ports:
       - "8080:8080"
       - "5005:5005"
