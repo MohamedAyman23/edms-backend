@@ -31,6 +31,12 @@ import com.almanara.edms.common.repository.BaseRepository;
  * surface explicit
  * and auditable per resource, rather than reflecting over arbitrary entity
  * fields.
+ * <p>
+ * <b>Enrichment hook:</b> modules whose response DTO includes fields sourced
+ * from OTHER tables (e.g. an Employee response showing its department's name)
+ * override {@link #enrich(List)} / {@link #enrichOne(BaseEntity)} to perform
+ * a single batched lookup per referenced type, instead of issuing per-row
+ * queries. This is the difference between "N+1" and "constant-query" listing.
  */
 public abstract class AbstractCrudService<T extends BaseEntity, ID extends Serializable, RES, REQ> {
 
@@ -77,6 +83,29 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
         return entityName() + " is still referenced by other records and cannot be removed.";
     }
 
+    /**
+     * Hook for subclasses that need to enrich responses with data from OTHER
+     * tables — e.g. populating a department name on an Employee response.
+     * <p>
+     * The default implementation is a plain mapper pass-through. Modules
+     * that need enrichment override this to batch-load referenced entities
+     * in a single query PER TYPE (not per row), then build responses from
+     * the pre-fetched maps. This is what keeps the list endpoint at a
+     * constant query count regardless of page size.
+     */
+    protected List<RES> enrich(List<T> entities) {
+        return entities.stream().map(mapper()::toResponse).toList();
+    }
+
+    /**
+     * Single-entity variant of {@link #enrich(List)}. Called by findById().
+     * Override alongside enrich() if the response needs additional fields
+     * not present on the entity.
+     */
+    protected RES enrichOne(T entity) {
+        return mapper().toResponse(entity);
+    }
+
     @Transactional(readOnly = true)
     public PageResponse<RES> findAll(List<String> filters, String search, Pageable pageable) {
         validateSort(pageable.getSort());
@@ -88,8 +117,15 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
                 .build(search)
                 .and((root, query, cb) -> cb.isTrue(root.get("active")));
 
-        Page<RES> page = repository().findAll(spec, pageable).map(mapper()::toResponse);
-        return PageResponse.from(page);
+        Page<T> page = repository().findAll(spec, pageable);
+        List<RES> enriched = enrich(page.getContent());
+        return new PageResponse<>(
+                enriched,
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages(),
+                page.isLast());
     }
 
     /**
@@ -109,20 +145,27 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
                 .build(search)
                 .and((root, query, cb) -> cb.isFalse(root.get("active")));
 
-        Page<RES> page = repository().findAll(spec, pageable).map(mapper()::toResponse);
-        return PageResponse.from(page);
+        Page<T> page = repository().findAll(spec, pageable);
+        List<RES> enriched = enrich(page.getContent());
+        return new PageResponse<>(
+                enriched,
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages(),
+                page.isLast());
     }
 
     @Transactional(readOnly = true)
     public RES findById(ID id) {
-        return mapper().toResponse(getOrThrow(id));
+        return enrichOne(getOrThrow(id));
     }
 
     @Transactional
     public RES create(REQ request) {
         T entity = mapper().toEntity(request);
         T saved = repository().save(entity);
-        return mapper().toResponse(saved);
+        return enrichOne(saved);
     }
 
     @Transactional
@@ -130,7 +173,7 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
         T entity = getOrThrow(id);
         mapper().updateEntityFromRequest(request, entity);
         T saved = repository().save(entity);
-        return mapper().toResponse(saved);
+        return enrichOne(saved);
     }
 
     /**
@@ -152,16 +195,7 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
     /**
      * Permanently removes a soft-deleted record. Only allowed on rows that
      * are already inactive — this is cleanup for records already
-     * soft-deleted, not a bypass around soft delete. Deliberately looks the
-     * entity up directly via repository() (not getOrThrow(), which filters
-     * to active = true and would never find a soft-deleted row).
-     * <p>
-     * Runs the same isReferencedElsewhere() guard as delete() — important
-     * for references that aren't backed by a real DB foreign key (e.g. a
-     * generic table/rowId selection), where a DataIntegrityViolationException
-     * would never naturally occur. For references that ARE a real FK, this
-     * guard also gives a clearer, resource-specific message instead of a
-     * generic constraint-violation one.
+     * soft-deleted, not a bypass around soft delete.
      */
     @Transactional
     public void purge(ID id) {

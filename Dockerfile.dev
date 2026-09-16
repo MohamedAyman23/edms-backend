@@ -1,6 +1,31 @@
-FROM maven:3.9-eclipse-temurin-21-alpine
+# ============================================================
+# Dev image — Maven + JDK 21 + LibreOffice (for Excel/Word -> PDF)
+#
+# Base changed from Alpine to Ubuntu Jammy because:
+#   - LibreOffice's first-class Linux target is glibc-based
+#     distros (Debian/Ubuntu). Alpine's musl libc causes
+#     intermittent rendering and embedded-image bugs.
+#   - Ubuntu's -security repo keeps LibreOffice patched within
+#     days of upstream CVE disclosure; Alpine's community repo
+#     often lags by months.
+# ============================================================
+FROM maven:3.9-eclipse-temurin-21-jammy
 
 WORKDIR /app
+
+# ---- LibreOffice for Excel/Word -> PDF conversion ----
+# fontconfig + font packages are NOT optional — without them
+# LibreOffice renders PDFs with blank text (it can't find glyphs).
+# curl is needed for the compose healthcheck.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libreoffice-calc \
+        libreoffice-writer \
+        libreoffice-core \
+        fontconfig \
+        fonts-dejavu-core \
+        fonts-liberation \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy pom.xml and download dependencies
 COPY pom.xml .

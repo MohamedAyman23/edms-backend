@@ -1,51 +1,42 @@
 package com.almanara.edms.document.template.service;
 
-import com.almanara.edms.common.exception.DuplicateResourceException;
-import com.almanara.edms.common.exception.ResourceNotFoundException;
-import com.almanara.edms.document.engine.dto.AnalyzedTemplate;
-import com.almanara.edms.document.engine.dto.DocumentContext;
-import com.almanara.edms.document.engine.parser.ExcelTemplateAnalyzer;
-import com.almanara.edms.document.engine.parser.PdfTemplateAnalyzer;
-import com.almanara.edms.document.engine.parser.WordTemplateAnalyzer;
-import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
-import com.almanara.edms.document.engine.renderer.PdfFileTemplateRenderer;
-import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
-import com.almanara.edms.document.engine.service.DataFetcherService;
-import com.almanara.edms.document.engine.service.SampleDataFactory;
-import com.almanara.edms.document.template.dto.ImportTemplateResponse;
-import com.almanara.edms.document.template.dto.TemplateValidationResult;
-import com.almanara.edms.document.template.dto.TemplateVersionRequest;
-import com.almanara.edms.document.template.dto.TemplateVersionResponse;
-import com.almanara.edms.document.template.entity.Template;
-import com.almanara.edms.document.template.entity.TemplateVersion;
-import com.almanara.edms.document.template.exception.TemplateValidationException;
-import com.almanara.edms.document.template.mapper.TemplateVersionMapper;
-import com.almanara.edms.document.template.repository.TemplateRepository;
-import com.almanara.edms.document.template.repository.TemplateVersionRepository;
-import com.almanara.edms.document.type.DocumentTypeRepository;
-import com.almanara.edms.file.dto.FileDownloadResponse;
-import com.almanara.edms.file.dto.FileUploadResponse;
-import com.almanara.edms.file.service.FileStorageService;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
-import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
-
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.almanara.edms.common.exception.ResourceNotFoundException;
+import com.almanara.edms.document.engine.dto.AnalyzedTemplate;
+import com.almanara.edms.document.engine.dto.DocumentContext;
+import com.almanara.edms.document.engine.parser.ExcelTemplateAnalyzer;
+import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
+import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
+import com.almanara.edms.document.engine.service.DataFetcherService;
+import com.almanara.edms.document.engine.service.SampleDataFactory;
+import com.almanara.edms.document.template.dto.TemplateVersionRequest;
+import com.almanara.edms.document.template.dto.TemplateVersionResponse;
+import com.almanara.edms.document.template.entity.Template;
+import com.almanara.edms.document.template.entity.TemplateVersion;
+import com.almanara.edms.document.template.mapper.TemplateVersionMapper;
+import com.almanara.edms.document.template.repository.TemplateRepository;
+import com.almanara.edms.document.template.repository.TemplateVersionRepository;
+import com.almanara.edms.file.dto.FileDownloadResponse;
+import com.almanara.edms.file.service.FileStorageService;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
 @Service
@@ -55,16 +46,13 @@ public class TemplateVersionService {
     private final TemplateVersionRepository versionRepository;
     private final TemplateRepository templateRepository;
     private final TemplateVersionMapper mapper;
-    private final DocumentTypeRepository documentTypeRepository;
+    //private final DocumentTypeRepository documentTypeRepository;
     private final ObjectMapper objectMapper;
     private final DataFetcherService dataFetcherService;
     private final ExcelTemplateAnalyzer analyzer;
     private final ExcelTemplateRenderer excelTemplateRenderer;
     private final SampleDataFactory sampleDataFactory;
     private final FileStorageService fileStorageService;
-    private final PdfTemplateAnalyzer pdfAnalyzer;
-    private final PdfFileTemplateRenderer pdfFileTemplateRenderer;
-    private final WordTemplateAnalyzer wordAnalyzer;
     private final WordFileTemplateRenderer wordRenderer;
 
     /**
@@ -180,114 +168,56 @@ public class TemplateVersionService {
         log.info("Draft version {} deleted", versionId);
     }
 
-    // ---- Upload (Excel) flow ----
-
     /**
-     * Validates an Excel template.
-     * @param file The Excel file to validate.
-     * @return The result of the validation.
-     * @throws IOException If an error occurs while reading the file.
-     */
-    @Transactional(readOnly = true)
-    public TemplateValidationResult validateExcelTemplate(MultipartFile file) throws IOException {
-        return validateExcelBytes(file.getBytes());
-    }
-
-    /**
-     * Imports an Excel template.
-     * @param documentTypeId The ID of the document type.
-     * @param name The name of the template.
-     * @param format The format of the template.
-     * @param file The Excel file to import.
-     * @return The response containing the details of the imported template.
-     * @throws IOException If an error occurs while reading the file.
-     */
-    @Transactional
-    public ImportTemplateResponse importFromExcel(UUID documentTypeId, String name, String format, MultipartFile file)
-            throws IOException {
-        log.debug("Importing Excel template for document type: {}", documentTypeId);
-
-        var documentType = documentTypeRepository.findById(documentTypeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
-
-        if (templateRepository.existsByDocumentTypeIdAndFormat(documentTypeId, format)) {
-            throw new DuplicateResourceException("A template for this document type and format already exists.");
-        }
-
-        byte[] bytes = file.getBytes();
-        TemplateValidationResult validation = validateExcelBytes(bytes);
-        if (!validation.valid()) {
-            throw new TemplateValidationException(validation);
-        }
-
-        FileUploadResponse upload = fileStorageService.uploadFile(
-                bytes, file.getOriginalFilename(), file.getContentType(), "templates/" + documentTypeId);
-
-        Template template = new Template();
-        template.setDocumentType(documentType);
-        template.setName(name);
-        template.setFormat(format);
-        template.setActive(true);
-        Template savedTemplate = templateRepository.save(template);
-
-        TemplateVersion version = new TemplateVersion();
-        version.setTemplate(savedTemplate);
-        version.setVersionNumber(1);
-        version.setStatus(TemplateVersion.Status.DRAFT);
-        version.setSourceType(TemplateVersion.SourceType.UPLOADED_EXCEL);
-        version.setStorageKey(upload.storageKey());
-        version.setDefinition(null);
-        version.setActive(true);
-
-        TemplateVersion savedVersion = versionRepository.save(version);
-        log.info("Imported Excel template '{}' for document type '{}' — {} tokens validated",
-                name, documentType.getCode(), validation.tokensFound());
-
-        return new ImportTemplateResponse(mapper.toResponse(savedVersion), validation);
-    }
-
-    /**
-     * Previews a template version.
+     * Previews a template version by rendering it with sample data.
+     * Supports Excel and Word sources only.
      * @param versionId The ID of the version to preview.
-     * @return The preview of the template version.
+     * @return The preview bytes (xlsx for Excel source, docx for Word source).
      */
     @Transactional(readOnly = true)
     public byte[] previewVersion(UUID versionId) {
         TemplateVersion version = versionRepository.findById(versionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Template version not found"));
 
-        if (version.getSourceType() != TemplateVersion.SourceType.UPLOADED_EXCEL || version.getStorageKey() == null) {
-            throw new IllegalStateException("Preview currently only supports UPLOADED_XLSX versions.");
-        }
+        return switch (version.getSourceType()) {
+            case UPLOADED_EXCEL -> previewExcel(version);
+            case UPLOADED_WORD -> previewWord(version);
+            default -> throw new IllegalStateException(
+                    "Preview only supports UPLOADED_EXCEL and UPLOADED_WORD versions. "
+                            + "Source type was: " + version.getSourceType());
+        };
+    }
 
+    private byte[] previewExcel(TemplateVersion version) {
+        if (version.getStorageKey() == null) {
+            throw new IllegalStateException("Template has no storage key.");
+        }
         FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
         try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(file.content()))) {
             AnalyzedTemplate analyzed = analyzer.analyze(workbook);
-            var sample = sampleDataFactory.buildSampleContext(analyzed, version.getTemplate().getDocumentType());
+            var sample = sampleDataFactory.buildSampleContext(analyzed,
+                    version.getTemplate().getDocumentType());
             byte[] preview = excelTemplateRenderer.renderBytes(file.content(), sample);
-            validateExcelStructure(preview); // <-- NEW: validate before returning
+            validateExcelStructure(preview);
             return preview;
         } catch (IOException e) {
-            throw new RuntimeException("Failed to build preview", e);
+            throw new RuntimeException("Failed to build Excel preview", e);
         }
     }
 
-    /**
-     * Validates the structure of an Excel file.
-     * @param bytes The bytes of the Excel file.
-     * @return The result of the validation.
-     * @throws IOException If an error occurs while reading the file.
-     */
-    private TemplateValidationResult validateExcelBytes(byte[] bytes) throws IOException {
-        try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
-            return analyzer.analyze(workbook).validation();
+    private byte[] previewWord(TemplateVersion version) {
+        if (version.getStorageKey() == null) {
+            throw new IllegalStateException("Template has no storage key.");
         }
+        FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
+        DocumentContext sampleContext = sampleDataFactory.buildSampleContextFromWord(
+                file.content(), version.getTemplate().getDocumentType());
+        return wordRenderer.renderBytes(file.content(), sampleContext);
     }
 
-    // ---- Structural validation for generated Excel bytes ----
     /**
-     * Validates the structure of an Excel file.
-     * @param bytes The bytes of the Excel file.
+     * Validates the structure of a generated Excel file (used as a final
+     * safety net before serving a preview).
      */
     private void validateExcelStructure(byte[] bytes) {
         try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
@@ -296,104 +226,10 @@ public class TemplateVersionService {
             throw new IllegalStateException("Generated Excel file is invalid/corrupt.", e);
         }
     }
-    // -----------------------------------------------------------------
-
-    // ---- Upload (PDF) flow ----
-    /**
-     * Validates a PDF template.
-     * @param file The PDF file to validate.
-     * @return The result of the validation.
-     * @throws IOException If an error occurs while reading the file.
-     */
-    @Transactional(readOnly = true)
-    public TemplateValidationResult validatePdfTemplate(MultipartFile file) throws IOException {
-        try (InputStream is = file.getInputStream()) {
-            return pdfAnalyzer.analyze(is);
-        }
-    }
 
     /**
-     * Imports a PDF template.
-     * @param documentTypeId The ID of the document type.
-     * @param name The name of the template.
-     * @param format The format of the template.
-     * @param file The PDF file to import.
-     * @return The response containing the details of the imported template.
-     * @throws IOException If an error occurs while reading the file.
-     */
-    @Transactional
-    public ImportTemplateResponse importFromPdf(UUID documentTypeId, String name, String format, MultipartFile file)
-            throws IOException {
-        log.debug("Importing PDF template for document type: {}", documentTypeId);
-
-        var documentType = documentTypeRepository.findById(documentTypeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
-
-        if (templateRepository.existsByDocumentTypeIdAndFormat(documentTypeId, format)) {
-            throw new DuplicateResourceException("A template for this document type and format already exists.");
-        }
-
-        try (InputStream is = file.getInputStream()) {
-            TemplateValidationResult validation = pdfAnalyzer.analyze(is);
-            if (!validation.valid()) {
-                throw new TemplateValidationException(validation);
-            }
-        }
-
-        byte[] bytes = file.getBytes();
-        FileUploadResponse upload = fileStorageService.uploadFile(
-                bytes, file.getOriginalFilename(), file.getContentType(), "templates/pdf/" + documentTypeId);
-
-        Template template = new Template();
-        template.setDocumentType(documentType);
-        template.setName(name);
-        template.setFormat(format);
-        template.setActive(true);
-        Template savedTemplate = templateRepository.save(template);
-
-        TemplateVersion version = new TemplateVersion();
-        version.setTemplate(savedTemplate);
-        version.setVersionNumber(1);
-        version.setStatus(TemplateVersion.Status.DRAFT);
-        version.setSourceType(TemplateVersion.SourceType.UPLOADED_PDF);
-        version.setStorageKey(upload.storageKey());
-        version.setDefinition(null);
-        version.setActive(true);
-
-        TemplateVersion savedVersion = versionRepository.save(version);
-        log.info("Imported PDF template '{}' for document type '{}'", name, documentType.getCode());
-
-        TemplateValidationResult validationResult;
-        try (InputStream is = new ByteArrayInputStream(bytes)) {
-            validationResult = pdfAnalyzer.analyze(is);
-        }
-        return new ImportTemplateResponse(mapper.toResponse(savedVersion), validationResult);
-    }
-
-    /**
-     * Previews a PDF template version.
-     * @param versionId The ID of the version to preview.
-     * @return The preview of the PDF template version.
-     * @throws ResourceNotFoundException If the version is not found.
-     */
-    @Transactional(readOnly = true)
-    public byte[] previewPdfVersion(UUID versionId) {
-        TemplateVersion version = versionRepository.findById(versionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Version not found"));
-        if (version.getSourceType() != TemplateVersion.SourceType.UPLOADED_PDF) {
-            throw new IllegalStateException("Preview only supports UPLOADED_PDF versions.");
-        }
-        FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
-        var sampleContext = sampleDataFactory.buildSampleContextFromPdf(file.content(),
-                version.getTemplate().getDocumentType());
-        return pdfFileTemplateRenderer.renderBytes(file.content(), sampleContext);
-    }
-
-    // ---- Designer JSON validation ----
-
-    /**
-     * Validates the fields in a template definition.
-     * @param definitionJson The JSON string representing the template definition.
+     * Validates the fields in a template definition (DESIGNER JSON).
+     * Retained because createDraft still accepts the DESIGNER source type.
      */
     private void validateDefinitionFields(String definitionJson) {
         try {
@@ -427,100 +263,4 @@ public class TemplateVersionService {
             throw new IllegalArgumentException("Invalid JSON definition: " + e.getMessage(), e);
         }
     }
-
-    // ---- Word (DOCX) flow ----
-
-    /**
-     * Validates a Word template.
-     * @param file The Word file to validate.
-     * @return The result of the validation.
-     * @throws IOException If an error occurs while reading the file.
-     */
-    @Transactional(readOnly = true)
-    public TemplateValidationResult validateWordTemplate(MultipartFile file) throws IOException {
-        byte[] bytes = file.getBytes();
-        return wordAnalyzer.validate(bytes);
-    }
-
-    /**
-     * Imports a Word template.
-     * @param documentTypeId The ID of the document type.
-     * @param name The name of the template.
-     * @param format The format of the template.
-     * @param file The Word file to import.
-     * @return The response containing the details of the imported template.
-     * @throws IOException If an error occurs while reading the file.
-     */
-    @Transactional
-    public ImportTemplateResponse importFromWord(UUID documentTypeId, String name, String format, MultipartFile file)
-            throws IOException {
-        log.debug("Importing Word template for document type: {}", documentTypeId);
-
-        var documentType = documentTypeRepository.findById(documentTypeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
-
-        if (templateRepository.existsByDocumentTypeIdAndFormat(documentTypeId, format)) {
-            throw new DuplicateResourceException("A template for this document type and format already exists.");
-        }
-
-        // Validate
-        byte[] bytes = file.getBytes();
-        TemplateValidationResult validation = wordAnalyzer.validate(bytes);
-        if (!validation.valid()) {
-            throw new TemplateValidationException(validation);
-        }
-
-        // Upload to R2
-        FileUploadResponse upload = fileStorageService.uploadFile(
-                bytes,
-                file.getOriginalFilename(),
-                file.getContentType(),
-                "templates/word/" + documentTypeId);
-
-        // Create Template
-        Template template = new Template();
-        template.setDocumentType(documentType);
-        template.setName(name);
-        template.setFormat(format);
-        template.setActive(true);
-        Template savedTemplate = templateRepository.save(template);
-
-        // Create Version
-        TemplateVersion version = new TemplateVersion();
-        version.setTemplate(savedTemplate);
-        version.setVersionNumber(1);
-        version.setStatus(TemplateVersion.Status.DRAFT);
-        version.setSourceType(TemplateVersion.SourceType.UPLOADED_WORD);
-        version.setStorageKey(upload.storageKey());
-        version.setDefinition(null);
-        version.setActive(true);
-
-        TemplateVersion savedVersion = versionRepository.save(version);
-        log.info("Imported Word template '{}' for document type '{}'", name, documentType.getCode());
-
-        // Re-validate to get the result object for response
-        TemplateValidationResult validationResult = wordAnalyzer.validate(bytes);
-        return new ImportTemplateResponse(mapper.toResponse(savedVersion), validationResult);
-    }
-
-    /**
-     * Previews a Word template version.
-     * @param versionId The ID of the version to preview.
-     * @return The preview of the Word template version.
-     * @throws ResourceNotFoundException If the version is not found.
-     */
-    @Transactional(readOnly = true)
-    public byte[] previewWordVersion(UUID versionId) {
-        TemplateVersion version = versionRepository.findById(versionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Version not found"));
-        if (version.getSourceType() != TemplateVersion.SourceType.UPLOADED_WORD) {
-            throw new IllegalStateException("Preview only supports UPLOADED_WORD versions.");
-        }
-        FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
-        // Build sample data (use existing sampleDataFactory or create a simple one)
-        DocumentContext sampleContext = sampleDataFactory.buildSampleContextFromWord(file.content(),
-                version.getTemplate().getDocumentType());
-        return wordRenderer.renderBytes(file.content(), sampleContext);
-    }
-
 }

@@ -1,5 +1,18 @@
 package com.almanara.edms.document.engine.service;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -10,10 +23,6 @@ import jakarta.persistence.criteria.Selection;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.ManagedType;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.*;
 
 @Slf4j
 @Service
@@ -24,7 +33,8 @@ public class DataFetcherService {
         private EntityManager entityManager;
 
         /**
-         * Fetches data from the specified entity class based on row IDs and field names.
+         * Fetches data from the specified entity class based on row IDs and field
+         * names.
          */
         public List<Map<String, Object>> fetchData(
                         Class<?> entityClass,
@@ -338,6 +348,19 @@ public class DataFetcherService {
                 map.put(
                                 "system_settings",
                                 com.almanara.edms.settings.entity.SystemSetting.class);
+
+                // ----- HR module data sources -----
+                map.put(
+                                "employees",
+                                com.almanara.edms.hr.employee.entity.Employee.class);
+
+                map.put(
+                                "departments",
+                                com.almanara.edms.hr.department.entity.Department.class);
+
+                map.put(
+                                "positions",
+                                com.almanara.edms.hr.position.entity.Position.class);
 
                 return Map.copyOf(map);
         }

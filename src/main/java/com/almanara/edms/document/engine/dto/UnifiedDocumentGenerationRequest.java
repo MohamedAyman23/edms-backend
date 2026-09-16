@@ -8,8 +8,28 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 
 public record UnifiedDocumentGenerationRequest(
-    @NotNull UUID documentTypeId,
-    String format,
-    @NotNull @Valid List<SelectionRequest> selections,
-    Map<String, String> runtimeValues   // optional — keys match textIds mapped as RuntimeMapping
+        @NotNull UUID documentTypeId,
+        /**
+         * The TEMPLATE format to look up — "EXCEL" or "WORD". (PDF is
+         * derived from one of those two; there is no PDF template.)
+         */
+        String format,
+        @NotNull @Valid List<SelectionRequest> selections,
+        /** Optional — keys match textIds mapped as RuntimeMapping. */
+        Map<String, String> runtimeValues,
+
+        /**
+         * When true, the rendered Excel/Word is converted to PDF before
+         * upload. Overrides the download-format choice made by the user.
+         * Ignored when format == "PDF" (which is no longer accepted as a
+         * template format anyway).
+         */
+        boolean wantsPdf,
+
+        /**
+         * Optional per-generation override. When null, the signature already
+         * pinned on the template version is used (or no signature if the
+         * template has none).
+         */
+        UUID signatureId
 ) {}
