@@ -58,9 +58,9 @@ public class AuthService {
 
         Set<String> roles = user.getRoles().stream().map(r -> r.getName()).collect(Collectors.toSet());
         // Set<String> permissions = user.getRoles().stream()
-        //         .flatMap(r -> r.getPermissions().stream())
-        //         .map(p -> p.getName())
-        //         .collect(Collectors.toSet());
+        // .flatMap(r -> r.getPermissions().stream())
+        // .map(p -> p.getName())
+        // .collect(Collectors.toSet());
 
         return AuthResponse.builder()
                 .id(user.getId())
@@ -68,7 +68,7 @@ public class AuthService {
                 .email(user.getEmail())
                 .fullName(user.getFullName())
                 .roles(roles)
-                //.permissions(permissions)
+                // .permissions(permissions)
                 .accessToken(accessToken)
                 .refreshToken(refreshToken)
                 .build();
