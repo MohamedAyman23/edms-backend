@@ -12,6 +12,7 @@ import org.mapstruct.MappingTarget;
 public interface BankMapper extends EntityMapper<Bank, BankResponse, BankRequest> {
 
     @Override
+    @Mapping(target = "isPrimary", ignore = true)
     BankResponse toResponse(Bank entity);
 
     @Override
@@ -23,6 +24,7 @@ public interface BankMapper extends EntityMapper<Bank, BankResponse, BankRequest
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "primary", ignore = true)
     Bank toEntity(BankRequest request);
 
     @Override
@@ -33,5 +35,7 @@ public interface BankMapper extends EntityMapper<Bank, BankResponse, BankRequest
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", ignore = true) // was missing in the original — fixed
+    @Mapping(target = "primary", ignore = true)
     void updateEntityFromRequest(BankRequest request, @MappingTarget Bank entity);
 }

@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -91,5 +92,19 @@ public class BankController extends AbstractCrudController<UUID, BankResponse, B
     @PreAuthorize("hasAuthority('BANK_PURGE')")
     public ResponseEntity<Void> purge(@PathVariable UUID id) {
         return super.purge(id);
+    }
+
+    // ==================== PRIMARY MANAGEMENT ====================
+
+    /**
+     * Marks this bank account as the primary for its currency. Demotes
+     * any previously-primary account for the same currency. The frontend
+     * uses this from the "Set as primary" toggle on the Bank Accounts
+     * list, without needing to PUT the whole record.
+     */
+    @PatchMapping("/{id}/primary")
+    @PreAuthorize("hasAuthority('BANK_UPDATE')")
+    public ResponseEntity<BankResponse> setAsPrimary(@PathVariable UUID id) {
+        return ResponseEntity.ok(service.setAsPrimary(id));
     }
 }

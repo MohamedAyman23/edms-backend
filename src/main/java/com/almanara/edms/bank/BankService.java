@@ -22,14 +22,14 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Service for managing Bank entities.
- * Audit logging is handled centrally by AuditAspect – no manual audit calls
- * needed.
  *
- * <p>
- * Key design decisions:
+ * <p>Key design decisions:
  * <ul>
- * <li><b>SWIFT / IBAN / Account Number:</b> unique among ACTIVE records only –
+ * <li><b>SWIFT / IBAN / Account Number:</b> unique among ACTIVE records only —
  * allows reuse after soft‑delete.</li>
+ * <li><b>Primary per currency:</b> at most one active primary per currency,
+ * enforced by a partial unique index. Every write path that can set
+ * isPrimary=true clears the previous primary for that currency first.</li>
  * <li><b>Reference guard:</b> blocks deletion/purge if referenced in a
  * non‑completed document.</li>
  * </ul>
@@ -64,17 +64,18 @@ public class BankService extends AbstractCrudService<Bank, UUID, BankResponse, B
 
     @Override
     protected Set<String> filterableFields() {
-        return Set.of("swiftCode", "iban");
+        return Set.of("swiftCode", "iban", "currency", "isPrimary");
     }
 
     @Override
     protected Set<String> searchableFields() {
-        return Set.of("bankName", "branch", "swiftCode", "iban", "beneficiaryName");
+        return Set.of("bankName", "branch", "swiftCode", "iban", "beneficiaryName", "accountName");
     }
 
     @Override
     protected Set<String> sortableFields() {
-        return Set.of("bankName", "branch", "swiftCode", "iban", "beneficiaryName", "createdAt", "updatedAt");
+        return Set.of("bankName", "branch", "swiftCode", "iban", "beneficiaryName",
+                "currency", "createdAt", "updatedAt");
     }
 
     // ==================== REFERENCE GUARD ====================
@@ -90,24 +91,17 @@ public class BankService extends AbstractCrudService<Bank, UUID, BankResponse, B
                 "Complete or delete those documents first.";
     }
 
-    // ==================== UNIQUENESS VALIDATIONS (active‑only)
-    // ====================
+    // ==================== UNIQUENESS VALIDATIONS (active‑only) ====================
 
-    /**
-     * Validates that the SWIFT code is unique among ACTIVE banks only.
-     * Inactive (soft‑deleted) records are ignored, allowing reuse.
-     */
     private void validateSwiftCodeUniqueness(String swiftCode, UUID excludeId) {
         if (swiftCode == null || swiftCode.isBlank())
             return;
 
         if (excludeId == null) {
-            // Create: check if an ACTIVE bank has this SWIFT
             if (repository.existsBySwiftCodeAndActiveTrue(swiftCode)) {
                 throw new DuplicateResourceException("SWIFT code already exists: " + swiftCode);
             }
         } else {
-            // check if an ACTIVE bank OTHER than this one has this SWIFT
             repository.findBySwiftCode(swiftCode)
                     .filter(bank -> bank.isActive() && !bank.getId().equals(excludeId))
                     .ifPresent(existing -> {
@@ -116,9 +110,6 @@ public class BankService extends AbstractCrudService<Bank, UUID, BankResponse, B
         }
     }
 
-    /**
-     * Validates that the IBAN is unique among ACTIVE banks only.
-     */
     private void validateIbanUniqueness(String iban, UUID excludeId) {
         if (iban == null || iban.isBlank())
             return;
@@ -136,9 +127,6 @@ public class BankService extends AbstractCrudService<Bank, UUID, BankResponse, B
         }
     }
 
-    /**
-     * Validates that the account number is unique among ACTIVE banks only.
-     */
     private void validateAccountNumberUniqueness(String accountNumber, UUID excludeId) {
         if (accountNumber == null || accountNumber.isBlank())
             return;
@@ -172,10 +160,17 @@ public class BankService extends AbstractCrudService<Bank, UUID, BankResponse, B
         validateAccountNumberUniqueness(request.accountNumber(), null);
 
         Bank bank = mapper.toEntity(request);
-        Bank saved = repository.save(bank);
-        log.info("Bank created successfully: {} ({})", saved.getBankName(), saved.getSwiftCode());
 
-        // Audit is handled by AuditAspect
+        // If this is becoming the primary for its currency, demote the
+        // previous one BEFORE save so the partial unique index doesn't trip.
+        if (bank.isPrimary()) {
+            repository.clearOtherPrimaries(bank.getCurrency(), null);
+        }
+
+        Bank saved = repository.save(bank);
+        log.info("Bank created successfully: {} ({}) currency={} primary={}",
+                saved.getBankName(), saved.getSwiftCode(), saved.getCurrency(), saved.isPrimary());
+
         return mapper.toResponse(saved);
     }
 
@@ -205,10 +200,18 @@ public class BankService extends AbstractCrudService<Bank, UUID, BankResponse, B
         }
 
         mapper.updateEntityFromRequest(request, existing);
-        Bank saved = repository.save(existing);
-        log.info("Bank updated successfully: {} ({})", saved.getBankName(), saved.getSwiftCode());
 
-        // Audit is handled by AuditAspect
+        // After mapper applies the request, if this bank is marked primary
+        // (or stayed primary while its currency changed), demote any other
+        // active primary in that currency. Excludes self.
+        if (existing.isPrimary()) {
+            repository.clearOtherPrimaries(existing.getCurrency(), existing.getId());
+        }
+
+        Bank saved = repository.save(existing);
+        log.info("Bank updated successfully: {} ({}) currency={} primary={}",
+                saved.getBankName(), saved.getSwiftCode(), saved.getCurrency(), saved.isPrimary());
+
         return mapper.toResponse(saved);
     }
 
@@ -219,11 +222,54 @@ public class BankService extends AbstractCrudService<Bank, UUID, BankResponse, B
     public void delete(UUID id) {
         log.debug("Soft-deleting bank: {}", id);
         Bank bank = getOrThrow(id);
-        super.delete(id); // calls isReferencedElsewhere() automatically
+
+        // If we're deleting the primary account, drop the flag so the
+        // currency has no dangling primary (invoice generation will fail
+        // loudly if a currency has no primary, which is the intended
+        // behavior — see BankRepository.findByCurrencyAndIsPrimaryTrue...).
+        if (bank.isPrimary()) {
+            bank.setPrimary(false);
+            repository.save(bank);
+        }
+
+        super.delete(id);
         log.info("Bank soft-deleted successfully: {} ({})", bank.getBankName(), bank.getSwiftCode());
     }
 
-    // ==================== CUSTOM BUSINESS METHODS ====================
+    // ==================== PRIMARY MANAGEMENT ====================
+
+    /**
+     * Sets this bank account as the primary for its currency. Demotes
+     * any previously-primary active account in the same currency.
+     * Idempotent — calling on an already-primary bank is a no-op.
+     */
+    @Transactional
+    public BankResponse setAsPrimary(UUID id) {
+        Bank bank = getOrThrow(id);
+
+        repository.clearOtherPrimaries(bank.getCurrency(), id);
+        bank.setPrimary(true);
+
+        Bank saved = repository.save(bank);
+        log.info("Bank set as primary: {} ({}) currency={}",
+                saved.getBankName(), saved.getSwiftCode(), saved.getCurrency());
+        return mapper.toResponse(saved);
+    }
+
+    /**
+     * Returns the active primary bank for the given currency, or null if
+     * none is configured. Consumed by the document generation engine when
+     * resolving {{banks.*}} tokens in an invoice template.
+     */
+    @Transactional(readOnly = true)
+    public Bank findPrimaryForCurrency(String currency) {
+        if (currency == null || currency.isBlank()) {
+            return null;
+        }
+        return repository.findByCurrencyAndIsPrimaryTrueAndActiveTrue(currency.toUpperCase()).orElse(null);
+    }
+
+    // ==================== CUSTOM QUERIES ====================
 
     @Transactional(readOnly = true)
     public BankResponse findBySwiftCode(String swiftCode) {

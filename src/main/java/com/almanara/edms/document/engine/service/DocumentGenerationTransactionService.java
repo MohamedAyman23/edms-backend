@@ -22,6 +22,7 @@ import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.selection.entity.DocumentSelection;
 import com.almanara.edms.file.dto.FileUploadResponse;
+import com.almanara.edms.finance.document.service.FinancialDocumentService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +36,7 @@ public class DocumentGenerationTransactionService {
         private final DocumentSelectionRepository documentSelectionRepository;
         private final DataFetcherService dataFetcherService;
         private final GeneratedDocumentMapper generatedDocumentMapper;
+        private final FinancialDocumentService financialDocumentService;
 
         /**
          * Loads and renders a document.
@@ -106,7 +108,15 @@ public class DocumentGenerationTransactionService {
         }
 
         /**
-         * Persists the generated file information in the database.
+         * Persists the generated file information in the database and,
+         * if the document is financial (invoice, payslip, etc.), creates
+         * the corresponding financial_documents row.
+         *
+         * The financial recording is best-effort: it runs in its own
+         * transaction (REQUIRES_NEW) so a failure there cannot roll
+         * back the generation that already succeeded. If it fails, the
+         * document is still marked COMPLETED with its file, and the
+         * admin can trigger a re-record manually.
          */
         @Transactional
         public GeneratedDocumentResponse persistGeneratedFile(UUID documentId, FileUploadResponse upload,
@@ -121,6 +131,18 @@ public class DocumentGenerationTransactionService {
                 document.bumpMinorVersion();
                 document.setStatus(GeneratedDocument.DocumentStatus.COMPLETED);
 
-                return generatedDocumentMapper.toResponse(generatedDocumentRepository.save(document));
+                GeneratedDocumentResponse response = generatedDocumentMapper
+                                .toResponse(generatedDocumentRepository.save(document));
+
+                // Financial recording is best-effort: it runs in its own transaction (REQUIRES_NEW)
+                // so a failure there cannot roll back the generation that already succeeded.
+                try {
+                        financialDocumentService.recordFromGeneratedDocument(documentId);
+                } catch (Exception e) {
+                        log.error("Failed to record financial document for {}: {}",
+                                        documentId, e.getMessage(), e);
+                }
+
+                return response;
         }
 }
