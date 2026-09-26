@@ -1,7 +1,5 @@
 package com.almanara.edms.finance.paymentmethod.service;
 
-import java.util.Objects;
-import java.util.Comparator;
 import java.util.Set;
 import java.util.UUID;
 
@@ -77,6 +75,9 @@ public class PaymentMethodService
         entity.setCode(code);
         if (entity.getSortOrder() == null) {
             entity.setSortOrder(resolveNextSortOrder());
+        }
+        if (request.sortOrder() != null && request.sortOrder() < 0) {
+            throw new IllegalArgumentException("sortOrder cannot be negative: " + request.sortOrder());
         }
 
         PaymentMethod saved = repository.save(entity);
@@ -156,11 +157,7 @@ public class PaymentMethodService
      * loop above, which guards a value that must be unique.
      */
     private int resolveNextSortOrder() {
-        return repository.findAll().stream()
-                .map(paymentMethod -> paymentMethod.getSortOrder())
-                .filter(Objects::nonNull)
-                .max(Comparator.naturalOrder())
-                .map(max -> max + 1)
-                .orElse(0);
+        Integer max = repository.findMaxSortOrder();
+        return max == null ? 0 : max + 1;
     }
 }

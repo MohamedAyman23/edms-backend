@@ -8,6 +8,7 @@ import com.almanara.edms.finance.expensecategory.entity.ExpenseCategory;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 
 @Mapper(componentModel = "spring")
 public interface ExpenseCategoryMapper
@@ -47,5 +48,6 @@ public interface ExpenseCategoryMapper
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "sortOrder", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)// Ignore null sortOrder on update, so that it doesn't overwrite existing value
     void updateEntityFromRequest(ExpenseCategoryRequest request, @MappingTarget ExpenseCategory entity);
 }

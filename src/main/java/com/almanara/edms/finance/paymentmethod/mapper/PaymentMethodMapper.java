@@ -85,5 +85,7 @@ public interface PaymentMethodMapper
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "sortOrder", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    @Mapping(target = "requiresReference", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(PaymentMethodRequest request, @MappingTarget PaymentMethod entity);
 }

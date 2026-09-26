@@ -24,7 +24,7 @@ public class AsyncAuditLogWriter {
 
     private final AuditLogRepository auditLogRepository;
 
-    @Async
+    @Async("auditLogExecutor")
     @Transactional
     public void save(AuditLog auditLog) {
         try {
