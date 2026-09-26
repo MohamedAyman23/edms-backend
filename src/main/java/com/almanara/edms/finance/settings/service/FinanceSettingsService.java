@@ -58,7 +58,10 @@ public class FinanceSettingsService {
                                 .orElseThrow(() -> new IllegalStateException(
                                                 "Finance settings row is missing — expected the V10 migration to seed it."));
 
-                String oldCurrency = settings.getBaseCurrency();
+                // Snapshot the full old state for the audit trail — every field is
+                // configurable, and an audit line that only captures base_currency
+                // loses any trace of a fiscal-year or VAT-rate change.
+                FinanceSettings oldSnapshot = cloneForAudit(settings);
 
                 mapper.updateEntityFromRequest(request, settings);
                 FinanceSettings saved = repository.save(settings);
@@ -67,13 +70,30 @@ public class FinanceSettingsService {
                                 "FinanceSettings",
                                 saved.getId().toString(),
                                 "UPDATE",
-                                oldCurrency,
-                                saved.getBaseCurrency());
+                                oldSnapshot,
+                                saved);
 
-                log.info("Finance settings updated: baseCurrency={} fiscalYearStartMonth={}",
-                                saved.getBaseCurrency(), saved.getFiscalYearStartMonth());
+                log.info("Finance settings updated: baseCurrency={} fiscalYearStartMonth={} vatRate={} termsDays={}",
+                                saved.getBaseCurrency(), saved.getFiscalYearStartMonth(),
+                                saved.getDefaultVatRate(), saved.getDefaultPaymentTermsDays());
 
                 return mapper.toResponse(saved);
+        }
+
+        /**
+         * Shallow copy of the settings row so the audit trail captures the
+         * pre-update values. JPA-managed entities get mutated in place during
+         * the update; without this copy, old and new in the audit log would be
+         * the same object.
+         */
+        private FinanceSettings cloneForAudit(FinanceSettings source) {
+                FinanceSettings copy = new FinanceSettings();
+                copy.setId(source.getId());
+                copy.setBaseCurrency(source.getBaseCurrency());
+                copy.setFiscalYearStartMonth(source.getFiscalYearStartMonth());
+                copy.setDefaultVatRate(source.getDefaultVatRate());
+                copy.setDefaultPaymentTermsDays(source.getDefaultPaymentTermsDays());
+                return copy;
         }
 
         /**

@@ -1,5 +1,15 @@
 package com.almanara.edms.common.web;
 
+import java.util.List;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
 import com.almanara.edms.common.dto.ApiError;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidFilterException;
@@ -13,14 +23,6 @@ import com.almanara.edms.document.template.exception.TemplateValidationException
 
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RestControllerAdvice;
-
-import java.util.List;
 
 @Slf4j
 @RestControllerAdvice
@@ -104,6 +106,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TemplateValidationException.class)
     public ResponseEntity<TemplateValidationResult> handleTemplateValidation(TemplateValidationException ex) {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(ex.getResult());
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest req) {
+        log.warn("Data integrity violation: {}", ex.getMostSpecificCause().getMessage());
+        return build(HttpStatus.BAD_REQUEST, "Data integrity constraint violated", req);
     }
 
     // ---------- Generic Fallback ----------

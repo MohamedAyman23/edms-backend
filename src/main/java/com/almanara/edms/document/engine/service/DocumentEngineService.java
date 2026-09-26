@@ -286,7 +286,7 @@ public class DocumentEngineService {
         /**
          * Generates a document asynchronously.
          */
-        @Async
+        @Async("documentGenerationExecutor")
         public CompletableFuture<GeneratedDocumentResponse> generateDocumentAsync(UUID documentId, String format) {
                 try {
                         GeneratedDocumentResponse result = generateDocument(documentId, format);

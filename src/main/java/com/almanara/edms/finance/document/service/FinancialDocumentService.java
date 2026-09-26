@@ -32,11 +32,11 @@ import lombok.extern.slf4j.Slf4j;
  * Manages the financial side of generated documents.
  *
  * Two modes:
- *   - recordFromGeneratedDocument() — called by the generation
- *     pipeline on success. Best-effort: failures here must not
- *     fail the generation. Runs in its own transaction so it can
- *     commit independently.
- *   - Read methods for the API and reporting.
+ * - recordFromGeneratedDocument() — called by the generation
+ * pipeline on success. Best-effort: failures here must not
+ * fail the generation. Runs in its own transaction so it can
+ * commit independently.
+ * - Read methods for the API and reporting.
  *
  * Amount extraction strategy (Way 2): look at the document's
  * selections, find one that references a "source" table (orders
@@ -59,12 +59,12 @@ public class FinancialDocumentService {
      * (extractFromOrders / extractFromSupplierBill / etc.) also
      * needs a case in extractFinancialData().
      */
-    private static final java.util.Map<String, FinancialDocument.DocumentRole> FINANCIAL_DOCUMENT_TYPES =
-            java.util.Map.of(
+    private static final java.util.Map<String, FinancialDocument.DocumentRole> FINANCIAL_DOCUMENT_TYPES = java.util.Map
+            .of(
                     "COMMERCIAL_INVOICE", FinancialDocument.DocumentRole.RECEIVABLE,
-                    "PROFORMA_INVOICE",   FinancialDocument.DocumentRole.RECEIVABLE,
-                    "PAYSLIP",            FinancialDocument.DocumentRole.PAYROLL
-                    // Add SUPPLIER_BILL → PAYABLE when that document type exists
+                    "PROFORMA_INVOICE", FinancialDocument.DocumentRole.RECEIVABLE,
+                    "PAYSLIP", FinancialDocument.DocumentRole.PAYROLL
+            // Add SUPPLIER_BILL → PAYABLE when that document type exists
             );
 
     /** Default payment terms when finance_settings doesn't specify. */
@@ -292,14 +292,14 @@ public class FinancialDocumentService {
             return BigDecimal.ONE;
         }
         try {
-            Object rate = entityManager.createNativeQuery("""
+            List<?> results = entityManager.createNativeQuery("""
                     SELECT exchange_rate FROM edms.currencies
                     WHERE code = :code AND is_active = TRUE
                     """)
                     .setParameter("code", fromCurrency.toUpperCase())
-                    .getResultStream()
-                    .findFirst()
-                    .orElse(null);
+                    .getResultList();
+
+            Object rate = results.isEmpty() ? null : results.get(0);
 
             if (rate == null) {
                 log.warn("No FX rate for {}->{}; using 1:1. " +
@@ -330,9 +330,12 @@ public class FinancialDocumentService {
     }
 
     private BigDecimal toBigDecimal(Object value) {
-        if (value == null) return null;
-        if (value instanceof BigDecimal bd) return bd;
-        if (value instanceof Number n) return BigDecimal.valueOf(n.doubleValue());
+        if (value == null)
+            return null;
+        if (value instanceof BigDecimal bd)
+            return bd;
+        if (value instanceof Number n)
+            return BigDecimal.valueOf(n.doubleValue());
         return new BigDecimal(value.toString());
     }
 

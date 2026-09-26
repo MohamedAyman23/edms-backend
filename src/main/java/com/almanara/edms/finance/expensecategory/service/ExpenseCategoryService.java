@@ -25,7 +25,10 @@ import lombok.extern.slf4j.Slf4j;
 public class ExpenseCategoryService
         extends AbstractCrudService<ExpenseCategory, UUID, ExpenseCategoryResponse, ExpenseCategoryRequest> {
 
-    /** Sequence key. In a multi-tenant world this becomes "expense_category_code_" + tenantId. */
+    /**
+     * Sequence key. In a multi-tenant world this becomes "expense_category_code_" +
+     * tenantId.
+     */
     private static final String CODE_SEQUENCE_KEY = "expense_category_code";
     private static final String CODE_PREFIX = "EXPCAT-";
 
@@ -76,6 +79,12 @@ public class ExpenseCategoryService
         entity.setCode(code);
         if (entity.getSortOrder() == null) {
             entity.setSortOrder(0);
+        }
+        if (request.sortOrder() == null) {
+            Integer maxOrder = repository.findMaxSortOrder();
+            entity.setSortOrder(maxOrder == null ? 0 : maxOrder + 1);
+        } else {
+            entity.setSortOrder(request.sortOrder());
         }
 
         ExpenseCategory saved = repository.save(entity);
