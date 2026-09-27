@@ -117,7 +117,7 @@ public class GlobalExceptionHandler {
     // ---------- Generic Fallback ----------
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleGeneric(Exception ex, HttpServletRequest req) {
-        log.error("Unexpected error occurred", ex); // <-- prints full stack trace
+        log.error("Unexpected error occurred", ex);
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error occurred", req);
     }
 
