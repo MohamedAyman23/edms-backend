@@ -45,6 +45,35 @@ All endpoints require authentication.
 }
 ```
 
+Numbering uses the calendar date in `NUMBERING_TIME_ZONE` (default `UTC`). Set
+the same timezone on every application replica, for example `Africa/Cairo`.
+
+| Reset policy | Number format (prefix `ALM`, suffix `CI`, padding 6) | Counter behavior |
+|---|---|---|
+| `NEVER` | `ALMCI000001` | Continues across month/year boundaries |
+| `YEARLY` | `ALMCI27000001` | Restarts at `sequenceStart` on the first allocation of 2027 |
+| `MONTHLY` | `ALMCI202701000001` | Restarts at `sequenceStart` on the first allocation of January 2027 |
+
+Allocation locks one configuration row and stores its period and last allocated
+sequence in the same transaction. Formatting does not increment the number again.
+The database's unique document-number constraint remains a final safeguard;
+different document types should use distinct prefixes/suffixes.
+
+Once a number has been allocated, updates cannot change the document type,
+prefix, suffix, padding, starting number or reset policy. An unchanged update is
+allowed; omitted optional settings retain their existing values. Create a new
+document type with a distinct prefix for a new numbering series. The allocator
+rejects a move to an earlier calendar period instead of reusing old numbers.
+
+**Upgrading existing installations:** V12 reconciles the old counter (which
+formatted one more than the stored value) with matching saved document numbers,
+including deleted documents. Its first allocation adopts the current period
+without resetting the counter. The first subsequent period change performs the
+normal reset. Monthly numbers now include `YYYYMM`; existing document numbers
+are never rewritten. Stop all old application instances before applying V12 and
+deploy all instances with the new allocator together; mixed versions use
+incompatible counter semantics. Keep the chosen timezone stable after rollout.
+
 ### Document Templates
 
 | Method | Endpoint | Permission |

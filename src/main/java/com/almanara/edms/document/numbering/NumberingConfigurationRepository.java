@@ -2,7 +2,8 @@ package com.almanara.edms.document.numbering;
 
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
-import org.springframework.data.jpa.repository.Modifying;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -17,21 +18,12 @@ public interface NumberingConfigurationRepository extends BaseRepository<Numberi
 
     boolean existsByDocumentTypeId(UUID documentTypeId);
 
-    /**
-     * Atomically increment the current sequence.
-     * Uses database-level locking to guarantee consistency.
-     *
-     * clearAutomatically = true is required here: this is a bulk JPQL UPDATE,
-     * which writes directly to the database and does NOT touch Hibernate's
-     * first-level (session) cache. Without clearing, a findById() call for
-     * this same entity later in the same transaction (as NumberingService.
-     * generateNextNumber() does) would return the stale pre-increment
-     * instance already sitting in the persistence context instead of
-     * re-querying the DB — silently generating document numbers one behind
-     * what was actually persisted.
-     */
-    @Modifying(clearAutomatically = true)
-    @Query("UPDATE NumberingConfiguration nc SET nc.currentSequence = nc.currentSequence + 1 " +
-            "WHERE nc.id = :id")
-    int incrementSequence(@Param("id") UUID id);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT nc FROM NumberingConfiguration nc " +
+            "WHERE nc.documentType.code = :code AND nc.active = true AND nc.documentType.active = true")
+    Optional<NumberingConfiguration> findForUpdateByDocumentTypeCode(@Param("code") String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT nc FROM NumberingConfiguration nc WHERE nc.id = :id AND nc.active = true")
+    Optional<NumberingConfiguration> findForUpdateById(@Param("id") UUID id);
 }

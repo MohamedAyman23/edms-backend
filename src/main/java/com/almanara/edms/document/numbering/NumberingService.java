@@ -1,15 +1,14 @@
 package com.almanara.edms.document.numbering;
 
-import java.time.Year;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
-import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.retry.annotation.Backoff;
-import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +33,7 @@ public class NumberingService {
     private final NumberingConfigurationMapper configurationMapper;
     private final AuditLogService auditLogService;
     private final DocumentTypeRepository documentTypeRepository;
+    private final Clock numberingClock;
 
 
     /**
@@ -44,7 +44,6 @@ public class NumberingService {
      * @throws RuntimeException If there is an error during the number generation process.
      */
     @Transactional
-    @Retryable(retryFor = { OptimisticLockingFailureException.class }, maxAttempts = 3, backoff = @Backoff(delay = 50))
     public String generateNextNumber(String documentTypeCode) {
         log.debug("Generating next number for document type: {}", documentTypeCode);
 
@@ -52,31 +51,22 @@ public class NumberingService {
             throw new ResourceNotFoundException("Document type not found: " + documentTypeCode);
         }
 
-        NumberingConfiguration config = configurationRepository.findByDocumentTypeCode(documentTypeCode)
+        NumberingConfiguration config = configurationRepository.findForUpdateByDocumentTypeCode(documentTypeCode)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Numbering configuration not found for document type: " + documentTypeCode));
 
-        Integer year = null;
-        if (config.getResetPolicy() == NumberingConfiguration.ResetPolicy.YEARLY) {
-            year = Year.now().getValue();
-        }
-
-        int updated = configurationRepository.incrementSequence(config.getId());
-        if (updated != 1) {
-            throw new RuntimeException("Failed to increment sequence for configuration: " + config.getId());
-        }
-
-        NumberingConfiguration updatedConfig = configurationRepository.findById(config.getId())
-                .orElseThrow(() -> new RuntimeException("Configuration disappeared after update?"));
-
-        String generatedNumber = updatedConfig.generateNumber(year);
+        long previousSequence = config.getCurrentSequence();
+        // Read the clock after acquiring the lock, including when a request
+        // waited across midnight for another allocation to commit.
+        String generatedNumber = config.allocateNumber(LocalDate.now(numberingClock));
+        configurationRepository.save(config);
 
         try {
             auditLogService.logAction(
                     "Numbering",
                     documentTypeCode,
                     "GENERATE",
-                    "Previous sequence: " + (config.getCurrentSequence()),
+                    "Previous sequence: " + previousSequence,
                     "Generated number: " + generatedNumber);
         } catch (Exception e) {
             log.warn("Failed to audit number generation: {}", e.getMessage());
@@ -144,9 +134,8 @@ public class NumberingService {
 
         entity.setCurrentSequence(0L);
 
-        if (request.sequenceStart() != null) {
-            entity.setSequenceStart(request.sequenceStart());
-        }
+        entity.setSequenceStart(request.sequenceStart() == null ? 1L : request.sequenceStart());
+        entity.setPadding(request.padding() == null ? 6 : request.padding());
 
         NumberingConfiguration saved = configurationRepository.save(entity);
         log.info("Numbering configuration created for document type: {}", saved.getDocumentType().getCode());
@@ -166,19 +155,36 @@ public class NumberingService {
     public NumberingConfigurationResponse updateConfiguration(UUID id, NumberingConfigurationRequest request) {
         log.debug("Updating numbering configuration: {}", id);
 
-        NumberingConfiguration existing = configurationRepository.findById(id)
+        NumberingConfiguration existing = configurationRepository.findForUpdateById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
 
         validateDocumentTypeExists(request.documentTypeId());
 
-        if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
+        NumberingConfigurationRequest effective = new NumberingConfigurationRequest(
+                request.documentTypeId(), request.prefix(),
+                request.suffix() == null ? existing.getSuffix() : request.suffix(),
+                request.sequenceStart() == null ? existing.getSequenceStart() : request.sequenceStart(),
+                request.padding() == null ? existing.getPadding() : request.padding(),
+                request.resetPolicy() == null ? existing.getResetPolicy().name() : request.resetPolicy());
+
+        if (existing.getCurrentSequence() > 0 && (
+                !Objects.equals(effective.documentTypeId(), existing.getDocumentType().getId())
+                || !Objects.equals(effective.prefix(), existing.getPrefix())
+                || !Objects.equals(effective.suffix(), existing.getSuffix())
+                || !Objects.equals(effective.sequenceStart(), existing.getSequenceStart())
+                || !Objects.equals(effective.padding(), existing.getPadding())
+                || configurationMapper.toResetPolicy(effective.resetPolicy()) != existing.getResetPolicy())) {
+            throw new IllegalStateException("Cannot change an issued numbering series; use a new document type and prefix");
+        }
+
+        if (!effective.documentTypeId().equals(existing.getDocumentType().getId())) {
             validateDocumentTypeUniqueness(request.documentTypeId(), id);
             // Only re-resolve the association when it actually changes —
             // same managed-reference approach as createConfiguration.
             existing.setDocumentType(documentTypeRepository.getReferenceById(request.documentTypeId()));
         }
 
-        configurationMapper.updateEntityFromRequest(request, existing);
+        configurationMapper.updateEntityFromRequest(effective, existing);
         NumberingConfiguration saved = configurationRepository.save(existing);
         log.info("Numbering configuration updated for document type: {}", saved.getDocumentType().getCode());
 
