@@ -22,6 +22,7 @@
 | `RABBITMQ_USER` | RabbitMQ username | `guest` |
 | `RABBITMQ_PASSWORD` | RabbitMQ password | `guest` |
 | `SPRING_PROFILES_ACTIVE` | Spring profile | `dev` |
+| `NUMBERING_TIME_ZONE` | Calendar timezone for monthly/yearly document numbering; identical on all replicas | `UTC` |
 
 ## R2 Storage Variables
 
