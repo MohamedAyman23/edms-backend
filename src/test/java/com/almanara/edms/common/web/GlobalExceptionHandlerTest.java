@@ -5,6 +5,8 @@ import com.almanara.edms.common.dto.ApiError;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -43,5 +45,13 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody().message()).isEqualTo("Username already exists");
+    }
+
+    @Test
+    void unreadableBodyReturns400() {
+        ResponseEntity<ApiError> response = handler.handleUnreadable(
+                new HttpMessageNotReadableException("bad enum", new MockHttpInputMessage(new byte[0])), request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
 }

@@ -5,6 +5,7 @@ import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.common.web.AbstractCrudController;
 import com.almanara.edms.security.dto.UserRequest;
 import com.almanara.edms.security.dto.UserResponse;
+import com.almanara.edms.security.dto.UserStatusRequest;
 import com.almanara.edms.security.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +59,15 @@ public class UserController extends AbstractCrudController<UUID, UserResponse, U
     @PreAuthorize("hasAuthority('USER_UPDATE')")
     public ResponseEntity<UserResponse> update(@PathVariable UUID id, @Valid @RequestBody UserRequest request) {
         return super.update(id, request);
+    }
+
+    /** Enable, disable or lock a user's sign-in without resending the user record. */
+    @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAuthority('USER_UPDATE')")
+    public ResponseEntity<UserResponse> changeStatus(@PathVariable UUID id,
+            @Valid @RequestBody UserStatusRequest request,
+            java.security.Principal principal) {
+        return ResponseEntity.ok(service.changeAccountStatus(id, request.status(), principal.getName()));
     }
 
     @Override

@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.LockedException;
@@ -93,6 +94,13 @@ public class GlobalExceptionHandler {
         log.warn("Validation failed: {}", details);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiError.of(400, "VALIDATION_ERROR", "Request validation failed", req.getRequestURI(), details));
+    }
+
+    /** Malformed JSON or a value that doesn't fit the field (e.g. an unknown enum constant). */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleUnreadable(HttpMessageNotReadableException ex, HttpServletRequest req) {
+        log.warn("Unreadable request body: {}", ex.getMostSpecificCause().getMessage());
+        return build(HttpStatus.BAD_REQUEST, "Malformed request body or invalid field value", req);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -48,7 +48,9 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "roles", ignore = true) // handled in service
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
-
+    // userStatus has no effect on sign-in (use PATCH /users/{id}/status); ignoring it
+    // stops an update that omits it from nulling the NOT NULL column.
+    @Mapping(target = "userStatus", ignore = true)
     void updateEntityFromRequest(UserRequest request, @MappingTarget User entity);
 
     @Named("toRoleResponses")

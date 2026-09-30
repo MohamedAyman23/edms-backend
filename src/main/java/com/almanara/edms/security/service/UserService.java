@@ -6,6 +6,7 @@ import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.security.dto.UserRequest;
 import com.almanara.edms.security.dto.UserResponse;
+import com.almanara.edms.security.dto.UserStatusRequest;
 import com.almanara.edms.security.entity.Role;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.mapper.UserMapper;
@@ -95,6 +96,9 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         if (request.email() == null || request.email().isBlank()) {
             throw new IllegalArgumentException("Email is required");
         }
+        if (request.password() == null || request.password().isBlank()) {
+            throw new IllegalArgumentException("Password is required");
+        }
 
         // Check active‑only? For username/email, we should ignore inactive users.
         if (repository.existsByUsername(request.username())) {
@@ -146,6 +150,34 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         User saved = repository.save(existing);
         log.info("User updated: {}", saved.getUsername());
         // Audit is handled by AuditAspect
+        return mapper.toResponse(saved);
+    }
+
+    // ==================== ACCOUNT STATUS ====================
+
+    /**
+     * Enables, disables or locks a sign-in without touching the rest of the
+     * user record (no password needed). Disabled and locked users are refused
+     * at login and their existing tokens stop working on the next request
+     * (see JwtAuthenticationFilter). Changing your own status is refused so an
+     * administrator can't lock themselves out.
+     */
+    @Transactional
+    public UserResponse changeAccountStatus(UUID id, UserStatusRequest.AccountStatus status, String currentUsername) {
+        User user = getOrThrow(id);
+        if (user.getUsername().equals(currentUsername)) {
+            throw new IllegalStateException("You can't change the status of your own account.");
+        }
+        switch (status) {
+            case ENABLED -> {
+                user.setEnabled(true);
+                user.setAccountNonLocked(true);
+            }
+            case DISABLED -> user.setEnabled(false);
+            case LOCKED -> user.setAccountNonLocked(false);
+        }
+        User saved = repository.save(user);
+        log.info("User {} account status set to {} by {}", saved.getUsername(), status, currentUsername);
         return mapper.toResponse(saved);
     }
 
