@@ -132,7 +132,7 @@ public class AuthService {
         User user = userRepository.findByUsernameWithRolesAndPermissions(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
-        if (!user.isEnabled() || !user.isAccountNonLocked()) {
+        if (!user.isEnabled() || !user.isAccountNonLocked() || !user.isActive()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User account is disabled");
         }
 

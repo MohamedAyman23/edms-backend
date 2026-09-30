@@ -35,7 +35,9 @@ public class CustomUserDetailsService implements UserDetailsService {
         return new org.springframework.security.core.userdetails.User(
                 user.getUsername(),
                 user.getPasswordHash(),
-                user.isEnabled(),
+                // A soft-deleted user (active = false) is treated as disabled, so login is
+                // refused with the same 401 as a disabled account.
+                user.isEnabled() && user.isActive(),
                 true, // account non-expired
                 true, // credentials non-expired
                 user.isAccountNonLocked(),

@@ -44,7 +44,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                 UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
-                if (jwtService.isTokenValid(jwt, userDetails) && !blacklistService.isBlacklisted(jwt)) {
+                // Also re-check the account on every request, so disabling, locking or
+                // deleting a user cuts off their existing access tokens immediately.
+                if (jwtService.isTokenValid(jwt, userDetails) && !blacklistService.isBlacklisted(jwt)
+                        && userDetails.isEnabled() && userDetails.isAccountNonLocked()) {
                     UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                             userDetails,
                             null,
