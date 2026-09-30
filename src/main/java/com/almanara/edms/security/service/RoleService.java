@@ -74,6 +74,18 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         return "Cannot delete or purge role – it has active users assigned. Reassign or deactivate those users first.";
     }
 
+    // ==================== PROTECTED ROLE ====================
+
+    /** The seeded full-access role. Changing or removing it could lock every administrator out. */
+    public static final String PROTECTED_ROLE = "ADMINISTRATOR";
+
+    private static void requireNotProtected(Role role) {
+        if (PROTECTED_ROLE.equals(role.getName())) {
+            throw new IllegalStateException(
+                    "The " + PROTECTED_ROLE + " role is protected and can't be modified or deleted.");
+        }
+    }
+
     // ==================== UNIQUENESS VALIDATION (active‑only) ====================
 
     private void validateRoleNameUniqueness(String name, UUID excludeId) {
@@ -125,6 +137,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     public RoleResponse update(UUID id, RoleRequest request) {
         log.debug("Updating role: {}", id);
         Role existing = getOrThrow(id);
+        requireNotProtected(existing);
         String newName = request.name();
         if (newName != null && !newName.isBlank() && !newName.equals(existing.getName())) {
             validateRoleNameUniqueness(newName, id);
@@ -147,8 +160,16 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     public void delete(UUID id) {
         log.debug("Soft-deleting role: {}", id);
         Role role = getOrThrow(id);
+        requireNotProtected(role);
         super.delete(id);
         log.info("Role soft-deleted: {}", role.getName());
+    }
+
+    @Override
+    @Transactional
+    public void purge(UUID id) {
+        repository.findById(id).ifPresent(RoleService::requireNotProtected);
+        super.purge(id);
     }
 
     // ==================== PERMISSION PATCH METHODS ====================
@@ -161,6 +182,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     @Transactional
     public RoleResponse patchPermissions(UUID roleId, RolePermissionPatchRequest request) {
         Role role = getOrThrow(roleId);
+        requireNotProtected(role);
 
         if (request.add() != null && !request.add().isEmpty()) {
             Set<Permission> toAdd = validateAndGetPermissions(request.add());
@@ -182,6 +204,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     @Transactional
     public RoleResponse addPermissions(UUID roleId, Set<UUID> permissionIds) {
         Role role = getOrThrow(roleId);
+        requireNotProtected(role);
         Set<Permission> toAdd = validateAndGetPermissions(permissionIds);
         role.getPermissions().addAll(toAdd);
         Role saved = repository.save(role);
@@ -195,6 +218,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     @Transactional
     public RoleResponse removePermissions(UUID roleId, Set<UUID> permissionIds) {
         Role role = getOrThrow(roleId);
+        requireNotProtected(role);
         role.getPermissions().removeIf(p -> permissionIds.contains(p.getId()));
         Role saved = repository.save(role);
         log.info("Removed permissions from role: {}", saved.getName());
