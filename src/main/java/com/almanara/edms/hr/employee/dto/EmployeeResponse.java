@@ -1,12 +1,17 @@
 package com.almanara.edms.hr.employee.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
 /**
- * Response DTO with enriched lookup names. {@code departmentName},
+ * Response DTO with enriched lookup names. The sensitive HR fields
+ * (nationalId, baseSalary, bankName, bankAccount, socialInsuranceNumber) are
+ * null for callers without EMPLOYEE_SENSITIVE_READ and omitted from the JSON.
+ * Other fields:  {@code departmentName},
  * {@code positionName}, {@code managerName}, and {@code username} are
  * populated by EmployeeService.enrich(...) using batched IN-queries —
  * the mapper leaves them null.
@@ -19,7 +24,7 @@ public record EmployeeResponse(
         String firstName,
         String lastName,
         String fullNameAr,
-        String nationalId,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String nationalId,
         LocalDate dateOfBirth,
         String gender,
         String nationality,
@@ -44,11 +49,11 @@ public record EmployeeResponse(
         String workLocation,
 
         // Financial
-        BigDecimal baseSalary,
+        @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal baseSalary,
         String salaryCurrency,
-        String bankName,
-        String bankAccount,
-        String socialInsuranceNumber,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String bankName,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String bankAccount,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String socialInsuranceNumber,
 
         // System access
         UUID userId,
