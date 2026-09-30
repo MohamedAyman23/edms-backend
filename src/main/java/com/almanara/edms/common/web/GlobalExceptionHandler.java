@@ -6,9 +6,13 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.LockedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.almanara.edms.common.dto.ApiError;
 import com.almanara.edms.common.exception.DuplicateResourceException;
@@ -58,6 +62,27 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException ex, HttpServletRequest req) {
         log.warn("Access denied: {}", ex.getMessage());
         return build(HttpStatus.FORBIDDEN, "You do not have permission to perform this action", req);
+    }
+
+    /**
+     * Failed logins. Unknown usernames surface as BadCredentialsException
+     * (DaoAuthenticationProvider hides UsernameNotFoundException), so they get
+     * the same response as a wrong password and don't reveal which usernames exist.
+     */
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ApiError> handleAuthentication(AuthenticationException ex, HttpServletRequest req) {
+        log.warn("Authentication failed: {}", ex.getMessage());
+        String message = (ex instanceof DisabledException || ex instanceof LockedException)
+                ? "User account is disabled"
+                : "Invalid username or password";
+        return build(HttpStatus.UNAUTHORIZED, message, req);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiError> handleResponseStatus(ResponseStatusException ex, HttpServletRequest req) {
+        HttpStatus status = HttpStatus.valueOf(ex.getStatusCode().value());
+        log.warn("{}: {}", status, ex.getReason());
+        return build(status, ex.getReason(), req);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
