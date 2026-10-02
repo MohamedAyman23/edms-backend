@@ -85,4 +85,15 @@ public interface OrderRepository extends BaseRepository<Order, UUID> {
             @Param("customerId") UUID customerId,
             Pageable pageable
     );
+
+    /**
+     * Order + items + products + customer, for UPDATE.
+     * Excludes soft-deleted orders: a deleted order must not be editable.
+     */
+    @Query("SELECT o FROM Order o " +
+            "LEFT JOIN FETCH o.items i " +
+            "LEFT JOIN FETCH i.product " +
+            "JOIN FETCH o.customer " +
+            "WHERE o.id = :id AND o.active = true")
+    Optional<Order> findByIdWithItems(@Param("id") UUID id);
 }

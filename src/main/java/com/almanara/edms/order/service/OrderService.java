@@ -1,5 +1,6 @@
 package com.almanara.edms.order.service;
 
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.customer.dto.CustomerRequest;
@@ -180,6 +181,72 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
         Order savedOrder = orderRepository.save(order);
 
         return orderMapper.toResponse(savedOrder);
+    }
+
+    /**
+     * Full update.
+     *
+     *  - Terminal orders (COMPLETED / CANCELLED) are immutable.
+     *  - orderType and notes are copied by the mapper.
+     *  - Customer is swapped when the request names a different (active) one.
+     *  - Items: null = leave items alone; empty list = remove all items; otherwise full replace.
+     *  - Currency can only change while DRAFT, and only together with re-submitted items:
+     *    the stored prices are in the OLD currency and are never converted.
+     *  - Totals are always re-derived from the items (same rules as create).
+     */
+    @Override
+    @Transactional
+    public OrderResponse update(UUID id, OrderRequest request) {
+
+        Order existing = orderRepository.findByIdWithItems(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + id));
+
+        OrderStatus status = existing.getStatus();
+        if (status == OrderStatus.COMPLETED || status == OrderStatus.CANCELLED) {
+            throw new IllegalStateException(
+                    "Order " + existing.getOrderNumber() + " is " + status + " and cannot be modified");
+        }
+
+        boolean currencyChanged = request.currency() != null
+                && !request.currency().equalsIgnoreCase(existing.getCurrency());
+        if (currencyChanged) {
+            if (status != OrderStatus.DRAFT) {
+                throw new IllegalStateException(
+                        "Currency of order " + existing.getOrderNumber() + " can only be changed while it is DRAFT");
+            }
+            if (request.items() == null) {
+                throw new IllegalArgumentException(
+                        "Changing the currency requires re-submitting the items with prices in " + request.currency());
+            }
+        }
+
+        orderMapper.updateEntityFromRequest(request, existing);
+
+        if (currencyChanged) {
+            existing.setCurrency(request.currency());
+        }
+
+        if (request.customerId() == null) {
+            throw new IllegalArgumentException("customerId is required");
+        }
+        if (!request.customerId().equals(existing.getCustomer().getId())) {
+            Customer customer = customerRepository.findById(request.customerId())
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Customer not found: " + request.customerId()));
+            if (!customer.isActive()) {
+                throw new IllegalArgumentException("Customer is inactive: " + request.customerId());
+            }
+            existing.setCustomer(customer);
+        }
+
+        if (request.items() != null) {
+            existing.getItems().clear(); // orphanRemoval = true on Order.items
+            buildItems(existing, request.items());
+        }
+
+        calculateTotals(existing);
+
+        return orderMapper.toResponse(orderRepository.save(existing));
     }
 
     /**
