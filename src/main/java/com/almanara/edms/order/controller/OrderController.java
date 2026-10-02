@@ -128,7 +128,9 @@ public class OrderController
     // GET BY ORDER NUMBER
     // =========================================================
 
-    @GetMapping("/{orderNumber}")
+    // Distinct literal prefix: "/{orderNumber}" is the same pattern as "/{id}", which made every
+    // GET /orders/{x} ambiguous.
+    @GetMapping("/by-number/{orderNumber}")
     @PreAuthorize("hasAuthority('ORDER_READ')")
     public ResponseEntity<OrderResponse> getByOrderNumber(
             @PathVariable String orderNumber) {
