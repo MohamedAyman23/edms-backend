@@ -18,20 +18,11 @@ public interface NumberingConfigurationRepository extends BaseRepository<Numberi
     boolean existsByDocumentTypeId(UUID documentTypeId);
 
     /**
-     * Atomically increment the current sequence.
-     * Uses database-level locking to guarantee consistency.
-     *
-     * clearAutomatically = true is required here: this is a bulk JPQL UPDATE,
-     * which writes directly to the database and does NOT touch Hibernate's
-     * first-level (session) cache. Without clearing, a findById() call for
-     * this same entity later in the same transaction (as NumberingService.
-     * generateNextNumber() does) would return the stale pre-increment
-     * instance already sitting in the persistence context instead of
-     * re-querying the DB — silently generating document numbers one behind
-     * what was actually persisted.
+     * Forgets the counter period so the next number starts a fresh period.
+     * current_period is only read and written by native SQL (see
+     * NumberingService.NEXT_SEQUENCE_SQL), so it is not mapped on the entity.
      */
-    @Modifying(clearAutomatically = true)
-    @Query("UPDATE NumberingConfiguration nc SET nc.currentSequence = nc.currentSequence + 1 " +
-            "WHERE nc.id = :id")
-    int incrementSequence(@Param("id") UUID id);
+    @Modifying
+    @Query(value = "UPDATE numbering_configurations SET current_period = NULL WHERE id = :id", nativeQuery = true)
+    int clearCurrentPeriod(@Param("id") UUID id);
 }

@@ -1,8 +1,11 @@
 package com.almanara.edms.document.engine.service;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -56,6 +59,9 @@ public class DocumentConversionService {
 
             List<String> cmd = List.of(
                     libreOfficeBinary,
+                    // Own profile per conversion: concurrent soffice processes
+                    // sharing one user profile block or fail on its lock.
+                    "-env:UserInstallation=" + workDir.resolve("profile").toUri(),
                     "--headless",
                     "--norestore",
                     "--nologo",
@@ -66,29 +72,17 @@ public class DocumentConversionService {
 
             log.debug("Running LibreOffice: {}", String.join(" ", cmd));
 
-            Process process = new ProcessBuilder(cmd)
-                    .redirectErrorStream(true)
-                    .start();
-
-            String output = new String(process.getInputStream().readAllBytes());
-
-            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                throw new IllegalStateException(
-                        "LibreOffice conversion timed out after " + timeoutSeconds + "s");
-            }
-
-            int exit = process.exitValue();
+            Path logFile = workDir.resolve("soffice.log");
+            int exit = run(cmd, logFile, Duration.ofSeconds(timeoutSeconds));
             if (exit != 0) {
                 throw new IllegalStateException(
-                        "LibreOffice conversion failed (exit " + exit + "): " + output);
+                        "LibreOffice conversion failed (exit " + exit + "): " + readLog(logFile));
             }
 
             Path pdfFile = workDir.resolve("input.pdf");
             if (!Files.exists(pdfFile)) {
                 throw new IllegalStateException(
-                        "LibreOffice produced no PDF. Output: " + output);
+                        "LibreOffice produced no PDF. Output: " + readLog(logFile));
             }
 
             byte[] pdf = Files.readAllBytes(pdfFile);
@@ -105,6 +99,48 @@ public class DocumentConversionService {
         }
     }
 
+    /**
+     * Runs {@code cmd} with its combined stdout/stderr written to
+     * {@code logFile} — never read through a pipe, so a chatty or hung
+     * process can't block this thread before the timeout is enforced.
+     * On timeout the whole process tree is killed (the soffice launcher
+     * spawns soffice.bin as a child).
+     *
+     * @return the process exit code
+     * @throws IllegalStateException if the process doesn't finish within {@code timeout}
+     */
+    int run(List<String> cmd, Path logFile, Duration timeout) throws IOException, InterruptedException {
+        Process process = new ProcessBuilder(cmd)
+                .redirectErrorStream(true)
+                .redirectOutput(logFile.toFile())
+                .start();
+
+        if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            // give the OS a moment to release the profile/lock files before cleanup
+            process.waitFor(KILL_GRACE.toMillis(), TimeUnit.MILLISECONDS);
+            throw new IllegalStateException(
+                    "LibreOffice conversion timed out after " + timeout.toSeconds() + "s");
+        }
+        return process.exitValue();
+    }
+
+    private static final Duration KILL_GRACE = Duration.ofSeconds(5);
+    private static final int MAX_LOG_CHARS = 4000;
+
+    /** Tail of the process log for error messages; never throws. */
+    private String readLog(Path logFile) {
+        try {
+            String output = Files.readString(logFile, StandardCharsets.UTF_8);
+            return output.length() > MAX_LOG_CHARS
+                    ? output.substring(output.length() - MAX_LOG_CHARS)
+                    : output;
+        } catch (IOException | UncheckedIOException e) {
+            return "<process output unavailable: " + e.getMessage() + ">";
+        }
+    }
+
     private String normalizeExtension(String ext) {
         if (ext == null || ext.isBlank()) {
             return "xlsx";
@@ -118,7 +154,7 @@ public class DocumentConversionService {
      * caller's only other option would be to mask the real conversion result
      * (or lack thereof) with a cleanup error.
      */
-    private void cleanup(Path dir) {
+    void cleanup(Path dir) {
         if (dir == null) {
             return;
         }
@@ -128,12 +164,10 @@ public class DocumentConversionService {
                     Files.deleteIfExists(p);
                 } catch (IOException e) {
                     log.warn("Failed to delete temporary file '{}': {}", p, e.getMessage());
-                    throw new IllegalStateException("Failed to clean up temporary file: " + e.getMessage(), e);
                 }
             });
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             log.warn("Failed to walk temporary directory '{}': {}", dir, e.getMessage());
-            throw new IllegalStateException("Failed to clean up temporary directory: " + e.getMessage(), e);
         }
     }
 }

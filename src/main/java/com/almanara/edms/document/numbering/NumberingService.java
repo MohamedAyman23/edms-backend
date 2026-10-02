@@ -1,15 +1,15 @@
 package com.almanara.edms.document.numbering;
 
-import java.time.Year;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
-import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.retry.annotation.Backoff;
-import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,29 +22,69 @@ import com.almanara.edms.document.numbering.dto.NumberingConfigurationResponse;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
 import com.almanara.edms.document.type.DocumentTypeRepository;
 
-import lombok.RequiredArgsConstructor;
+import jakarta.persistence.EntityManager;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class NumberingService {
+
+    /**
+     * Issues the next sequence value in one atomic, row-locked statement.
+     * current_sequence holds the last number issued; sequence_start is the
+     * first number to issue and wins when it is above the counter. A
+     * period-based policy restarts at sequence_start when the stored period
+     * differs from the requested one.
+     */
+    static final String NEXT_SEQUENCE_SQL = """
+            UPDATE numbering_configurations
+            SET current_sequence = CASE
+                    WHEN reset_policy <> 'NEVER' AND current_period IS DISTINCT FROM CAST(:period AS VARCHAR)
+                        THEN sequence_start
+                    ELSE GREATEST(current_sequence + 1, sequence_start)
+                END,
+                current_period = CAST(:period AS VARCHAR)
+            WHERE id = :id
+            RETURNING current_sequence
+            """;
 
     private final NumberingConfigurationRepository configurationRepository;
     private final NumberingConfigurationMapper configurationMapper;
     private final AuditLogService auditLogService;
     private final DocumentTypeRepository documentTypeRepository;
+    private final EntityManager entityManager;
+    private final Clock clock;
+    private final String numberingZone;
 
+    // Explicit (not Lombok-generated) so @Value lands on the constructor
+    // parameter; Lombok does not copy field annotations to its constructor.
+    public NumberingService(NumberingConfigurationRepository configurationRepository,
+            NumberingConfigurationMapper configurationMapper,
+            AuditLogService auditLogService,
+            DocumentTypeRepository documentTypeRepository,
+            EntityManager entityManager,
+            Clock clock,
+            @Value("${app.numbering.zone:Africa/Cairo}") String numberingZone) {
+        this.configurationRepository = configurationRepository;
+        this.configurationMapper = configurationMapper;
+        this.auditLogService = auditLogService;
+        this.documentTypeRepository = documentTypeRepository;
+        this.entityManager = entityManager;
+        this.clock = clock;
+        this.numberingZone = numberingZone;
+    }
 
     /**
      * Generates the next number for the specified document type.
+     * <p>
+     * Runs in the caller's transaction: the configuration row stays locked
+     * until it commits, and a rollback returns the number, so numbering is
+     * gap-free per document type.
      * @param documentTypeCode The code of the document type for which to generate the next number.
      * @return The generated number.
      * @throws ResourceNotFoundException If the document type or numbering configuration is not found.
-     * @throws RuntimeException If there is an error during the number generation process.
      */
     @Transactional
-    @Retryable(retryFor = { OptimisticLockingFailureException.class }, maxAttempts = 3, backoff = @Backoff(delay = 50))
     public String generateNextNumber(String documentTypeCode) {
         log.debug("Generating next number for document type: {}", documentTypeCode);
 
@@ -56,20 +96,13 @@ public class NumberingService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Numbering configuration not found for document type: " + documentTypeCode));
 
-        Integer year = null;
-        if (config.getResetPolicy() == NumberingConfiguration.ResetPolicy.YEARLY) {
-            year = Year.now().getValue();
-        }
+        LocalDate issueDate = LocalDate.now(clock.withZone(ZoneId.of(numberingZone)));
+        long sequence = ((Number) entityManager.createNativeQuery(NEXT_SEQUENCE_SQL, Long.class)
+                .setParameter("period", config.periodOf(issueDate))
+                .setParameter("id", config.getId())
+                .getSingleResult()).longValue();
 
-        int updated = configurationRepository.incrementSequence(config.getId());
-        if (updated != 1) {
-            throw new RuntimeException("Failed to increment sequence for configuration: " + config.getId());
-        }
-
-        NumberingConfiguration updatedConfig = configurationRepository.findById(config.getId())
-                .orElseThrow(() -> new RuntimeException("Configuration disappeared after update?"));
-
-        String generatedNumber = updatedConfig.generateNumber(year);
+        String generatedNumber = config.formatNumber(sequence, issueDate);
 
         try {
             auditLogService.logAction(
@@ -178,8 +211,15 @@ public class NumberingService {
             existing.setDocumentType(documentTypeRepository.getReferenceById(request.documentTypeId()));
         }
 
+        NumberingConfiguration.ResetPolicy previousPolicy = existing.getResetPolicy();
         configurationMapper.updateEntityFromRequest(request, existing);
         NumberingConfiguration saved = configurationRepository.save(existing);
+
+        // A different reset policy uses a different period format; forget the
+        // stored period so the next number starts a fresh period at sequence_start.
+        if (saved.getResetPolicy() != previousPolicy) {
+            configurationRepository.clearCurrentPeriod(id);
+        }
         log.info("Numbering configuration updated for document type: {}", saved.getDocumentType().getCode());
 
         return configurationMapper.toResponse(saved);

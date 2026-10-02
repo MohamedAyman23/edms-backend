@@ -3,6 +3,8 @@ package com.almanara.edms.document.numbering.entity;
 import com.almanara.edms.common.entity.BaseEntity;
 import com.almanara.edms.document.type.entity.DocumentType;
 import jakarta.persistence.*;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -43,16 +45,40 @@ public class NumberingConfiguration extends BaseEntity {
         MONTHLY
     }
 
-    public String generateNumber(Integer year) {
-        String seqStr = String.format("%0" + padding + "d", currentSequence + 1);
+    /**
+     * Formats an already-issued sequence value. Each reset period carries its
+     * own marker so numbers from different periods never collide:
+     * YEARLY appends {@code yy}, MONTHLY appends {@code yyMM}.
+     */
+    public String formatNumber(long sequence, LocalDate issueDate) {
         String result = prefix;
         if (suffix != null && !suffix.isBlank()) {
             result += suffix;
         }
-        if (resetPolicy == ResetPolicy.YEARLY && year != null) {
-            result += String.format("%02d", year % 100);
+        switch (resetPolicy) {
+            case YEARLY -> result += issueDate.format(YEAR_MARKER);
+            case MONTHLY -> result += issueDate.format(MONTH_MARKER);
+            case NEVER -> {
+            }
         }
-        result += seqStr;
-        return result;
+        return result + String.format("%0" + padding + "d", sequence);
     }
+
+    /**
+     * The counter period an issue date belongs to, as stored in
+     * {@code current_period}: null for NEVER, {@code yyyy} for YEARLY,
+     * {@code yyyy-MM} for MONTHLY.
+     */
+    public String periodOf(LocalDate issueDate) {
+        return switch (resetPolicy) {
+            case NEVER -> null;
+            case YEARLY -> issueDate.format(YEAR_PERIOD);
+            case MONTHLY -> issueDate.format(MONTH_PERIOD);
+        };
+    }
+
+    private static final DateTimeFormatter YEAR_MARKER = DateTimeFormatter.ofPattern("yy");
+    private static final DateTimeFormatter MONTH_MARKER = DateTimeFormatter.ofPattern("yyMM");
+    private static final DateTimeFormatter YEAR_PERIOD = DateTimeFormatter.ofPattern("yyyy");
+    private static final DateTimeFormatter MONTH_PERIOD = DateTimeFormatter.ofPattern("yyyy-MM");
 }
