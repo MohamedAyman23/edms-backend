@@ -20,11 +20,26 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, RoleRequest> {
+
+    /**
+     * Permissions that must NEVER appear on an hr_assignable role, regardless
+     * of what the roles table says. This is a code-level invariant so it
+     * cannot be defeated by an admin flipping hr_assignable on ADMINISTRATOR
+     * or on any custom role.
+     *
+     * Keep this list in sync whenever a new system-level permission is added.
+     */
+    private static final Set<String> NEVER_ONBOARDABLE_PERMISSIONS = Set.of(
+            "USER_CREATE", "USER_MANAGE", "USER_DELETE",
+            "ROLE_CREATE", "ROLE_UPDATE", "ROLE_DELETE",
+            "ROLE_ASSIGN", "PERMISSION_MANAGE",
+            "AUDIT_READ", "SYSTEM_ADMIN", "TENANT_MANAGE");
 
     private final RoleRepository repository;
     private final RoleMapper mapper;
@@ -71,10 +86,11 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
 
     @Override
     protected String referencedElsewhereMessage(UUID id) {
-        return "Cannot delete or purge role – it has active users assigned. Reassign or deactivate those users first.";
+        return "Cannot delete or purge role – it has active users assigned. "
+                + "Reassign or deactivate those users first.";
     }
 
-    // ==================== UNIQUENESS VALIDATION (active‑only) ====================
+    // ==================== UNIQUENESS VALIDATION ====================
 
     private void validateRoleNameUniqueness(String name, UUID excludeId) {
         if (name == null || name.isBlank())
@@ -100,6 +116,28 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         return permissions;
     }
 
+    /**
+     * Enforces the code-level invariant: a role cannot be hr_assignable while
+     * carrying any system-level permission. Called on every mutation of a
+     * role's permission set or its hr_assignable flag.
+     */
+    private void assertHrAssignableConsistency(boolean hrAssignable, Set<Permission> perms) {
+        if (!hrAssignable) {
+            return; // no constraint when the flag is off
+        }
+
+        Set<String> offenders = perms.stream()
+                .map(permission -> permission.getName())
+                .filter(NEVER_ONBOARDABLE_PERMISSIONS::contains)
+                .collect(Collectors.toSet());
+
+        if (!offenders.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Role cannot be hr_assignable while carrying system-level "
+                            + "permissions: " + offenders);
+        }
+    }
+
     // ==================== CREATE ====================
 
     @Override
@@ -110,11 +148,18 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
             throw new IllegalArgumentException("Role name is required");
         }
         validateRoleNameUniqueness(request.name(), null);
+
         Role role = mapper.toEntity(request);
-        role.setPermissions(validateAndGetPermissions(request.permissionIds()));
+
+        boolean hrAssignable = Boolean.TRUE.equals(request.hrAssignable());
+        Set<Permission> perms = validateAndGetPermissions(request.permissionIds());
+        assertHrAssignableConsistency(hrAssignable, perms);
+
+        role.setHrAssignable(hrAssignable);
+        role.setPermissions(perms);
+
         Role saved = repository.save(role);
-        log.info("Role created: {}", saved.getName());
-        // Audit is handled by AuditAspect
+        log.info("Role created: {} (hrAssignable={})", saved.getName(), saved.isHrAssignable());
         return mapper.toResponse(saved);
     }
 
@@ -125,22 +170,36 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     public RoleResponse update(UUID id, RoleRequest request) {
         log.debug("Updating role: {}", id);
         Role existing = getOrThrow(id);
+
         String newName = request.name();
         if (newName != null && !newName.isBlank() && !newName.equals(existing.getName())) {
             validateRoleNameUniqueness(newName, id);
         }
+
         mapper.updateEntityFromRequest(request, existing);
-        if (request.permissionIds() != null) {
-            existing.setPermissions(validateAndGetPermissions(request.permissionIds()));
-        }
+
+        // hrAssignable: only change when the caller explicitly sent a value.
+        Boolean requestedHrAssignable = request.hrAssignable();
+        boolean targetHrAssignable = requestedHrAssignable != null
+                ? requestedHrAssignable
+                : existing.isHrAssignable();
+
+        // permissions: only change when the caller sent a set.
+        Set<Permission> targetPerms = request.permissionIds() != null
+                ? validateAndGetPermissions(request.permissionIds())
+                : existing.getPermissions();
+
+        assertHrAssignableConsistency(targetHrAssignable, targetPerms);
+
+        existing.setHrAssignable(targetHrAssignable);
+        existing.setPermissions(targetPerms);
+
         Role saved = repository.save(existing);
-        log.info("Role updated: {}", saved.getName());
-        // Audit is handled by AuditAspect
+        log.info("Role updated: {} (hrAssignable={})", saved.getName(), saved.isHrAssignable());
         return mapper.toResponse(saved);
     }
 
-    // ==================== DELETE (uses base implementation with reference guard)
-    // ====================
+    // ==================== DELETE ====================
 
     @Override
     @Transactional
@@ -155,8 +214,8 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
 
     /**
      * Adds and removes permissions in a single atomic operation.
-     * Only the IDs in the request are processed; existing permissions not mentioned
-     * remain untouched.
+     * Only the IDs in the request are processed; existing permissions not
+     * mentioned remain untouched.
      */
     @Transactional
     public RoleResponse patchPermissions(UUID roleId, RolePermissionPatchRequest request) {
@@ -171,8 +230,11 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
             role.getPermissions().removeIf(p -> request.remove().contains(p.getId()));
         }
 
+        assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());
+
         Role saved = repository.save(role);
-        log.info("Permissions patched for role: {}", saved.getName());
+        log.info("Permissions patched for role: {} (hrAssignable={})",
+                saved.getName(), saved.isHrAssignable());
         return mapper.toResponse(saved);
     }
 
@@ -184,6 +246,9 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         Role role = getOrThrow(roleId);
         Set<Permission> toAdd = validateAndGetPermissions(permissionIds);
         role.getPermissions().addAll(toAdd);
+
+        assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());
+
         Role saved = repository.save(role);
         log.info("Added {} permissions to role: {}", toAdd.size(), saved.getName());
         return mapper.toResponse(saved);
@@ -191,14 +256,18 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
 
     /**
      * Removes permissions from a role.
+     * Guard runs too so the pattern is uniform — removing cannot introduce
+     * an offender, but the check is cheap and keeps the invariant explicit.
      */
     @Transactional
     public RoleResponse removePermissions(UUID roleId, Set<UUID> permissionIds) {
         Role role = getOrThrow(roleId);
         role.getPermissions().removeIf(p -> permissionIds.contains(p.getId()));
+
+        assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());
+
         Role saved = repository.save(role);
         log.info("Removed permissions from role: {}", saved.getName());
         return mapper.toResponse(saved);
     }
-
 }

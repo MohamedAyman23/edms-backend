@@ -9,5 +9,6 @@ import java.util.UUID;
 public record RoleRequest(
     @NotBlank @Size(max = 50) String name,
     @Size(max = 300) String description,
-    Set<UUID> permissionIds
+    Set<UUID> permissionIds,
+    Boolean hrAssignable // Optional field to indicate if the role is assignable by HR
 ) {}

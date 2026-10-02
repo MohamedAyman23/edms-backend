@@ -1,7 +1,9 @@
 package com.almanara.edms.hr.employee.service;
 
+import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -9,6 +11,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,11 +44,26 @@ import lombok.extern.slf4j.Slf4j;
 public class EmployeeService
         extends AbstractCrudService<Employee, UUID, EmployeeResponse, EmployeeRequest> {
 
-    /** Sequence key. In a multi-tenant world this becomes "employee_code_" + tenantId. */
+    /**
+     * Sequence key. In a multi-tenant world this becomes "employee_code_" +
+     * tenantId.
+     */
     private static final String CODE_SEQUENCE_KEY = "employee_code";
 
     /** Code prefix for auto-generated values. e.g. EMP-001 */
     private static final String CODE_PREFIX = "EMP-";
+
+    /**
+     * System-level permissions that must never be granted through the
+     * employee-onboarding flow, regardless of how a role is configured.
+     * Code-level invariant — cannot be defeated by DB edits to roles.hr_assignable.
+     * Keep in sync with RoleService.NEVER_ONBOARDABLE_PERMISSIONS.
+     */
+    private static final Set<String> NEVER_ONBOARDABLE_PERMISSIONS = Set.of(
+            "USER_CREATE", "USER_MANAGE", "USER_DELETE",
+            "ROLE_CREATE", "ROLE_UPDATE", "ROLE_DELETE",
+            "ROLE_ASSIGN", "PERMISSION_MANAGE",
+            "AUDIT_READ", "SYSTEM_ADMIN", "TENANT_MANAGE");
 
     private final EmployeeRepository repository;
     private final EmployeeMapper mapper;
@@ -53,6 +73,8 @@ public class EmployeeService
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final SequenceNumberService sequenceNumberService;
+
+    // ==================== AbstractCrudService plumbing ====================
 
     @Override
     protected BaseRepository<Employee, UUID> repository() {
@@ -86,9 +108,6 @@ public class EmployeeService
     }
 
     // ==================== N+1-safe enrichment ====================
-    // A size=20 page triggers 4 TOTAL queries (dept, position, manager,
-    // user), not 4×20. The IDs are collected once, fetched in bulk via
-    // IN, then joined in-memory.
 
     @Override
     protected List<EmployeeResponse> enrich(List<Employee> employees) {
@@ -112,25 +131,30 @@ public class EmployeeService
         Map<UUID, String> departmentNames = departmentIds.isEmpty()
                 ? Map.of()
                 : departmentRepository.findAllById(departmentIds).stream()
-                        .collect(
-                                Collectors.toMap(department -> department.getId(), department -> department.getName()));
+                        .collect(Collectors.toMap(
+                                department -> department.getId(),
+                                department -> department.getName()));
 
         Map<UUID, String> positionNames = positionIds.isEmpty()
                 ? Map.of()
                 : positionRepository.findAllById(positionIds).stream()
-                        .collect(Collectors.toMap(position -> position.getId(), position -> position.getName()));
+                        .collect(Collectors.toMap(
+                                position -> position.getId(),
+                                position -> position.getName()));
 
         Map<UUID, String> managerNames = managerIds.isEmpty()
                 ? Map.of()
                 : repository.findAllById(managerIds).stream()
                         .collect(Collectors.toMap(
-                                e -> e.getId(),
+                                employee -> employee.getId(),
                                 e -> (e.getFirstName() + " " + e.getLastName()).trim()));
 
         Map<UUID, String> usernames = userIds.isEmpty()
                 ? Map.of()
                 : userRepository.findAllById(userIds).stream()
-                        .collect(Collectors.toMap(user -> user.getId(), user -> user.getUsername()));
+                        .collect(Collectors.toMap(
+                                user -> user.getId(),
+                                user -> user.getUsername()));
 
         return employees.stream()
                 .map(e -> buildResponse(e, departmentNames, positionNames, managerNames, usernames))
@@ -189,7 +213,7 @@ public class EmployeeService
         Employee entity = mapper.toEntity(request);
 
         // Resolve the code BEFORE persisting: user-provided if present,
-        // otherwise a sequential EMP-NNN. See resolveCodeForCreate().
+        // otherwise a sequential EMP-NNN.
         entity.setEmployeeCode(resolveCodeForCreate(request.employeeCode()));
 
         if (entity.getEmploymentType() == null)
@@ -214,17 +238,6 @@ public class EmployeeService
 
     // ==================== Update ====================
 
-    /**
-     * employeeCode is IMMUTABLE once assigned — enforced declaratively by
-     * EmployeeMapper via
-     * {@code @Mapping(target = "employeeCode", ignore = true)} on
-     * updateEntityFromRequest. Whatever the request contains (including
-     * null or a different code), the entity's existing code is preserved
-     * by the mapper. No manual capture/restore needed here.
-     *
-     * userId is also ignored by the mapper — login linkage is managed by
-     * createLinkedUser() at create time, not by a general-purpose update.
-     */
     @Override
     @Transactional
     public EmployeeResponse update(UUID id, EmployeeRequest request) {
@@ -265,7 +278,8 @@ public class EmployeeService
         Employee employee = getOrThrow(id);
 
         if (employee.getStatus() == Employee.EmployeeStatus.TERMINATED) {
-            throw new IllegalStateException("Employee is already terminated: " + employee.getEmployeeCode());
+            throw new IllegalStateException("Employee is already terminated: "
+                    + employee.getEmployeeCode());
         }
 
         employee.setStatus(Employee.EmployeeStatus.TERMINATED);
@@ -283,7 +297,8 @@ public class EmployeeService
         }
 
         Employee saved = repository.save(employee);
-        log.info("Employee terminated: code={}, date={}", saved.getEmployeeCode(), saved.getTerminationDate());
+        log.info("Employee terminated: code={}, date={}",
+                saved.getEmployeeCode(), saved.getTerminationDate());
         return enrichOne(saved);
     }
 
@@ -299,17 +314,6 @@ public class EmployeeService
 
     // ==================== Helpers ====================
 
-    /**
-     * Returns the code to use on CREATE.
-     *   - If the caller supplied one: trim it, verify uniqueness, return.
-     *   - Otherwise: generate a sequential EMP-NNN code, retrying if the
-     *     sequence value collides with a manually-created code (rare, but
-     *     possible when a user picked EMP-005 by hand before the counter
-     *     reached it).
-     *
-     * On UPDATE the code is never re-resolved — it's immutable, enforced
-     * declaratively by EmployeeMapper.
-     */
     private String resolveCodeForCreate(String providedCode) {
         if (providedCode != null && !providedCode.isBlank()) {
             String trimmed = providedCode.trim();
@@ -325,49 +329,147 @@ public class EmployeeService
             if (!repository.existsByEmployeeCode(generated)) {
                 return generated;
             }
-            log.warn("Generated code {} already exists — retrying with next sequence value", generated);
+            log.warn("Generated code {} already exists — retrying with next sequence value",
+                    generated);
         }
         throw new IllegalStateException(
                 "Could not generate a unique employee code after 10 attempts. "
                         + "Consider changing the code prefix or migrating colliding rows.");
     }
 
+    // ==================== Linked-user creation ====================
+
     private User createLinkedUser(Employee employee, EmployeeRequest request) {
+        // AUTH-09 fix, layer 2: validate the role grant before creating the user.
+        assertCanAssignRoles(request.roleIds());
+
         if (request.loginUsername() == null || request.loginUsername().isBlank()) {
             throw new IllegalArgumentException(
                     "loginUsername is required when createLogin=true");
         }
         if (userRepository.existsByUsername(request.loginUsername())) {
-            throw new DuplicateResourceException("Username already exists: " + request.loginUsername());
+            throw new DuplicateResourceException(
+                    "Username already exists: " + request.loginUsername());
         }
 
-        String email = request.loginEmail() != null && !request.loginEmail().isBlank()
-                ? request.loginEmail()
-                : request.email();
-
-        if (email != null && !email.isBlank() && userRepository.existsByEmail(email)) {
+        // AUTH-09 fix, layer 4: derive the login email from the HR record,
+        // never from the caller-supplied loginEmail field. The HR record's
+        // address is the one an admin actually vetted.
+        String email = request.email();
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Employee email is required when createLogin=true");
+        }
+        if (userRepository.existsByEmail(email)) {
             throw new DuplicateResourceException("Email already exists: " + email);
         }
-
-        String tempPassword = UUID.randomUUID().toString().substring(0, 12);
 
         User user = new User();
         user.setUsername(request.loginUsername().toLowerCase());
         user.setEmail(email);
         user.setFullName(request.firstName() + " " + request.lastName());
-        user.setPasswordHash(passwordEncoder.encode(tempPassword));
+
+        // AUTH-09 fix, layer 4: no usable credential. users.password_hash is NOT NULL, so store the hash
+        // of a random secret nobody ever sees. The employee sets a real password through the existing
+        // password-reset flow (POST /api/v1/auth/forgot-password -> emailed link -> /reset-password),
+        // which is sent to the HR-record email above.
+        user.setPasswordHash(passwordEncoder.encode(unusablePassword()));
+        user.setEnabled(true);
+        user.setActive(true);
+        user.setAccountNonLocked(true);
 
         if (request.roleIds() != null && !request.roleIds().isEmpty()) {
-            Set<Role> roles = new HashSet<>(roleRepository.findAllById(request.roleIds()));
+            List<Role> roles = roleRepository.findAllById(request.roleIds());
             if (roles.size() != request.roleIds().size()) {
                 throw new ResourceNotFoundException("One or more role IDs not found");
             }
-            user.setRoles(roles);
+            user.setRoles(new HashSet<>(roles));
         }
 
         User saved = userRepository.save(user);
-        log.info("Linked user created: username={}, employee={}",
+        log.info("Linked user created (pending activation): username={}, employee={}",
                 saved.getUsername(), employee.getEmployeeCode());
         return saved;
+    }
+
+    /** 256 random bits (64 hex chars, within BCrypt's 72-byte limit). Never stored or returned in clear. */
+    private static String unusablePassword() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
+    }
+
+    /**
+     * The caller may only grant roles that:
+     * 1. are flagged hr_assignable = true in the DB,
+     * 2. have at least one configured permission (an empty role is treated
+     * as unconfigured and refused — fixes the vacuous-pass hole),
+     * 3. do not carry any permission from NEVER_ONBOARDABLE_PERMISSIONS
+     * (code-level invariant, defence-in-depth against DB tampering),
+     * 4. contain only permissions the caller themselves possesses
+     * ("can't grant what you don't have").
+     *
+     * This rule is expressed over permissions, not role names, so it works
+     * unchanged for arbitrary custom roles.
+     */
+    private void assertCanAssignRoles(Set<UUID> roleIds) {
+        if (roleIds == null || roleIds.isEmpty()) {
+            return; // nothing requested
+        }
+
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            throw new AccessDeniedException("Not authenticated");
+        }
+
+        Set<String> callerAuthorities = auth.getAuthorities().stream()
+                .map(grantedAuthority -> grantedAuthority.getAuthority())
+                .collect(Collectors.toSet());
+
+        List<Role> targetRoles = roleRepository.findAllById(roleIds);
+        if (targetRoles.size() != roleIds.size()) {
+            throw new ResourceNotFoundException("One or more role IDs not found");
+        }
+
+        for (Role role : targetRoles) {
+
+            // (1) Data-driven gate — replaces the old ALLOWED_HR_ROLE_NAMES set.
+            // Custom roles default to false, so they are denied here.
+            if (!role.isHrAssignable()) {
+                throw new AccessDeniedException(
+                        "Role '" + role.getName()
+                                + "' is not assignable through employee onboarding.");
+            }
+
+            Set<String> rolePerms = role.getPermissions().stream()
+                    .map(permission -> permission.getName())
+                    .collect(Collectors.toSet());
+
+            // (2) An unconfigured role is not "safe" — treat it as privileged.
+            if (rolePerms.isEmpty()) {
+                throw new AccessDeniedException(
+                        "Role '" + role.getName()
+                                + "' has no permissions configured; refusing to assign.");
+            }
+
+            // (3) Code-level invariant, belt to RoleService's braces.
+            Set<String> critical = new HashSet<>(rolePerms);
+            critical.retainAll(NEVER_ONBOARDABLE_PERMISSIONS);
+            if (!critical.isEmpty()) {
+                throw new AccessDeniedException(
+                        "Role '" + role.getName()
+                                + "' carries system-level permissions " + critical
+                                + " and cannot be assigned via employee onboarding.");
+            }
+
+            // (4) Can't grant what you don't have.
+            if (!callerAuthorities.containsAll(rolePerms)) {
+                Set<String> missing = new HashSet<>(rolePerms);
+                missing.removeAll(callerAuthorities);
+                throw new AccessDeniedException(
+                        "Cannot grant role '" + role.getName()
+                                + "' — you do not possess: " + missing);
+            }
+        }
     }
 }

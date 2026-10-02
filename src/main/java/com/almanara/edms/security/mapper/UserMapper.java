@@ -60,7 +60,8 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
                         r.getId(),
                         r.getName(),
                         r.getDescription(),
-                        null, // avoid recursion
+                        null, // permissions intentionally omitted — they are not needed in the user response
+                        r.isHrAssignable(),
                         r.isActive(),
                         r.getCreatedAt(),
                         r.getUpdatedAt(),
