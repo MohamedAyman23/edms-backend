@@ -12,6 +12,8 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -24,6 +26,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -46,10 +50,11 @@ class NumberingSequencePostgresTest {
     private static UUID legacyNever;
     private static UUID legacyMonthly;
 
-    // Migrate to V13, create counters the old code had been using, then apply V14.
+    // Migrate to the last version before V14, create counters the old code had
+    // been using, then apply V14.
     @BeforeAll
     static void migrateThroughV14() throws SQLException {
-        flyway("13").migrate();
+        flyway(lastVersionBeforeV14()).migrate();
         try (Connection c = connect()) {
             legacyYearly = insertConfig(c, "YEARLY", 1, 5);
             legacyNever = insertConfig(c, "NEVER", 1, 0);
@@ -179,6 +184,17 @@ class NumberingSequencePostgresTest {
             config.target(target);
         }
         return config.load();
+    }
+
+    /** Newest migration below V14 present in this checkout (not hard-coded: V12/V13 may be absent). */
+    private static String lastVersionBeforeV14() {
+        MigrationVersion v14 = MigrationVersion.fromVersion("14");
+        return Arrays.stream(flyway(null).info().all())
+                .map(MigrationInfo::getVersion)
+                .filter(version -> version != null && version.compareTo(v14) < 0)
+                .max(Comparator.naturalOrder())
+                .orElseThrow()
+                .getVersion();
     }
 
     private static Connection connect() throws SQLException {
