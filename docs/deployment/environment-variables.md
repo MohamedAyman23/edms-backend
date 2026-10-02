@@ -25,6 +25,9 @@
 
 ## R2 Storage Variables
 
+All four are required and have no defaults: the application refuses to start if any is missing or blank.
+Never commit real values; keep them in an untracked `.env` or your secret manager.
+
 | Variable | Description | Example |
 |----------|-------------|---------|
 | `R2_ENDPOINT` | R2 endpoint URL | `https://account.r2.cloudflarestorage.com` |
