@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.almanara.edms.finance.settings.service.FinanceSettingsService;
@@ -21,10 +22,9 @@ import lombok.extern.slf4j.Slf4j;
  * Owns the finance_summary row.
  *
  * get() reads the pre-computed row (constant time).
- * recalculate() recomputes it from source tables. Called by
- * PaymentService and ExpenseService on every write that affects
- * a total, and by FinancialDocumentService when a financial
- * document is recorded.
+ * recalculate() recomputes it from source tables. It is called by
+ * FinancialDocumentService right after a new financial document has
+ * been committed, and by the manual POST /recalculate endpoint.
  *
  * All three queries below are indexed aggregates over small
  * row subsets (PENDING payments, PENDING expenses, active
@@ -48,7 +48,9 @@ public class FinanceSummaryService {
         return mapper.toResponse(getOrSeed());
     }
 
-    @Transactional
+    // REQUIRES_NEW: it is also invoked from an after-commit callback, where the committed transaction can no
+    // longer be reused, and a failing refresh must never roll back its caller.
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public FinanceSummaryResponse recalculate() {
         FinanceSummary summary = getOrSeed();
         summary.setBaseCurrency(financeSettingsService.getBaseCurrency());
