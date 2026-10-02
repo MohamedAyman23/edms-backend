@@ -59,18 +59,25 @@ public class AuthService {
     /** Bootstrap admin only. */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
+        // Fast path: once the system is set up, never take a lock.
         if (userRepository.count() > 0) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled after initial setup");
         }
+
+        // Serialise concurrent bootstrap calls on the ADMINISTRATOR role row. The loser waits here until the
+        // winner commits, and the re-check below (a fresh READ COMMITTED snapshot) then sees the first admin.
+        Role admin = roleRepository.findByNameForUpdate("ADMINISTRATOR")
+                .orElseThrow(() -> new IllegalStateException("ADMINISTRATOR role is not seeded"));
+        if (userRepository.count() > 0) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled after initial setup");
+        }
+
         if (userRepository.existsByUsername(request.username())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already exists");
         }
         if (userRepository.existsByEmail(request.email())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already exists");
         }
-
-        Role admin = roleRepository.findByName("ADMINISTRATOR")
-                .orElseThrow(() -> new IllegalStateException("ADMINISTRATOR role is not seeded"));
 
         User user = new User();
         user.setUsername(request.username());
