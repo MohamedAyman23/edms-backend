@@ -4,11 +4,14 @@ import java.util.List;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.almanara.edms.common.dto.ApiError;
 import com.almanara.edms.common.exception.DuplicateResourceException;
@@ -58,6 +61,31 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException ex, HttpServletRequest req) {
         log.warn("Access denied: {}", ex.getMessage());
         return build(HttpStatus.FORBIDDEN, "You do not have permission to perform this action", req);
+    }
+
+    /**
+     * Bad credentials, disabled and locked accounts all look the same to the caller (no account-state oracle);
+     * the real reason is only logged.
+     */
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ApiError> handleAuthentication(AuthenticationException ex, HttpServletRequest req) {
+        log.warn("Authentication failed ({}): {}", ex.getClass().getSimpleName(), ex.getMessage());
+        return build(HttpStatus.UNAUTHORIZED, "Invalid username or password", req);
+    }
+
+    /**
+     * Without this, the catch-all below turns every deliberate ResponseStatusException
+     * (401 refresh, 403/409 register, ...) into a 500.
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiError> handleResponseStatus(ResponseStatusException ex, HttpServletRequest req) {
+        HttpStatusCode code = ex.getStatusCode();
+        HttpStatus status = HttpStatus.resolve(code.value());
+        String phrase = status != null ? status.getReasonPhrase() : "Error";
+        String message = ex.getReason() != null ? ex.getReason() : phrase;
+        log.warn("Request failed with {}: {}", code.value(), message);
+        return ResponseEntity.status(code)
+                .body(ApiError.of(code.value(), phrase, message, req.getRequestURI()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

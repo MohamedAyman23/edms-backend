@@ -1,5 +1,6 @@
 package com.almanara.edms.security.controller;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -7,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.almanara.edms.security.dto.AuthResponse;
 import com.almanara.edms.security.dto.ClientInfo;
@@ -78,6 +80,10 @@ public class AuthController {
     /** Requires a valid access token (authenticated route). */
     @PostMapping("/logout-all")
     public ResponseEntity<Void> logoutAll(@AuthenticationPrincipal AppUserPrincipal principal) {
+        if (principal == null) {
+            // /api/v1/auth/** is permitAll in the filter chain, so an unauthenticated call can get here
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
         authService.logoutAll(principal.getId());
         return ResponseEntity.ok().build();
     }
