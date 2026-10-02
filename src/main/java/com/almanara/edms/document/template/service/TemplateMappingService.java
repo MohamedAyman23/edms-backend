@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
@@ -29,6 +30,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.document.engine.parser.ExcelTemplateAnalyzer;
 import com.almanara.edms.document.engine.parser.WordTemplateAnalyzer;
+import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
 import com.almanara.edms.document.engine.renderer.WordRunTextUtil;
 import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.engine.service.ExcelTemplateMetadataService;
@@ -725,11 +727,37 @@ public class TemplateMappingService {
     }
 
     private void validateSpecialToken(String tokenValue) {
+        if (tokenValue.startsWith("formula:")) {
+            validateFormulaToken(tokenValue.substring("formula:".length()));
+            return;
+        }
         String stripped = tokenValue;
         if (tokenValue.startsWith("sum:") || tokenValue.startsWith("collection:")) {
             stripped = tokenValue.substring(tokenValue.indexOf(':') + 1);
         }
         validateTableField(stripped);
+    }
+
+    /**
+     * {@code formula:<expression>}: each {@code @table.field} must be a valid
+     * table field. Whether it resolves to exactly one repeating block (and the
+     * formula itself) is checked when the document is rendered, after block
+     * expansion — see ExcelTemplateRenderer.
+     */
+    private void validateFormulaToken(String expression) {
+        if (expression.isBlank()) {
+            throw new IllegalArgumentException("Formula token cannot be empty.");
+        }
+        Matcher ref = ExcelTemplateRenderer.FORMULA_FIELD_REF.matcher(expression);
+        boolean any = false;
+        while (ref.find()) {
+            any = true;
+            validateTableField(ref.group(1) + "." + ref.group(2));
+        }
+        if (!any) {
+            throw new IllegalArgumentException("Formula token '" + expression
+                    + "' must reference at least one @table.field; write plain formulas directly in Excel.");
+        }
     }
 
     private void validateBlockMapping(BlockMapping block) {

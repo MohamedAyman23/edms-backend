@@ -176,6 +176,173 @@ class ExcelTemplateRendererTest {
         }
     }
 
+    // ---------- R2: {{formula:...}} tokens ----------
+
+    // single-row block, one record: a one-cell range
+    @Test
+    void formulaTokenOverSingleRecordSingleRowBlock() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            text(sheet, 3, 1, "{{formula:SUM(@a.amount)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "a"));
+
+        try (Workbook out = render(template, context(table("a", row("amount", 10))))) {
+            Cell total = out.getSheet(SHEET).getRow(3).getCell(1);
+            assertThat(total.getCellFormula()).isEqualTo("SUM(B2)");
+            assertThat(total.getNumericCellValue()).isEqualTo(10.0);
+        }
+    }
+
+    // multiple records + rows shifted by an earlier block: the reference uses final coordinates
+    @Test
+    void formulaTokenResolvesAfterExpansionAndRowShifting() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 0, "{{x.name}}");      // block x, 2 records -> +1 row
+            text(sheet, 3, 1, "{{a.amount}}");    // block a, 3 records -> +2 rows
+            text(sheet, 5, 1, "{{formula:SUM(@a.amount)*2}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "x"), new ExcelTemplateBlock(SHEET, 3, 3, "a"));
+
+        DocumentContext context = context(
+                table("x", row("name", "x0"), row("name", "x1")),
+                table("a", row("amount", 10), row("amount", 20), row("amount", 30)));
+
+        try (Workbook out = render(template, context)) {
+            Cell total = out.getSheet(SHEET).getRow(8).getCell(1); // 5 + 1 + 2
+            assertThat(total.getCellFormula()).isEqualTo("SUM(B5:B7)*2");
+            assertThat(total.getNumericCellValue()).isEqualTo(120.0);
+        }
+    }
+
+    // multi-row block: the field's cell at its row offset in every record
+    @Test
+    void formulaTokenOverMultiRowBlockReferencesEachRecord() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 0, "{{a.name}}");
+            text(sheet, 2, 1, "{{a.amount}}");    // row offset 1 inside a 2-row block
+            text(sheet, 4, 1, "{{formula:SUM(@a.amount)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 2, "a"));
+
+        DocumentContext context = context(table("a",
+                row("name", "n0", "amount", 10), row("name", "n1", "amount", 20), row("name", "n2", "amount", 30)));
+
+        try (Workbook out = render(template, context)) {
+            Cell total = out.getSheet(SHEET).getRow(8).getCell(1); // 4 + (3-1)*2
+            // argument-list syntax, which POI can evaluate (a union would not be)
+            assertThat(total.getCellFormula()).isEqualTo("SUM(B3,B5,B7)");
+            assertThat(total.getNumericCellValue()).isEqualTo(60.0);
+        }
+    }
+
+    // in a multi-row block the reference must be a whole argument, or the list would change the result
+    @Test
+    void multiRowReferenceInsideArithmeticIsRejected() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 0, "{{a.name}}");
+            text(sheet, 2, 1, "{{a.amount}}");
+            text(sheet, 4, 1, "{{formula:SUM(@a.amount*2)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 2, "a"));
+
+        DocumentContext context = context(table("a", row("name", "n0", "amount", 10)));
+
+        assertThatThrownBy(() -> renderer.renderBytes(template, context))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must be a whole function argument");
+    }
+
+    // zero records: the blanked template row is kept, SUM is 0
+    @Test
+    void formulaTokenOverEmptyBlockSumsToZero() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            text(sheet, 3, 1, "{{formula:SUM(@a.amount)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "a"));
+
+        try (Workbook out = render(template, context(table("a")))) {
+            Cell total = out.getSheet(SHEET).getRow(3).getCell(1);
+            assertThat(total.getCellFormula()).isEqualTo("SUM(B2)");
+            assertThat(total.getNumericCellValue()).isZero();
+        }
+    }
+
+    // native formulas are never rewritten, even next to a formula token
+    @Test
+    void nativeFormulasStayUnchanged() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            sheet.createRow(3).createCell(1).setCellFormula("SUM(B2:B2)");
+            text(sheet, 3, 2, "{{formula:SUM(@a.amount)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "a"));
+
+        DocumentContext context = context(table("a", row("amount", 1), row("amount", 2), row("amount", 3)));
+
+        try (Workbook out = render(template, context)) {
+            Row totals = out.getSheet(SHEET).getRow(5);
+            assertThat(totals.getCell(1).getCellFormula()).isEqualTo("SUM(B2:B2)");
+            assertThat(totals.getCell(2).getCellFormula()).isEqualTo("SUM(B2:B4)");
+        }
+    }
+
+    @Test
+    void formulaTokenWithUnknownFieldIsRejected() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            text(sheet, 3, 1, "{{formula:SUM(@a.price)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "a"));
+
+        assertThatThrownBy(() -> renderer.renderBytes(template, context(table("a", row("amount", 1)))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("@a.price does not match any {{a.price}} token");
+    }
+
+    @Test
+    void formulaTokenWithoutRepeatingBlockIsRejected() throws Exception {
+        byte[] template = workbook(sheet -> text(sheet, 3, 1, "{{formula:SUM(@a.amount)}}"));
+        blocks();
+
+        assertThatThrownBy(() -> renderer.renderBytes(template, context(table("a", row("amount", 1)))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("exactly one repeating block");
+    }
+
+    @Test
+    void invalidFormulaTokenIsRejected() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            text(sheet, 3, 1, "{{formula:SUM(@a.amount}}"); // missing ')'
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "a"));
+
+        assertThatThrownBy(() -> renderer.renderBytes(template, context(table("a", row("amount", 1)))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid formula token");
+    }
+
+    @Test
+    void formulaTokenMustBeEntireCellOutsideBlocks() throws Exception {
+        byte[] partial = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            text(sheet, 3, 1, "Total: {{formula:SUM(@a.amount)}}");
+        });
+        byte[] insideBlock = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            text(sheet, 1, 2, "{{formula:SUM(@a.amount)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "a"));
+        DocumentContext context = context(table("a", row("amount", 1)));
+
+        assertThatThrownBy(() -> renderer.renderBytes(partial, context))
+                .hasMessageContaining("must be the entire cell value");
+        assertThatThrownBy(() -> renderer.renderBytes(insideBlock, context))
+                .hasMessageContaining("must be outside repeating blocks");
+    }
+
     // ---------- helpers ----------
 
     private Workbook render(byte[] template, DocumentContext context) throws Exception {

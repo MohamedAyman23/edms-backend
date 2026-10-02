@@ -67,6 +67,13 @@ public class ExcelTemplateRenderer {
     private static final Pattern SUM_TOKEN_PATTERN = Pattern.compile(
             "\\{\\{sum:([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
 
+    // {{formula:<excel expression with @table.field references>}} — whole cell only
+    private static final Pattern FORMULA_TOKEN_PATTERN = Pattern.compile("\\{\\{formula:(.+)\\}\\}");
+
+    /** An {@code @table.field} reference inside a formula token expression. */
+    public static final Pattern FORMULA_FIELD_REF = Pattern.compile(
+            "@([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)");
+
     private static final Pattern RUNTIME_TOKEN_PATTERN = Pattern.compile(
             "\\{\\{runtime:([a-zA-Z_][a-zA-Z0-9_]*)(?:\\|([^}]*))?\\}\\}");
 
@@ -112,6 +119,9 @@ public class ExcelTemplateRenderer {
                 return Integer.compare(b1.startRow(), b2.startRow());
             });
             validateBlocksDoNotOverlap(blocks);
+            // Field positions are read from the template rows before expansion:
+            // a block with no records gets its tokens blanked during expansion.
+            Map<String, FieldPosition> formulaFields = locateFormulaTokenFields(workbook, blocks);
 
             List<RenderedBlock> renderedBlocks = new ArrayList<>(blocks.size());
             Map<String, Integer> shiftBySheet = new HashMap<>();
@@ -134,6 +144,7 @@ public class ExcelTemplateRenderer {
                 shiftBySheet.put(block.sheet(), shift + (records - 1) * height);
             }
 
+            applyFormulaTokens(workbook, renderedBlocks, formulaFields);
             fillTokens(workbook, context, tables, renderedBlocks);
             recalculateFormulas(workbook);
 
@@ -602,12 +613,8 @@ public class ExcelTemplateRenderer {
         }
 
         Workbook workbook = sheet.getWorkbook();
-        FormulaParsingWorkbook parsingWorkbook;
-        if (workbook instanceof XSSFWorkbook xssf) {
-            parsingWorkbook = XSSFEvaluationWorkbook.create(xssf);
-        } else if (workbook instanceof HSSFWorkbook hssf) {
-            parsingWorkbook = HSSFEvaluationWorkbook.create(hssf);
-        } else {
+        FormulaParsingWorkbook parsingWorkbook = parsingWorkbook(workbook);
+        if (parsingWorkbook == null) {
             log.warn("Unsupported workbook type {} — formula '{}' copied unchanged",
                     workbook.getClass().getSimpleName(), formula);
             return formula;
@@ -625,6 +632,225 @@ public class ExcelTemplateRenderer {
                     formula, sourceRow, e.getMessage());
             return formula;
         }
+    }
+
+    private static FormulaParsingWorkbook parsingWorkbook(Workbook workbook) {
+        if (workbook instanceof XSSFWorkbook xssf) {
+            return XSSFEvaluationWorkbook.create(xssf);
+        }
+        if (workbook instanceof HSSFWorkbook hssf) {
+            return HSSFEvaluationWorkbook.create(hssf);
+        }
+        return null;
+    }
+
+    // ---------- Formula Tokens: {{formula:SUM(@table.field)}} ----------
+    //
+    // Explicit aggregate formulas over repeating-block data. Native Excel
+    // formulas are never rewritten; only cells whose entire value is a
+    // formula token become formulas. Each @table.field expands, after block
+    // expansion, to that field's cell in every rendered record: a contiguous
+    // range for 1-row blocks, a union (D5,D7,D9) for taller ones. A block with
+    // zero records keeps its blanked template row, so SUM evaluates to 0.
+
+    /**
+     * Pass 1 (template coordinates): validates every formula token and
+     * records, per referenced sheet/table/field, the field's row offset and
+     * column inside its block.
+     */
+    private Map<String, FieldPosition> locateFormulaTokenFields(Workbook workbook,
+            List<ExcelTemplateMetadataService.ExcelTemplateBlock> blocks) {
+        Map<String, FieldPosition> positions = new HashMap<>();
+        for (Sheet sheet : workbook) {
+            for (Row row : sheet) {
+                for (Cell cell : row) {
+                    String expression = formulaTokenExpression(cell);
+                    if (expression == null) {
+                        continue;
+                    }
+                    String sheetName = sheet.getSheetName();
+                    for (var block : blocks) {
+                        if (block.sheet().equals(sheetName) && cell.getRowIndex() >= block.startRow()
+                                && cell.getRowIndex() <= block.endRow()) {
+                            throw new IllegalArgumentException("Formula token at " + sheetName + "!"
+                                    + cell.getAddress() + " must be outside repeating blocks.");
+                        }
+                    }
+                    Matcher ref = FORMULA_FIELD_REF.matcher(expression);
+                    boolean any = false;
+                    while (ref.find()) {
+                        any = true;
+                        String key = fieldKey(sheetName, ref.group(1), ref.group(2));
+                        if (!positions.containsKey(key)) {
+                            positions.put(key, locateField(sheet, blocks, ref.group(1), ref.group(2)));
+                        }
+                    }
+                    if (!any) {
+                        throw new IllegalArgumentException("Formula token at " + sheetName + "!"
+                                + cell.getAddress() + " has no @table.field reference.");
+                    }
+                }
+            }
+        }
+        return positions;
+    }
+
+    private FieldPosition locateField(Sheet sheet,
+            List<ExcelTemplateMetadataService.ExcelTemplateBlock> blocks, String table, String field) {
+        List<ExcelTemplateMetadataService.ExcelTemplateBlock> matches = blocks.stream()
+                .filter(b -> b.sheet().equals(sheet.getSheetName()) && b.table().equalsIgnoreCase(table))
+                .toList();
+        if (matches.size() != 1) {
+            throw new IllegalArgumentException("@" + table + "." + field + " must refer to exactly one repeating"
+                    + " block on sheet '" + sheet.getSheetName() + "', found " + matches.size() + ".");
+        }
+        var block = matches.get(0);
+        FieldPosition found = null;
+        for (int r = block.startRow(); r <= block.endRow(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            for (Cell cell : row) {
+                if (cell.getCellType() != CellType.STRING) {
+                    continue;
+                }
+                Matcher token = TOKEN_PATTERN.matcher(cell.getStringCellValue());
+                while (token.find()) {
+                    if (token.group(1).equalsIgnoreCase(table) && token.group(2).equals(field)) {
+                        if (found != null) {
+                            throw new IllegalArgumentException("@" + table + "." + field
+                                    + " is ambiguous: {{" + table + "." + field + "}} appears more than once"
+                                    + " in its repeating block.");
+                        }
+                        found = new FieldPosition(r - block.startRow(), cell.getColumnIndex());
+                    }
+                }
+            }
+        }
+        if (found == null) {
+            throw new IllegalArgumentException("@" + table + "." + field + " does not match any {{" + table + "."
+                    + field + "}} token in its repeating block on sheet '" + sheet.getSheetName() + "'.");
+        }
+        return found;
+    }
+
+    /**
+     * Pass 2 (final coordinates, after every block is expanded): replaces each
+     * formula token with a real formula, validated by POI before writing.
+     */
+    private void applyFormulaTokens(Workbook workbook, List<RenderedBlock> renderedBlocks,
+            Map<String, FieldPosition> positions) {
+        if (positions.isEmpty()) {
+            return;
+        }
+        FormulaParsingWorkbook parsingWorkbook = parsingWorkbook(workbook);
+        for (Sheet sheet : workbook) {
+            for (Row row : sheet) {
+                for (Cell cell : row) {
+                    String expression = formulaTokenExpression(cell);
+                    if (expression == null) {
+                        continue;
+                    }
+                    String sheetName = sheet.getSheetName();
+                    Matcher ref = FORMULA_FIELD_REF.matcher(expression);
+                    StringBuilder formula = new StringBuilder();
+                    while (ref.find()) {
+                        FieldPosition position = positions.get(fieldKey(sheetName, ref.group(1), ref.group(2)));
+                        RenderedBlock block = renderedBlocks.stream()
+                                .filter(b -> b.sheet().equals(sheetName) && b.table().equalsIgnoreCase(ref.group(1)))
+                                .findFirst()
+                                .orElseThrow();
+                        if (block.height() > 1 && !isWholeFunctionArgument(expression, ref.start(), ref.end())) {
+                            throw new IllegalArgumentException("Formula token at " + sheetName + "!"
+                                    + cell.getAddress() + ": " + ref.group() + " is in a multi-row block and must be"
+                                    + " a whole function argument, e.g. SUM(" + ref.group() + ").");
+                        }
+                        ref.appendReplacement(formula, Matcher.quoteReplacement(fieldReference(block, position)));
+                    }
+                    ref.appendTail(formula);
+
+                    String resolved = formula.toString();
+                    if (parsingWorkbook != null) {
+                        try {
+                            FormulaParser.parse(resolved, parsingWorkbook, FormulaType.CELL,
+                                    workbook.getSheetIndex(sheet), cell.getRowIndex());
+                        } catch (FormulaParseException e) {
+                            throw new IllegalArgumentException("Invalid formula token at " + sheetName + "!"
+                                    + cell.getAddress() + " ('" + expression + "' -> '" + resolved + "'): "
+                                    + e.getMessage(), e);
+                        }
+                    }
+                    cell.setCellFormula(resolved);
+                }
+            }
+        }
+    }
+
+    /** The field's cell in every rendered record of the block. */
+    private static String fieldReference(RenderedBlock block, FieldPosition position) {
+        int records = (block.endRow() - block.startRow() + 1) / block.height();
+        int firstRow = block.startRow() + position.rowOffset();
+        if (block.height() == 1) {
+            return new CellRangeAddress(firstRow, firstRow + records - 1, position.column(), position.column())
+                    .formatAsString();
+        }
+        // Argument list (B3,B5,B7) rather than a union ((B3,B5,B7)):
+        // POI can evaluate the former, so PDFs get correct cached values.
+        List<String> cells = new ArrayList<>(records);
+        for (int k = 0; k < records; k++) {
+            cells.add(new CellAddress(firstRow + k * block.height(), position.column()).formatAsString());
+        }
+        return String.join(",", cells);
+    }
+
+    /**
+     * A multi-row block expands to a comma-separated argument list, which is
+     * only correct as a whole function argument: SUM(@a.x) is fine, but
+     * SUM(@a.x*2) would silently become SUM(B3,B5,B7*2).
+     */
+    private static boolean isWholeFunctionArgument(String expression, int start, int end) {
+        int before = start - 1;
+        while (before >= 0 && Character.isWhitespace(expression.charAt(before))) {
+            before--;
+        }
+        int after = end;
+        while (after < expression.length() && Character.isWhitespace(expression.charAt(after))) {
+            after++;
+        }
+        return before >= 0 && (expression.charAt(before) == '(' || expression.charAt(before) == ',')
+                && after < expression.length() && (expression.charAt(after) == ')' || expression.charAt(after) == ',');
+    }
+
+    /**
+     * The expression inside a formula token, or null if the cell isn't one.
+     * A cell mentioning {{formula:...}} must consist of the token alone.
+     */
+    private static String formulaTokenExpression(Cell cell) {
+        if (cell.getCellType() != CellType.STRING) {
+            return null;
+        }
+        String value = cell.getStringCellValue();
+        if (value == null || !value.contains("{{formula:")) {
+            return null;
+        }
+        Matcher token = FORMULA_TOKEN_PATTERN.matcher(value.trim());
+        if (!token.matches()) {
+            throw new IllegalArgumentException("Formula token at " + cell.getSheet().getSheetName() + "!"
+                    + cell.getAddress() + " must be the entire cell value: '" + value + "'");
+        }
+        return token.group(1);
+    }
+
+    private static String fieldKey(String sheet, String table, String field) {
+        return sheet + "|" + normalizeKey(table) + "." + field;
+    }
+
+    private static String normalizeKey(String value) {
+        return value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private record FieldPosition(int rowOffset, int column) {
     }
 
     // ---------- Formula Recalculation ----------
