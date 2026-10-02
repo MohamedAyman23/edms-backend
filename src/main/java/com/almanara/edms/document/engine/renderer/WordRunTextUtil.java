@@ -172,9 +172,11 @@ public final class WordRunTextUtil {
 
                 // Only the intermediate/spanned runs disappear — every run
                 // outside [firstRunIdx, lastRunIdx] keeps its own formatting.
+                // removeRun() also updates the paragraph's run list, and
+                // getRuns() is an unmodifiable view of it, so it must not be
+                // mutated here.
                 for (int i = lastRunIdx; i > firstRunIdx; i--) {
                     paragraph.removeRun(i);
-                    runs.remove(i);
                 }
             }
         }

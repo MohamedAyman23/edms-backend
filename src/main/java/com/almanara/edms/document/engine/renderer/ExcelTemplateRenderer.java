@@ -3,7 +3,6 @@ package com.almanara.edms.document.engine.renderer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -16,9 +15,20 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.poi.common.usermodel.HyperlinkType;
+import org.apache.poi.hssf.usermodel.HSSFEvaluationWorkbook;
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.formula.FormulaParseException;
+import org.apache.poi.ss.formula.FormulaParser;
+import org.apache.poi.ss.formula.FormulaParsingWorkbook;
+import org.apache.poi.ss.formula.FormulaRenderer;
+import org.apache.poi.ss.formula.FormulaRenderingWorkbook;
+import org.apache.poi.ss.formula.FormulaShifter;
+import org.apache.poi.ss.formula.FormulaType;
+import org.apache.poi.ss.formula.ptg.Ptg;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
 import org.apache.poi.ss.usermodel.Hyperlink;
 import org.apache.poi.ss.usermodel.RichTextString;
 import org.apache.poi.ss.usermodel.Row;
@@ -26,6 +36,8 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellAddress;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFEvaluationWorkbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 
 import com.almanara.edms.document.engine.dto.DocumentContext;
@@ -48,10 +60,6 @@ public class ExcelTemplateRenderer {
 
     private static final Pattern SOLE_TOKEN_PATTERN = Pattern.compile(
             "\\{\\{[a-zA-Z_][a-zA-Z0-9_]*\\.[a-zA-Z_][a-zA-Z0-9_]*\\}\\}");
-
-    // avoid mistaking LOG10, ATAN2, etc. as cell references
-    private static final Pattern CELL_REF_PATTERN = Pattern.compile(
-            "(\\$?[A-Z]+)(\\$?)(\\d+)(?!\\()");
 
     private static final Pattern COLLECTION_TOKEN_PATTERN = Pattern.compile(
             "\\{\\{collection:([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)(?:\\|([^}]*))?\\}\\}");
@@ -91,7 +99,11 @@ public class ExcelTemplateRenderer {
             ExcelTemplateMetadataService.ExcelTemplateMetadata metadata = metadataService.readMetadata(workbook);
             Map<String, TableData> tables = buildTableIndex(context);
 
-            // Expand blocks bottom-to-top
+            // Expand blocks top-to-bottom per sheet. Rows inserted for one block
+            // push every later block on that sheet down by the same amount
+            // (tracked in shiftBySheet), so each block's final coordinates are
+            // known as it is expanded. The metadata coordinates are pre-expansion
+            // and are never used after this loop.
             List<ExcelTemplateMetadataService.ExcelTemplateBlock> blocks = new ArrayList<>(metadata.blocks());
             blocks.sort((b1, b2) -> {
                 int sheetCompare = b1.sheet().compareTo(b2.sheet());
@@ -99,8 +111,10 @@ public class ExcelTemplateRenderer {
                     return sheetCompare;
                 return Integer.compare(b1.startRow(), b2.startRow());
             });
-            Collections.reverse(blocks);
+            validateBlocksDoNotOverlap(blocks);
 
+            List<RenderedBlock> renderedBlocks = new ArrayList<>(blocks.size());
+            Map<String, Integer> shiftBySheet = new HashMap<>();
             for (ExcelTemplateMetadataService.ExcelTemplateBlock block : blocks) {
                 TableData table = tables.get(normalize(block.table()));
                 int rowCount = (table == null || table.rows() == null) ? 0 : table.rows().size();
@@ -108,10 +122,20 @@ public class ExcelTemplateRenderer {
                 if (sheet == null) {
                     throw new IllegalStateException("Repeating block sheet not found: " + block.sheet());
                 }
-                expandBlock(sheet, block.startRow(), block.endRow(), rowCount);
+                int shift = shiftBySheet.getOrDefault(block.sheet(), 0);
+                int startRow = block.startRow() + shift;
+                int endRow = block.endRow() + shift;
+                expandBlock(sheet, startRow, endRow, rowCount);
+
+                int height = endRow - startRow + 1;
+                int records = Math.max(rowCount, 1);
+                renderedBlocks.add(new RenderedBlock(block.sheet(), startRow,
+                        startRow + records * height - 1, height, block.table()));
+                shiftBySheet.put(block.sheet(), shift + (records - 1) * height);
             }
 
-            fillTokens(workbook, context, tables, metadata);
+            fillTokens(workbook, context, tables, renderedBlocks);
+            recalculateFormulas(workbook);
 
             workbook.write(out);
             byte[] result = out.toByteArray();
@@ -134,6 +158,23 @@ public class ExcelTemplateRenderer {
         }
         if (context == null) {
             throw new IllegalArgumentException("Document context cannot be null.");
+        }
+    }
+
+    /**
+     * Expansion assumes blocks on a sheet are disjoint; overlapping or
+     * interleaved blocks would corrupt each other's rows. Expects blocks
+     * sorted by (sheet, startRow).
+     */
+    private void validateBlocksDoNotOverlap(List<ExcelTemplateMetadataService.ExcelTemplateBlock> sortedBlocks) {
+        for (int i = 1; i < sortedBlocks.size(); i++) {
+            var previous = sortedBlocks.get(i - 1);
+            var current = sortedBlocks.get(i);
+            if (previous.sheet().equals(current.sheet()) && current.startRow() <= previous.endRow()) {
+                throw new IllegalArgumentException("Repeating blocks overlap on sheet '" + current.sheet()
+                        + "': " + previous.table() + " [" + previous.startRow() + "-" + previous.endRow() + "] and "
+                        + current.table() + " [" + current.startRow() + "-" + current.endRow() + "]");
+            }
         }
     }
 
@@ -171,11 +212,6 @@ public class ExcelTemplateRenderer {
 
         int extraRows = Math.multiplyExact(rowCount - 1, height);
 
-        List<RowSnapshot> sourceRows = new ArrayList<>(height);
-        for (int r = startRow; r <= endRow; r++) {
-            sourceRows.add(snapshotRow(sheet.getRow(r)));
-        }
-
         List<CellRangeAddress> blockMerges = sheet.getMergedRegions().stream()
                 .filter(merge -> merge.getFirstRow() >= startRow && merge.getLastRow() <= endRow)
                 .toList();
@@ -184,6 +220,14 @@ public class ExcelTemplateRenderer {
         int lastRow = sheet.getLastRowNum();
         if (lastRow > endRow) {
             sheet.shiftRows(endRow + 1, lastRow, extraRows, true, true);
+        }
+
+        // Snapshot only AFTER shifting: the block rows themselves don't move,
+        // but shiftRows rewrites their formulas that reference rows below the
+        // block. A snapshot taken earlier would copy the stale references.
+        List<RowSnapshot> sourceRows = new ArrayList<>(height);
+        for (int r = startRow; r <= endRow; r++) {
+            sourceRows.add(snapshotRow(sheet.getRow(r)));
         }
 
         for (int copy = 1; copy < rowCount; copy++) {
@@ -213,7 +257,7 @@ public class ExcelTemplateRenderer {
     // write to the merged anchor cell, not the clicked cell
     private void fillTokens(Workbook workbook, DocumentContext context,
             Map<String, TableData> tables,
-            ExcelTemplateMetadataService.ExcelTemplateMetadata metadata) {
+            List<RenderedBlock> blocks) {
 
         // Scoped locally per render call — style indices are only meaningful within
         // this one workbook, and this service is a singleton bean handling many
@@ -238,7 +282,7 @@ public class ExcelTemplateRenderer {
                     }
 
                     String replaced = replaceTokens(original, sheet.getSheetName(), row.getRowNum(),
-                            context, tables, metadata);
+                            context, tables, blocks);
 
                     if (!original.equals(replaced)) {
                         log.debug("Cell {} (anchor {}) : '{}' -> '{}'",
@@ -280,7 +324,7 @@ public class ExcelTemplateRenderer {
     private String replaceTokens(String text, String sheetName, int rowIndex,
             DocumentContext context,
             Map<String, TableData> tables,
-            ExcelTemplateMetadataService.ExcelTemplateMetadata metadata) {
+            List<RenderedBlock> blocks) {
 
         if (text == null || !text.contains("{{")) {
             return text;
@@ -302,6 +346,8 @@ public class ExcelTemplateRenderer {
                 for (Map<String, Object> row : table.rows()) {
                     Object value = row.get(fieldName);
                     switch (value) {
+                        case null -> {
+                        }
                         case Number n -> sum += n.doubleValue();
                         case String s -> {
                             try {
@@ -381,7 +427,7 @@ public class ExcelTemplateRenderer {
             if ("document".equalsIgnoreCase(namespace)) {
                 value = resolveDocumentField(field, context);
             } else {
-                value = resolveTableField(namespace, field, sheetName, rowIndex, tables, metadata);
+                value = resolveTableField(namespace, field, sheetName, rowIndex, tables, blocks);
             }
             matcher.appendReplacement(sb, Matcher.quoteReplacement(value == null ? "" : value));
         }
@@ -404,7 +450,7 @@ public class ExcelTemplateRenderer {
     private String resolveTableField(String tableName, String fieldName,
             String sheetName, int rowIndex,
             Map<String, TableData> tables,
-            ExcelTemplateMetadataService.ExcelTemplateMetadata metadata) {
+            List<RenderedBlock> blocks) {
 
         TableData table = tables.get(normalize(tableName));
         if (table == null || table.rows() == null || table.rows().isEmpty()) {
@@ -412,19 +458,17 @@ public class ExcelTemplateRenderer {
             return "";
         }
 
+        // Block coordinates are already post-expansion; each record occupies
+        // `height` consecutive rows.
         int dataRowIndex = 0;
-        for (var block : metadata.blocks()) {
+        for (RenderedBlock block : blocks) {
             if (!block.sheet().equals(sheetName))
                 continue;
             if (!block.table().equalsIgnoreCase(tableName))
                 continue;
 
-            int height = block.endRow() - block.startRow() + 1;
-            int rowCount = table.rows().size();
-            int expandedEndRow = block.startRow() + Math.max(rowCount, 1) * height - 1;
-
-            if (rowIndex >= block.startRow() && rowIndex <= expandedEndRow) {
-                dataRowIndex = (rowIndex - block.startRow()) / height;
+            if (rowIndex >= block.startRow() && rowIndex <= block.endRow()) {
+                dataRowIndex = (rowIndex - block.startRow()) / block.height();
                 break;
             }
         }
@@ -530,7 +574,7 @@ public class ExcelTemplateRenderer {
                 case ERROR -> targetCell.setCellErrorValue((Byte) srcCell.value());
                 case FORMULA -> {
                     String formula = (String) srcCell.value();
-                    targetCell.setCellFormula(adjustFormulaRowNumbers(formula, sourceRow, targetRow));
+                    targetCell.setCellFormula(copyFormula(sheet, formula, sourceRow, targetRow));
                 }
                 case BLANK -> targetCell.setBlank();
                 default -> {
@@ -543,32 +587,73 @@ public class ExcelTemplateRenderer {
 
     // ---------- Formula Adjustment ----------
 
-    private String adjustFormulaRowNumbers(String formula, int sourceRow, int targetRow) {
+    /**
+     * Re-anchors a formula copied from {@code sourceRow} to {@code targetRow}
+     * with Excel copy/paste semantics: relative row references shift,
+     * absolute ones don't. Uses POI's formula parser and shifter (the same
+     * mechanism as XSSFRow.copyRowFrom), so string literals, sheet names and
+     * defined names are never touched, and references shifted off the sheet
+     * become #REF! like in Excel. If the formula can't be parsed, it's kept
+     * unchanged.
+     */
+    private String copyFormula(Sheet sheet, String formula, int sourceRow, int targetRow) {
         if (formula == null || formula.isBlank() || sourceRow == targetRow) {
             return formula;
         }
 
-        int rowShift = targetRow - sourceRow;
-        Matcher matcher = CELL_REF_PATTERN.matcher(formula);
-        StringBuilder sb = new StringBuilder();
+        Workbook workbook = sheet.getWorkbook();
+        FormulaParsingWorkbook parsingWorkbook;
+        if (workbook instanceof XSSFWorkbook xssf) {
+            parsingWorkbook = XSSFEvaluationWorkbook.create(xssf);
+        } else if (workbook instanceof HSSFWorkbook hssf) {
+            parsingWorkbook = HSSFEvaluationWorkbook.create(hssf);
+        } else {
+            log.warn("Unsupported workbook type {} — formula '{}' copied unchanged",
+                    workbook.getClass().getSimpleName(), formula);
+            return formula;
+        }
 
-        while (matcher.find()) {
-            String colPart = matcher.group(1);
-            String rowAbsolute = matcher.group(2); // "$" or ""
-            String rowNumStr = matcher.group(3);
+        int sheetIndex = workbook.getSheetIndex(sheet);
+        try {
+            Ptg[] ptgs = FormulaParser.parse(formula, parsingWorkbook, FormulaType.CELL, sheetIndex, sourceRow);
+            FormulaShifter shifter = FormulaShifter.createForRowCopy(sheetIndex, sheet.getSheetName(),
+                    sourceRow, sourceRow, targetRow - sourceRow, workbook.getSpreadsheetVersion());
+            shifter.adjustFormula(ptgs, sheetIndex);
+            return FormulaRenderer.toFormulaString((FormulaRenderingWorkbook) parsingWorkbook, ptgs);
+        } catch (FormulaParseException e) {
+            log.warn("Could not parse formula '{}' in row {} — copied unchanged: {}",
+                    formula, sourceRow, e.getMessage());
+            return formula;
+        }
+    }
 
-            if (!"$".equals(rowAbsolute)) {
-                int rowNum = Integer.parseInt(rowNumStr);
-                rowNum += rowShift;
-                if (rowNum < 1)
-                    rowNum = 1;
-                matcher.appendReplacement(sb, colPart + rowAbsolute + rowNum);
-            } else {
-                matcher.appendReplacement(sb, matcher.group(0));
+    // ---------- Formula Recalculation ----------
+
+    /**
+     * Expansion and token filling leave the template's cached formula results
+     * stale. Excel recalculates on open because of the force flag; the
+     * evaluation pass additionally refreshes the cached values for consumers
+     * that only read them (e.g. PDF conversion). Evaluation is best-effort
+     * per cell: functions POI can't evaluate keep their old cached value.
+     */
+    private void recalculateFormulas(Workbook workbook) {
+        workbook.setForceFormulaRecalculation(true);
+        FormulaEvaluator evaluator = workbook.getCreationHelper().createFormulaEvaluator();
+        for (Sheet sheet : workbook) {
+            for (Row row : sheet) {
+                for (Cell cell : row) {
+                    if (cell.getCellType() != CellType.FORMULA) {
+                        continue;
+                    }
+                    try {
+                        evaluator.evaluateFormulaCell(cell);
+                    } catch (RuntimeException e) {
+                        log.warn("Could not pre-calculate formula in {}!{}: {}",
+                                sheet.getSheetName(), cell.getAddress(), e.getMessage());
+                    }
+                }
             }
         }
-        matcher.appendTail(sb);
-        return sb.toString();
     }
 
     // ---------- Hyperlink Restoration ----------
@@ -640,6 +725,10 @@ public class ExcelTemplateRenderer {
     }
 
     // ---------- Inner Snapshot Records ----------
+
+    /** A repeating block after expansion: final row range plus the template block height. */
+    private record RenderedBlock(String sheet, int startRow, int endRow, int height, String table) {
+    }
 
     private record RowSnapshot(Short height, boolean zeroHeight, List<CellSnapshot> cells) {
     }

@@ -33,7 +33,9 @@ public class DocumentGenerationConsumer {
     @RabbitListener(queues = RabbitMQConfig.DOC_QUEUE, containerFactory = "documentGenerationContainerFactory")
     public void process(@Payload DocumentGenerationMessage message) {
         UUID docId = message.documentId();
-        String format = message.format();
+        // wantsPdf asks for the rendered Excel/Word to be exported as PDF;
+        // the engine converts only when the requested format is PDF.
+        String format = message.wantsPdf() ? "PDF" : message.format();
         log.info("Processing generation for document: {}", docId);
 
         // Load document – if not found, exception is thrown (no ack, container will
@@ -70,7 +72,7 @@ public class DocumentGenerationConsumer {
 
         // Generate – if this fails with a non-permanent exception, it will be retried
         // by the interceptor
-        documentEngineService.generateDocument(docId, format);
+        documentEngineService.generateDocument(docId, format, message.signatureId());
         log.info("Generation SUCCEEDED for: {}", docId);
     }
 }

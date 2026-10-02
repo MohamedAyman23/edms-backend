@@ -49,6 +49,15 @@ public class DocumentEngineService {
          * @throws IllegalStateException If the generated content is invalid or missing for the specified format.
          */
         public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue) {
+                return generateDocument(documentId, formatValue, null);
+        }
+
+        /**
+         * Generates a document, stamping {@code signatureOverride} when given
+         * instead of the signature resolved from the document/template.
+         */
+        public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
+                        UUID signatureOverride) {
                 DocumentFormat format = DocumentFormat.fromString(formatValue);
                 log.info("Starting document generation for: {} (format: {})", documentId, format);
 
@@ -77,7 +86,9 @@ public class DocumentEngineService {
 
                 // ---- 2. Resolve + stamp the signature ----
                 // Priority: per-generation override > template version's pinned signature.
-                UUID signatureId = resolveSignatureIdForDocument(doc, templateVersion);
+                UUID signatureId = signatureOverride != null
+                                ? signatureOverride
+                                : resolveSignatureIdForDocument(doc, templateVersion);
                 if (signatureId != null) {
                         Signature sig = signatureService.resolveForStamping(signatureId);
                         if (sig == null) {

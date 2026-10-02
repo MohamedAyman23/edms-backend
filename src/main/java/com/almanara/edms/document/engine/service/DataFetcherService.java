@@ -362,6 +362,16 @@ public class DataFetcherService {
                                 "positions",
                                 com.almanara.edms.hr.position.entity.Position.class);
 
+                // ----- Orders (added alongside the Finance module) -----
+                map.put(
+                                "orders",
+                                com.almanara.edms.order.entity.Order.class);
+
+                // Add only if you'll map line items in templates
+                map.put(
+                                "order_items",
+                                com.almanara.edms.order.entity.OrderItem.class);
+
                 return Map.copyOf(map);
         }
 }

@@ -94,6 +94,7 @@ public class GeneratedDocumentService
             }
             case PROCESSING -> {
                 if (target != GeneratedDocument.DocumentStatus.COMPLETED &&
+                        target != GeneratedDocument.DocumentStatus.FAILED &&
                         target != GeneratedDocument.DocumentStatus.CANCELLED) {
                     throw new InvalidStateTransitionException("Invalid transition from PROCESSING: " + target);
                 }

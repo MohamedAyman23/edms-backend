@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -115,8 +116,9 @@ public class WordFileTemplateRenderer {
             // 1) Expand repeating table blocks BEFORE filling values — row
             // counts change row indices, same two-pass approach as
             // ExcelTemplateRenderer.
+            Map<XWPFTable, List<RenderedBlock>> renderedBlocks = new IdentityHashMap<>();
             for (XWPFTable table : doc.getTables()) {
-                expandRepeatingBlocks(table, tableMap);
+                renderedBlocks.put(table, expandRepeatingBlocks(table, tableMap));
             }
 
             // 2) Fill body-level paragraphs (outside any table) — single
@@ -127,11 +129,10 @@ public class WordFileTemplateRenderer {
                 }
             }
 
-            // 3) Fill table cells — row indices were fixed in step 1, so
-            // block detection is re-run here to know which data row each
-            // (now-expanded) physical row corresponds to.
+            // 3) Fill table cells using the final block coordinates recorded
+            // in step 1 to know which data record each physical row holds.
             for (XWPFTable table : doc.getTables()) {
-                fillTable(table, context, tableMap);
+                fillTable(table, context, tableMap, renderedBlocks.getOrDefault(table, List.of()));
             }
 
             doc.write(out);
@@ -148,16 +149,18 @@ public class WordFileTemplateRenderer {
      * @param table The Word table to expand.
      * @param tableMap The map of table names to their data.
      */
-    private void expandRepeatingBlocks(XWPFTable table, Map<String, TableData> tableMap) {
+    private List<RenderedBlock> expandRepeatingBlocks(XWPFTable table, Map<String, TableData> tableMap) {
         List<int[]> blocks = detectBlocks(table); // {startRow, endRow}, 0-based inclusive
+        blocks.sort((a, b) -> Integer.compare(a[0], b[0]));
 
-        // Process bottom-most first so earlier expansions don't shift row
-        // indices computed for blocks still pending.
-        blocks.sort((a, b) -> Integer.compare(b[0], a[0]));
-
+        // Processed top-down: rows inserted for one block push every later
+        // block down by the same amount, tracked in shift. The returned
+        // coordinates are final, so the fill pass never re-derives them.
+        List<RenderedBlock> rendered = new ArrayList<>();
+        int shift = 0;
         for (int[] block : blocks) {
-            int startRow = block[0];
-            int endRow = block[1];
+            int startRow = block[0] + shift;
+            int endRow = block[1] + shift;
             String tableName = soleDataTableNameInRow(table.getRow(startRow));
             if (tableName == null) {
                 continue;
@@ -169,20 +172,26 @@ public class WordFileTemplateRenderer {
 
             if (rowCount == 0) {
                 blankBlockCells(table, startRow, endRow);
-                continue;
-            }
-            if (rowCount == 1) {
-                continue; // the template row already represents the single data row
-            }
-
-            for (int copy = 1; copy < rowCount; copy++) {
-                for (int offset = 0; offset < height; offset++) {
-                    int sourceIdx = startRow + offset;
-                    int insertAt = startRow + copy * height + offset;
-                    cloneRow(table, sourceIdx, insertAt);
+            } else {
+                // the template rows already represent the first data record
+                for (int copy = 1; copy < rowCount; copy++) {
+                    for (int offset = 0; offset < height; offset++) {
+                        int sourceIdx = startRow + offset;
+                        int insertAt = startRow + copy * height + offset;
+                        cloneRow(table, sourceIdx, insertAt);
+                    }
                 }
             }
+
+            int records = Math.max(rowCount, 1);
+            rendered.add(new RenderedBlock(startRow, startRow + records * height - 1, height));
+            shift += (records - 1) * height;
         }
+        return rendered;
+    }
+
+    /** A repeating block after expansion: final row range plus the template block height. */
+    private record RenderedBlock(int startRow, int endRow, int height) {
     }
 
     /**
@@ -314,8 +323,9 @@ public class WordFileTemplateRenderer {
                 if (sourceRun.getFontFamily() != null) {
                     targetRun.setFontFamily(sourceRun.getFontFamily());
                 }
-                double fontSize = sourceRun.getFontSizeAsDouble(); // replacement for deprecated getFontSize()
-                if (fontSize > 0) {
+                // null when the size is inherited from a style — must not be unboxed
+                Double fontSize = sourceRun.getFontSizeAsDouble();
+                if (fontSize != null && fontSize > 0) {
                     targetRun.setFontSize(fontSize); // accepts double
                 }
                 if (sourceRun.getColor() != null) {
@@ -334,13 +344,14 @@ public class WordFileTemplateRenderer {
      * @param tableMap A map of table names to their corresponding TableData.
      * @throws IllegalArgumentException If any of the parameters are null or invalid.
      */
-    private void fillTable(XWPFTable table, DocumentContext context, Map<String, TableData> tableMap) {
-        List<int[]> blocks = detectBlocks(table);
+    private void fillTable(XWPFTable table, DocumentContext context, Map<String, TableData> tableMap,
+            List<RenderedBlock> blocks) {
         List<XWPFTableRow> rows = table.getRows();
 
-        for (int[] block : blocks) {
-            for (int r = block[0]; r <= block[1]; r++) {
-                int dataRowIndex = r - block[0]; // one physical row == one data row within an expanded block
+        for (RenderedBlock block : blocks) {
+            for (int r = block.startRow(); r <= block.endRow(); r++) {
+                // every record occupies `height` consecutive physical rows
+                int dataRowIndex = (r - block.startRow()) / block.height();
                 for (XWPFTableCell cell : rows.get(r).getTableCells()) {
                     for (XWPFParagraph p : cell.getParagraphs()) {
                         fillParagraph(p, context, tableMap, dataRowIndex);
@@ -352,8 +363,8 @@ public class WordFileTemplateRenderer {
         // Rows outside any block (headers, labels) may still hold
         // {{document.*}} tokens — fill those too, row 0 semantics.
         Set<Integer> blockRows = new HashSet<>();
-        for (int[] b : blocks) {
-            for (int r = b[0]; r <= b[1]; r++) {
+        for (RenderedBlock b : blocks) {
+            for (int r = b.startRow(); r <= b.endRow(); r++) {
                 blockRows.add(r);
             }
         }
