@@ -10,6 +10,7 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.Named;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -50,6 +51,8 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
     @Mapping(target = "tokensValidAfter", ignore = true)
+    // userStatus is optional in the request and NOT NULL on the entity: omitting it must keep the current value
+    @Mapping(target = "userStatus", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(UserRequest request, @MappingTarget User entity);
 
     @Named("toRoleResponses")
