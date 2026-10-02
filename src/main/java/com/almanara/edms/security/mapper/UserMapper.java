@@ -30,10 +30,11 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "passwordHash", ignore = true) // handled in service
-    @Mapping(target = "roles", ignore = true) // handled in service
+    @Mapping(target = "roles", ignore = true)        // handled in service
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "tokensValidAfter", ignore = true)
     User toEntity(UserRequest request);
 
     @Override
@@ -45,10 +46,10 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "passwordHash", ignore = true) // handled in service
-    @Mapping(target = "roles", ignore = true) // handled in service
+    @Mapping(target = "roles", ignore = true)        // handled in service
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
-
+    @Mapping(target = "tokensValidAfter", ignore = true)
     void updateEntityFromRequest(UserRequest request, @MappingTarget User entity);
 
     @Named("toRoleResponses")

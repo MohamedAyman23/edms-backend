@@ -27,4 +27,9 @@ public interface UserRepository extends BaseRepository<User, UUID> {
             "LEFT JOIN FETCH r.permissions " +
             "WHERE u.username = :username")
     Optional<User> findByUsernameWithRolesAndPermissions(@Param("username") String username);
+
+    // UserRepository.java (mirror your existing
+    // findByUsernameWithRolesAndPermissions)
+    @Query("select distinct u from User u left join fetch u.roles r left join fetch r.permissions where u.id = :id")
+    Optional<User> findByIdWithRolesAndPermissions(@Param("id") UUID id);
 }

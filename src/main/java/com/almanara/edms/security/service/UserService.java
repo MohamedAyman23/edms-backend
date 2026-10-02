@@ -30,6 +30,7 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
     private final UserMapper mapper;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
+    private final SessionRevocationService sessionRevocationService;
 
     // ==================== BASE CLASS OVERRIDES ====================
 
@@ -63,14 +64,11 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         return Set.of("username", "email", "fullName", "enabled", "createdAt", "updatedAt");
     }
 
-    // ==================== REFERENCE GUARD ====================
-    // Users are leaf entities – no hard references from other business tables.
+    // Users are leaf entities - no hard references from other business tables.
     @Override
     protected boolean isReferencedElsewhere(UUID id) {
         return false;
     }
-
-    // ==================== UNIQUENESS VALIDATION (active‑only) ====================
 
     private Set<Role> validateAndGetRoles(Set<UUID> roleIds) {
         if (roleIds == null || roleIds.isEmpty()) {
@@ -95,8 +93,6 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         if (request.email() == null || request.email().isBlank()) {
             throw new IllegalArgumentException("Email is required");
         }
-
-        // Check active‑only? For username/email, we should ignore inactive users.
         if (repository.existsByUsername(request.username())) {
             throw new DuplicateResourceException("Username already exists: " + request.username());
         }
@@ -110,7 +106,6 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
 
         User saved = repository.save(user);
         log.info("User created: {}", saved.getUsername());
-        // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
     }
 
@@ -121,6 +116,7 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
     public UserResponse update(UUID id, UserRequest request) {
         log.debug("Updating user: {}", id);
         User existing = getOrThrow(id);
+        boolean wasEnabled = existing.isEnabled();
 
         String newUsername = request.username();
         if (newUsername != null && !newUsername.isBlank() && !newUsername.equals(existing.getUsername())) {
@@ -136,28 +132,44 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         }
 
         mapper.updateEntityFromRequest(request, existing);
-        if (request.password() != null && !request.password().isBlank()) {
+
+        boolean passwordChanged = request.password() != null && !request.password().isBlank();
+        if (passwordChanged) {
             existing.setPasswordHash(passwordEncoder.encode(request.password()));
         }
         if (request.roleIds() != null) {
+            // Roles/permissions are loaded live on every request, so a role change applies immediately
+            // without forcing the user to log in again.
             existing.setRoles(validateAndGetRoles(request.roleIds()));
         }
 
         User saved = repository.save(existing);
+
+        // Password change or deactivation must kill existing sessions (AUTH-03).
+        // Revoking refresh tokens on disable also prevents a later re-enable from resurrecting old sessions.
+        if (passwordChanged || (wasEnabled && !saved.isEnabled())) {
+            sessionRevocationService.revokeAllSessions(saved.getId());
+        }
+
         log.info("User updated: {}", saved.getUsername());
-        // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
     }
 
-    // ==================== DELETE (uses base implementation with reference guard) ====================
+    // ==================== DELETE (soft) ====================
 
     @Override
     @Transactional
     public void delete(UUID id) {
         log.debug("Soft-deleting user: {}", id);
         User user = getOrThrow(id);
+
+        // Belt and braces: even if soft-deleted rows were ever visible to a query, the account is disabled
+        // and every session is revoked in the same transaction.
+        user.setEnabled(false);
+        repository.save(user);
+        sessionRevocationService.revokeAllSessions(id);
+
         super.delete(id);
         log.info("User soft-deleted: {}", user.getUsername());
     }
-
 }

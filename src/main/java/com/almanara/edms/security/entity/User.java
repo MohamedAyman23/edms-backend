@@ -2,6 +2,7 @@ package com.almanara.edms.security.entity;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.time.Instant;
 
 import com.almanara.edms.common.entity.BaseEntity;
 
@@ -41,11 +42,10 @@ public class User extends BaseEntity {
     @Column(name = "account_non_locked", nullable = false)
     private boolean accountNonLocked = true;
 
+    @Column(name = "tokens_valid_after")
+    private Instant tokensValidAfter; // + getter/setter (Lombok)
+
     @ManyToMany(fetch = FetchType.EAGER)
-    @JoinTable(
-        name = "user_roles",
-        joinColumns = @JoinColumn(name = "user_id"),
-        inverseJoinColumns = @JoinColumn(name = "role_id")
-    )
+    @JoinTable(name = "user_roles", joinColumns = @JoinColumn(name = "user_id"), inverseJoinColumns = @JoinColumn(name = "role_id"))
     private Set<Role> roles = new HashSet<>();
 }

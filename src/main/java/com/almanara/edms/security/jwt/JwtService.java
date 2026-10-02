@@ -1,80 +1,75 @@
 package com.almanara.edms.security.jwt;
 
+import com.almanara.edms.security.principal.AppUserPrincipal;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.function.Function;
+import java.util.UUID;
 
+/**
+ * Issues and verifies ACCESS tokens only.
+ * Refresh tokens are opaque, hashed and stored in the DB (see RefreshTokenService),
+ * so there is deliberately no JWT refresh-token code path here (fixes AUTH-02 structurally).
+ */
 @Service
 public class JwtService {
 
-    @Value("${app.jwt.secret}")
-    private String secret;
+    public static final String PURPOSE_ACCESS = "access";
+    private static final String CLAIM_PURPOSE = "typ";
 
-    @Value("${app.jwt.access-token-ttl-minutes:30}")
-    private long accessTokenTtlMinutes;
+    private final String issuer;
+    /** Bounds how long an already-issued access token can outlive a change not covered by tokensValidAfter/blacklist. */
+    private final long accessTokenTtlMinutes;
+    private final SecretKey signingKey;
+    private final JwtParser parser;
 
-    @Value("${app.jwt.refresh-token-ttl-days:7}")
-    private long refreshTokenTtlDays;
+    public JwtService(
+            @Value("${app.jwt.secret}") String secret,
+            @Value("${app.jwt.issuer:almanara-edms}") String issuer,
+            @Value("${app.jwt.access-token-ttl-minutes:15}") long accessTokenTtlMinutes,
+            @Value("${app.jwt.clock-skew-seconds:30}") long clockSkewSeconds) {
 
-    private SecretKey getSigningKey() {
-        return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-    }
-
-    public String extractUsername(String token) {
-        return extractClaim(token, claims -> claims.getSubject());
-    }
-
-    public Date extractExpiration(String token) {
-        return extractClaim(token, claims -> claims.getExpiration());
-    }
-
-    public <T> T extractClaim(String token, Function<Claims, T> claimsResolver) {
-        Claims claims = Jwts.parser()
-            .verifyWith(getSigningKey())
-            .build()
-            .parseSignedClaims(token)
-            .getPayload();
-        if (claims == null) {
-            return null;
+        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException("app.jwt.secret must be at least 32 bytes (256 bits)");
         }
-        return claimsResolver.apply(claims);
+        this.issuer = issuer;
+        this.accessTokenTtlMinutes = accessTokenTtlMinutes;
+        this.signingKey = Keys.hmacShaKeyFor(keyBytes);
+        // Signature, expiry, issuer AND purpose are all enforced inside the parser: a token that is not
+        // a valid, unexpired ACCESS token issued by us cannot even be parsed.
+        this.parser = Jwts.parser()
+                .verifyWith(signingKey)
+                .requireIssuer(issuer)
+                .require(CLAIM_PURPOSE, PURPOSE_ACCESS)
+                .clockSkewSeconds(clockSkewSeconds)
+                .build();
     }
 
-    public String generateAccessToken(UserDetails userDetails) {
-        return generateToken(new HashMap<>(), userDetails, accessTokenTtlMinutes * 60);
-    }
-
-    public String generateRefreshToken(UserDetails userDetails) {
-        return generateToken(new HashMap<>(), userDetails, refreshTokenTtlDays * 24 * 60 * 60);
-    }
-
-    private String generateToken(Map<String, Object> extraClaims, UserDetails userDetails, long ttlSeconds) {
+    /** Subject is the immutable user id (not the username), so renames cannot orphan or hijack tokens. */
+    public String generateAccessToken(AppUserPrincipal principal) {
+        Instant now = Instant.now();
         return Jwts.builder()
-            .claims(extraClaims)
-            .subject(userDetails.getUsername())
-            .issuedAt(Date.from(Instant.now()))
-            .expiration(Date.from(Instant.now().plusSeconds(ttlSeconds)))
-            .signWith(getSigningKey())
-            .compact();
+                .id(UUID.randomUUID().toString())
+                .issuer(issuer)
+                .subject(principal.getId().toString())
+                .claim(CLAIM_PURPOSE, PURPOSE_ACCESS)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(accessTokenTtlMinutes * 60)))
+                .signWith(signingKey)
+                .compact();
     }
 
-    public boolean isTokenValid(String token, UserDetails userDetails) {
-        String username = extractUsername(token);
-        return username.equals(userDetails.getUsername()) && !isTokenExpired(token);
-    }
-
-    private boolean isTokenExpired(String token) {
-        return extractClaim(token, claims -> claims.getExpiration()).before(new Date());
+    /** Parses ONCE and returns verified claims. Throws JwtException for anything invalid, expired or non-access. */
+    public Claims parseAccessToken(String token) {
+        return parser.parseSignedClaims(token).getPayload();
     }
 }

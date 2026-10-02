@@ -1,7 +1,10 @@
 package com.almanara.edms.security.jwt;
 
+import com.almanara.edms.security.principal.AppUserPrincipal;
 import com.almanara.edms.security.service.CustomUserDetailsService;
 import com.almanara.edms.security.service.TokenBlacklistService;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,12 +13,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 
 @Slf4j
 @Component
@@ -27,40 +33,63 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final TokenBlacklistService blacklistService;
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
-            throws ServletException, IOException {
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain filterChain) throws ServletException, IOException {
 
-        final String authHeader = request.getHeader("Authorization");
+        String authHeader = request.getHeader("Authorization");
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        final String jwt = authHeader.substring(7);
+        String jwt = authHeader.substring(7);
 
         try {
-            final String username = jwtService.extractUsername(jwt);
+            // (1) signature + expiry + issuer + purpose=access, all in one parse
+            Claims claims = jwtService.parseAccessToken(jwt);
 
-            if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+            if (SecurityContextHolder.getContext().getAuthentication() == null) {
+                // (2) cheap Redis check first, before touching the database
+                if (blacklistService.isBlacklisted(claims.getId())) {
+                    log.debug("Blacklisted token on {}", request.getRequestURI());
+                } else {
+                    String subject = claims.getSubject();
+                    if (subject == null) {
+                        throw new IllegalArgumentException("Token has no subject");
+                    }
+                    // The subject is the user ID, so load by ID (NOT loadUserByUsername).
+                    AppUserPrincipal user = userDetailsService.loadUserById(UUID.fromString(subject));
 
-                if (jwtService.isTokenValid(jwt, userDetails) && !blacklistService.isBlacklisted(jwt)) {
-                    UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
-                            userDetails,
-                            null,
-                            userDetails.getAuthorities());
-                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(authToken);
-                } else if (blacklistService.isBlacklisted(jwt)) {
-                    log.debug("Blacklisted token attempted: {}", jwt);
+                    // (3) live account state: disabled / locked / soft-deleted users are rejected immediately
+                    // (4) token issued before the user's "revoke all sessions" marker is rejected
+                    if (user.isEnabled()
+                            && user.isAccountNonLocked()
+                            && !issuedBeforeRevocation(claims, user)) {
+
+                        UsernamePasswordAuthenticationToken authToken =
+                                new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
+                        authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                        SecurityContextHolder.getContext().setAuthentication(authToken);
+                    } else {
+                        log.debug("Rejected token for inactive/revoked user on {}", request.getRequestURI());
+                    }
                 }
             }
-        } catch (io.jsonwebtoken.JwtException | IllegalArgumentException e) {
-            log.debug("Invalid JWT on request {}: {}", request.getRequestURI(), e.getMessage());
-        } catch (org.springframework.security.core.userdetails.UsernameNotFoundException e) {
-            log.debug("JWT subject not found on request {}: {}", request.getRequestURI(), e.getMessage());
+        } catch (JwtException | IllegalArgumentException | UsernameNotFoundException e) {
+            log.debug("Rejected JWT on {}: {}", request.getRequestURI(), e.getMessage());
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /** iat has 1-second resolution, so compare conservatively at second precision. */
+    private boolean issuedBeforeRevocation(Claims claims, AppUserPrincipal user) {
+        Instant cutoff = user.getTokensValidAfter();
+        if (cutoff == null) {
+            return false;
+        }
+        Instant iat = claims.getIssuedAt().toInstant();
+        return !iat.isAfter(cutoff.truncatedTo(ChronoUnit.SECONDS));
     }
 }

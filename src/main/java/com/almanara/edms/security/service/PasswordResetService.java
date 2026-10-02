@@ -1,104 +1,131 @@
 package com.almanara.edms.security.service;
 
-import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.service.GraphEmailService;
 import com.almanara.edms.security.entity.PasswordResetToken;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.PasswordResetTokenRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.security.util.TokenHasher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Optional;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class PasswordResetService {
 
+    private static final Duration TOKEN_TTL = Duration.ofMinutes(30);
+
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository tokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final GraphEmailService graphEmailService;
+    private final SessionRevocationService sessionRevocationService;
 
     @Value("${app.frontend.url:http://localhost:3000}")
     private String frontendUrl;
 
+    /**
+     * Always returns normally: the API response must not reveal whether the email exists or is disabled
+     * (user enumeration). Controller should always answer 202/200 with the same body.
+     */
     @Transactional
     public void createResetToken(String email) {
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
-
-        // Verify user is enabled
-        if (!user.isEnabled()) {
-            throw new IllegalStateException("User account is disabled. Contact support.");
+        Optional<User> maybeUser = userRepository.findByEmail(email);
+        if (maybeUser.isEmpty() || !maybeUser.get().isEnabled()) {
+            log.info("Password reset requested for unknown or disabled account");
+            return;
         }
+        User user = maybeUser.get();
 
-        // Create token
-        String token = UUID.randomUUID().toString();
+        // Only the newest link works.
+        tokenRepository.invalidateAllForUser(user.getId());
+
+        String rawToken = TokenHasher.newOpaqueToken();
         PasswordResetToken resetToken = new PasswordResetToken();
         resetToken.setUser(user);
-        resetToken.setToken(token);
-        resetToken.setExpiresAt(Instant.now().plusSeconds(3600)); // 1 hour
+        resetToken.setTokenHash(TokenHasher.sha256Hex(rawToken)); // raw token only ever exists in the email
+        resetToken.setExpiresAt(Instant.now().plus(TOKEN_TTL));
         resetToken.setUsed(false);
-
         tokenRepository.save(resetToken);
 
-        // Send email
-        sendResetEmail(user, token);
-
-        log.info("Password reset token created for user: {}", user.getEmail());
-    }
-
-    private void sendResetEmail(User user, String token) {
-        try {
-            String resetLink = frontendUrl + "/reset-password?token=" + token;
-
-            // Use the existing email template – ensure "password_reset" exists in email_templates
-            graphEmailService.sendEmailFromTemplate(
-                    new SendEmailRequest(
-                            user.getEmail(),
-                            "password_reset",
-                            Map.of(
-                                    "fullName", user.getFullName(),
-                                    "resetLink", resetLink,
-                                    "token", token
-                            ),
-                            null,
-                            null,
-                            "Almanara EDMS - Password Reset"
-                    )
-            );
-            log.info("Password reset email sent to {}", user.getEmail());
-        } catch (Exception e) {
-            log.error("Failed to send password reset email to {}: {}", user.getEmail(), e.getMessage());
-            // Optionally, rethrow or log – we don't fail the whole operation.
-        }
+        sendAfterCommit(user.getEmail(), user.getFullName(), rawToken);
+        log.info("Password reset token created for user id {}", user.getId());
     }
 
     @Transactional
     public void resetPassword(String token, String newPassword) {
-        PasswordResetToken resetToken = tokenRepository.findByToken(token)
-                .orElseThrow(() -> new ResourceNotFoundException("Invalid or expired token"));
+        PasswordResetToken resetToken = tokenRepository
+                .findByTokenHashForUpdate(TokenHasher.sha256Hex(token == null ? "" : token))
+                .orElseThrow(PasswordResetService::invalidToken);
 
         if (resetToken.isUsed() || resetToken.getExpiresAt().isBefore(Instant.now())) {
-            throw new IllegalStateException("Token is already used or expired");
+            throw invalidToken();
         }
 
         User user = resetToken.getUser();
+        if (!user.isEnabled()) {
+            throw invalidToken();
+        }
+
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         userRepository.save(user);
 
         resetToken.setUsed(true);
         tokenRepository.save(resetToken);
+        tokenRepository.invalidateAllForUser(user.getId());
 
-        log.info("Password reset successfully for user: {}", user.getEmail());
+        // A reset means the old password may be compromised: end every existing session.
+        sessionRevocationService.revokeAllSessions(user.getId());
+
+        log.info("Password reset successfully for user id {}", user.getId());
+    }
+
+    private void sendAfterCommit(String email, String fullName, String rawToken) {
+        Runnable send = () -> sendResetEmail(email, fullName, rawToken);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
+        }
+    }
+
+    private void sendResetEmail(String email, String fullName, String rawToken) {
+        try {
+            String resetLink = frontendUrl + "/reset-password?token=" + rawToken;
+            // The "password_reset" template must only use fullName + resetLink (raw token variable removed).
+            graphEmailService.sendEmailFromTemplate(
+                    new SendEmailRequest(
+                            email,
+                            "password_reset",
+                            Map.of("fullName", fullName == null ? "" : fullName, "resetLink", resetLink),
+                            null,
+                            null,
+                            "Almanara EDMS - Password Reset"));
+            log.info("Password reset email dispatched");
+        } catch (Exception e) {
+            log.error("Failed to send password reset email: {}", e.getMessage());
+        }
+    }
+
+    private static IllegalStateException invalidToken() {
+        return new IllegalStateException("Invalid or expired token");
     }
 }
