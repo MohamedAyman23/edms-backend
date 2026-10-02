@@ -22,6 +22,13 @@ public interface OrderRepository extends BaseRepository<Order, UUID> {
     boolean existsByCustomerIdAndActiveTrue(UUID customerId);
 
     /**
+     * True if ANY order row exists, including soft-deleted ones (deleted orders
+     * still carry money history). Used to guard base-currency changes.
+     */
+    @Query("SELECT CASE WHEN COUNT(o) > 0 THEN true ELSE false END FROM Order o")
+    boolean existsAnyOrder();
+
+    /**
      * Full order read.
      *
      * Loads:

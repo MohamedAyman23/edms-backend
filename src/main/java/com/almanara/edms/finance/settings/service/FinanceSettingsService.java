@@ -1,5 +1,9 @@
 package com.almanara.edms.finance.settings.service;
 
+import java.util.Currency;
+import java.util.List;
+import java.util.Locale;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +36,7 @@ public class FinanceSettingsService {
         private final FinanceSettingsRepository repository;
         private final FinanceSettingsMapper mapper;
         private final AuditLogService auditLogService;
+        private final List<MoneyRecordProbe> moneyRecordProbes;
 
         /**
          * Returns the current tenant's finance settings. The row is
@@ -63,7 +68,18 @@ public class FinanceSettingsService {
                 // loses any trace of a fiscal-year or VAT-rate change.
                 FinanceSettings oldSnapshot = cloneForAudit(settings);
 
+                // BASE CURRENCY RULE: stored amounts carry no conversion, so changing the base currency after
+                // money has been recorded would relabel history (100 USD becomes "100 EUR").
+                String oldBase = settings.getBaseCurrency();
+                String newBase = request.baseCurrency() == null
+                                ? oldBase
+                                : normalizeCurrency(request.baseCurrency());
+                if (oldBase != null && !oldBase.equalsIgnoreCase(newBase)) {
+                        requireNoMoneyRecords(oldBase, newBase);
+                }
+
                 mapper.updateEntityFromRequest(request, settings);
+                settings.setBaseCurrency(newBase); // normalised ISO 4217 code
                 FinanceSettings saved = repository.save(settings);
 
                 auditLogService.logAction(
@@ -78,6 +94,26 @@ public class FinanceSettingsService {
                                 saved.getDefaultVatRate(), saved.getDefaultPaymentTermsDays());
 
                 return mapper.toResponse(saved);
+        }
+
+        private void requireNoMoneyRecords(String oldBase, String newBase) {
+                for (MoneyRecordProbe probe : moneyRecordProbes) {
+                        if (probe.hasMoneyRecords()) {
+                                throw new IllegalStateException(
+                                                "Base currency cannot be changed from " + oldBase + " to " + newBase
+                                                                + ": " + probe.source() + " already hold money records. "
+                                                                + "Stored amounts are not converted, so the change would "
+                                                                + "relabel them. A currency migration is required.");
+                        }
+                }
+        }
+
+        private static String normalizeCurrency(String code) {
+                try {
+                        return Currency.getInstance(code.trim().toUpperCase(Locale.ROOT)).getCurrencyCode();
+                } catch (IllegalArgumentException e) {
+                        throw new IllegalArgumentException("Invalid ISO 4217 currency code: " + code);
+                }
         }
 
         /**
