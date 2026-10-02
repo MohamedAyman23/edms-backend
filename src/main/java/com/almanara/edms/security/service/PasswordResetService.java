@@ -118,7 +118,7 @@ public class PasswordResetService {
                             Map.of("fullName", fullName == null ? "" : fullName, "resetLink", resetLink),
                             null,
                             null,
-                            "Almanara EDMS - Password Reset"));
+                            null)); // sender: null = configured default mailbox; the subject comes from the template
             log.info("Password reset email dispatched");
         } catch (Exception e) {
             log.error("Failed to send password reset email: {}", e.getMessage());
