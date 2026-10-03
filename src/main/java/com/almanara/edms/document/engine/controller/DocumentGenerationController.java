@@ -1,6 +1,5 @@
 package com.almanara.edms.document.engine.controller;
 
-import java.util.Arrays;
 import java.util.UUID;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -8,8 +7,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -96,19 +93,5 @@ public class DocumentGenerationController {
                                                 docResponse,
                                                 "Document created and generation queued.",
                                                 null));
-        }
-
-        // ==================== TEST ENDPOINT (TEMPORARY) ====================
-        @GetMapping("/test-generate/{docId}")
-        @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
-        public ResponseEntity<String> testGenerate(@PathVariable UUID docId) {
-                try {
-                        documentEngineService.generateDocument(docId, "EXCEL");
-                        return ResponseEntity.ok("Generation succeeded.");
-                } catch (Exception e) {
-                        return ResponseEntity.status(500).body(
-                                        "Error: " + e.getMessage() + "\n" +
-                                                        "Stack Trace:\n" + Arrays.toString(e.getStackTrace()));
-                }
         }
 }
