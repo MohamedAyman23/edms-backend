@@ -294,6 +294,23 @@ public class SignatureService
                 .orElse(null);
     }
 
+    /**
+     * Owner-scoped variant of {@link #resolveForStamping(UUID)} for signatures that a user supplies
+     * per generation (request override, {@code _signatureId}). Only the owner's own active signature
+     * is returned; a foreign, inactive or missing signature yields {@code null}, so a guessed UUID
+     * does not confirm existence.
+     */
+    @Transactional(readOnly = true)
+    public Signature resolveForStamping(UUID signatureId, String ownerUsername) {
+        if (signatureId == null || ownerUsername == null || ownerUsername.isBlank()) {
+            return null;
+        }
+        return repository.findByIdAndOwnerUsernameAndActiveTrue(signatureId,
+                ownerUsername.trim().toLowerCase(Locale.ROOT))
+                .filter(signature -> signature.isActive() && signature.getStorageKey() != null)
+                .orElse(null);
+    }
+
     // ==================== Helpers ====================
 
     /**

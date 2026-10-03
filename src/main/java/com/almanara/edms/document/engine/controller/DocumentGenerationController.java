@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
@@ -25,6 +26,7 @@ import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionService;
+import com.almanara.edms.document.signature.service.SignatureService;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +41,7 @@ public class DocumentGenerationController {
         private final OutboxMessagePublisher outboxPublisher;
         private final ApplicationEventPublisher eventPublisher;
         private final DocumentEngineService documentEngineService;
+        private final SignatureService signatureService;
 
                 @PostMapping("/generate")
         @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
@@ -47,6 +50,12 @@ public class DocumentGenerationController {
                         @Valid @RequestBody UnifiedDocumentGenerationRequest request) {
 
                 String userId = SecurityContextHolder.getContext().getAuthentication().getName();
+
+                // 0. An explicit signature must belong to the requester (404, like other owner-scoped lookups)
+                if (request.signatureId() != null
+                                && signatureService.resolveForStamping(request.signatureId(), userId) == null) {
+                        throw ResourceNotFoundException.of("Signature", request.signatureId());
+                }
 
                 // 1. Create the document (DRAFT) – auto-numbers and pins the correct template
                 GeneratedDocumentRequest createReq = new GeneratedDocumentRequest(

@@ -66,6 +66,7 @@ public class DocumentGenerationConsumer {
         // Permanent failure detection – mark document as FAILED before throwing
         try {
             documentEngineService.validateBeforeGeneration(docId, format);
+            documentEngineService.validateSignatureAccess(docId, message.signatureId(), message.userId());
         } catch (IllegalArgumentException e) {
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
             generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
@@ -74,7 +75,7 @@ public class DocumentGenerationConsumer {
 
         // Generate – if this fails with a non-permanent exception, it will be retried
         // by the interceptor
-        documentEngineService.generateDocument(docId, format, message.signatureId());
+        documentEngineService.generateDocument(docId, format, message.signatureId(), message.userId());
         log.info("Generation SUCCEEDED for: {}", docId);
     }
 }

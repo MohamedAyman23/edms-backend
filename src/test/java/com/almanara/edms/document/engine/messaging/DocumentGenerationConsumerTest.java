@@ -36,7 +36,7 @@ class DocumentGenerationConsumerTest {
         consumer.process(message("EXCEL", true, signatureId));
 
         verify(engine).validateBeforeGeneration(docId, "PDF");
-        verify(engine).generateDocument(docId, "PDF", signatureId);
+        verify(engine).generateDocument(docId, "PDF", signatureId, "user");
     }
 
     @Test
@@ -45,7 +45,7 @@ class DocumentGenerationConsumerTest {
 
         consumer.process(message("WORD", false, null));
 
-        verify(engine).generateDocument(docId, "WORD", null);
+        verify(engine).generateDocument(docId, "WORD", null, "user");
     }
 
     // C2: the existing-file shortcut only trusts server-generated keys with recorded file metadata
@@ -59,7 +59,7 @@ class DocumentGenerationConsumerTest {
 
         verify(storage, never()).fileExists(anyString());
         verify(documents, never()).updateStatus(any(), any(), any());
-        verify(engine).generateDocument(docId, "EXCEL", null);
+        verify(engine).generateDocument(docId, "EXCEL", null, "user");
     }
 
     @Test
@@ -70,7 +70,7 @@ class DocumentGenerationConsumerTest {
         consumer.process(message("EXCEL", false, null));
 
         verify(documents, never()).updateStatus(any(), any(), any());
-        verify(engine).generateDocument(docId, "EXCEL", null);
+        verify(engine).generateDocument(docId, "EXCEL", null, "user");
     }
 
     @Test
@@ -83,7 +83,21 @@ class DocumentGenerationConsumerTest {
         consumer.process(message("PDF", false, null));
 
         verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.COMPLETED, "system");
-        verify(engine, never()).generateDocument(any(), anyString(), any());
+        verify(engine, never()).generateDocument(any(), anyString(), any(), any());
+    }
+
+    // H1: a foreign signature is a permanent failure — FAILED, no retry (PermanentFailureException), no generation
+    @Test
+    void foreignSignatureFailsPermanentlyWithoutGenerating() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("Signature not found or not owned"))
+                .when(engine).validateSignatureAccess(docId, signatureId, "user");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, signatureId)))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+
+        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+        verify(engine, never()).generateDocument(any(), anyString(), any(), any());
     }
 
     private GeneratedDocument givenProcessingDocument() {

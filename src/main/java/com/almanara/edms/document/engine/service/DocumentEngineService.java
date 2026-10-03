@@ -58,10 +58,19 @@ public class DocumentEngineService {
          */
         public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
                         UUID signatureOverride) {
+                return generateDocument(documentId, formatValue, signatureOverride, null);
+        }
+
+        /**
+         * Generates a document on behalf of {@code requester} (the user who asked for it). A supplied
+         * signature override or {@code _signatureId} must belong to the requester; otherwise generation
+         * fails with {@link IllegalArgumentException} before anything is rendered or stamped. With no
+         * requester only the template's pinned signature is stamped.
+         */
+        public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
+                        UUID signatureOverride, String requester) {
                 DocumentFormat format = DocumentFormat.fromString(formatValue);
                 log.info("Starting document generation for: {} (format: {})", documentId, format);
-
-                RenderedDocument rendered = transactionService.loadAndRender(documentId, format);
 
                 // Load doc + its template version once
                 GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
@@ -71,6 +80,11 @@ public class DocumentEngineService {
                                         "No template version associated with document " + documentId);
                 }
                 TemplateVersion.SourceType sourceType = templateVersion.getSourceType();
+
+                // Authorization first: nothing is rendered or stamped for a foreign signature.
+                Signature sig = resolveSignatureForStamping(doc, templateVersion, signatureOverride, requester);
+
+                RenderedDocument rendered = transactionService.loadAndRender(documentId, format);
 
                 // ---- 1. Render the template in its NATIVE shape ----
                 byte[] renderedNative;
@@ -84,35 +98,27 @@ public class DocumentEngineService {
                                                         "PDF and Designer templates are no longer accepted (PDF is derived).");
                 }
 
-                // ---- 2. Resolve + stamp the signature ----
-                // Priority: per-generation override > template version's pinned signature.
-                UUID signatureId = signatureOverride != null
-                                ? signatureOverride
-                                : resolveSignatureIdForDocument(doc, templateVersion);
-                if (signatureId != null) {
-                        Signature sig = signatureService.resolveForStamping(signatureId);
-                        if (sig == null) {
-                                log.warn("Signature {} was not found or is inactive — skipping.", signatureId);
+                // ---- 2. Stamp the resolved signature ----
+                if (sig != null) {
+                        UUID signatureId = sig.getId();
+                        FileDownloadResponse sigDownload = fileStorageService.downloadFile(sig.getStorageKey());
+                        if (sigDownload == null) {
+                                log.warn("Signature {} image (storage key '{}') could not be downloaded — skipping.",
+                                                signatureId, sig.getStorageKey());
                         } else {
-                                FileDownloadResponse sigDownload = fileStorageService.downloadFile(sig.getStorageKey());
-                                if (sigDownload == null) {
-                                        log.warn("Signature {} image (storage key '{}') could not be downloaded — skipping.",
-                                                        signatureId, sig.getStorageKey());
-                                } else {
-                                        byte[] sigImage = sigDownload.content();
-                                        try {
-                                                renderedNative = switch (sourceType) {
-                                                        case UPLOADED_EXCEL -> signatureStamper.stampExcel(renderedNative, sigImage);
-                                                        case UPLOADED_WORD -> signatureStamper.stampWord(renderedNative, sigImage);
-                                                        default -> renderedNative;
-                                                };
-                                                log.info("Stamped signature {} onto document {}", signatureId, documentId);
-                                        } catch (IOException e) {
-                                                throw new RuntimeException(
-                                                                "Failed to stamp signature " + signatureId + " onto document "
-                                                                                + documentId,
-                                                                e);
-                                        }
+                                byte[] sigImage = sigDownload.content();
+                                try {
+                                        renderedNative = switch (sourceType) {
+                                                case UPLOADED_EXCEL -> signatureStamper.stampExcel(renderedNative, sigImage);
+                                                case UPLOADED_WORD -> signatureStamper.stampWord(renderedNative, sigImage);
+                                                default -> renderedNative;
+                                        };
+                                        log.info("Stamped signature {} onto document {}", signatureId, documentId);
+                                } catch (IOException e) {
+                                        throw new RuntimeException(
+                                                        "Failed to stamp signature " + signatureId + " onto document "
+                                                                        + documentId,
+                                                        e);
                                 }
                         }
                 }
@@ -193,16 +199,53 @@ public class DocumentEngineService {
         }
 
         /**
+         * Rejects, as a permanent failure, a signature override or {@code _signatureId} that the
+         * requester does not own. Called by the worker before generation so the failure is final.
+         */
+        public void validateSignatureAccess(UUID documentId, UUID signatureOverride, String requester) {
+                GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
+                TemplateVersion templateVersion = doc.getTemplateVersion();
+                if (templateVersion == null) {
+                        return; // reported by validateBeforeGeneration
+                }
+                resolveSignatureForStamping(doc, templateVersion, signatureOverride, requester);
+        }
+
+        /**
          * Resolves which signature (if any) to stamp on this document.
          *
          * Priority:
-         *   1. Per-generation override, read from the document's runtimeValues
-         *      (key {@code "_signatureId"}), if present.
-         *   2. The template version's pinned signature.
-         *   3. Null — no signature stamped.
+         *   1. Per-generation override (message signatureId).
+         *   2. The document's runtimeValues {@code "_signatureId"}, if present and well-formed.
+         *   3. The template version's pinned signature (validated against the template author when pinned).
+         *   4. Null — no signature stamped.
+         *
+         * Cases 1 and 2 are user-supplied and must belong to {@code requester}; otherwise
+         * {@link IllegalArgumentException} is thrown (permanent failure, never silently skipped).
          */
-        private UUID resolveSignatureIdForDocument(GeneratedDocument doc,
-                        TemplateVersion templateVersion) {
+        private Signature resolveSignatureForStamping(GeneratedDocument doc, TemplateVersion templateVersion,
+                        UUID signatureOverride, String requester) {
+                UUID requested = signatureOverride != null ? signatureOverride : runtimeSignatureId(doc);
+                if (requested != null) {
+                        Signature owned = signatureService.resolveForStamping(requested, requester);
+                        if (owned == null) {
+                                throw new IllegalArgumentException(
+                                                "Signature not found or not owned by the requesting user: " + requested);
+                        }
+                        return owned;
+                }
+                if (templateVersion.getSignature() == null) {
+                        return null;
+                }
+                UUID pinnedId = templateVersion.getSignature().getId();
+                Signature pinned = signatureService.resolveForStamping(pinnedId);
+                if (pinned == null) {
+                        log.warn("Signature {} was not found or is inactive — skipping.", pinnedId);
+                }
+                return pinned;
+        }
+
+        private UUID runtimeSignatureId(GeneratedDocument doc) {
                 var rv = doc.getRuntimeValues();
                 if (rv != null) {
                         String raw = rv.get("_signatureId");
@@ -214,9 +257,7 @@ public class DocumentEngineService {
                                 }
                         }
                 }
-                return templateVersion.getSignature() != null
-                                ? templateVersion.getSignature().getId()
-                                : null;
+                return null;
         }
 
         // ---------- Helper Methods ----------

@@ -171,6 +171,16 @@ public class TemplateMappingService {
         byte[] fileBytes = fetchTempFile(tempKey);
         String originalExtension = getExtensionFromFileId(tempKey);
 
+        // A pinned signature must be the template author's own: rejected before anything is stored.
+        Signature resolvedSignature = null;
+        if (request.signatureId() != null) {
+            resolvedSignature = signatureService.resolveForStamping(request.signatureId(), currentUsername());
+            if (resolvedSignature == null) {
+                throw new IllegalArgumentException(
+                        "Signature not found, inactive or not owned by you: " + request.signatureId());
+            }
+        }
+
         // ---- 1. Archive the original file ----
         String originalFolder = ORIGINALS_FOLDER + "/" + request.documentTypeId();
         String originalFileName = UUID.randomUUID() + "_original" + originalExtension;
@@ -178,17 +188,8 @@ public class TemplateMappingService {
                 fileBytes, originalFileName, getMimeType(originalExtension), originalFolder);
 
         // ============================================================
-        // Resolve the signature (optional) + detect the anchor.
+        // Detect the anchor.
         // ============================================================
-        Signature resolvedSignature = null;
-        if (request.signatureId() != null) {
-            resolvedSignature = signatureService.resolveForStamping(request.signatureId());
-            if (resolvedSignature == null) {
-                throw new IllegalArgumentException(
-                        "Signature not found or inactive: " + request.signatureId());
-            }
-        }
-
         String signatureLocation = request.signatureLocation();
         if (signatureLocation == null || signatureLocation.isBlank()) {
             switch (type) {
@@ -390,6 +391,15 @@ public class TemplateMappingService {
             throw new IllegalArgumentException("Invalid fileId: it must come from this user's upload-and-analyze call.");
         }
         return fileId;
+    }
+
+    private static String currentUsername() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getName() == null || auth.getName().isBlank()
+                || "anonymousUser".equals(auth.getName())) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        return auth.getName();
     }
 
     /** Stable, key-safe identifier of the authenticated user (a hash, so usernames cannot collide or inject). */
