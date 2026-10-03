@@ -13,7 +13,7 @@ public record OrderRequest(
 
         @Size(max = 50) String orderNumber,
 
-        @NotNull UUID customerId,
+        @NotNull(groups = CustomerRequired.class) UUID customerId,
 
         @NotNull OrderType orderType,
 
@@ -24,4 +24,11 @@ public record OrderRequest(
         @Valid List<OrderItemRequest> items
 
 ) {
+
+    /**
+     * Validation group for the customer ID: required when creating an order for an existing customer and when
+     * updating, but not for the order part of "create order with a new customer", which has no customer yet.
+     */
+    public interface CustomerRequired {
+    }
 }
