@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +36,29 @@ public class DataFetcherService {
         @PersistenceContext
         private EntityManager entityManager;
 
+        /** Default for {@code app.document.max-selected-rows}. */
+        public static final int DEFAULT_MAX_SELECTED_ROWS = 5000;
+
+        /**
+         * Maximum number of selected rows (duplicates included) per table selection. Bounds the rows a single
+         * document can expand into, so one request cannot exhaust the worker's memory or CPU.
+         */
+        @Value("${app.document.max-selected-rows:5000}")
+        private int maxSelectedRows = DEFAULT_MAX_SELECTED_ROWS;
+
+        /**
+         * Rejects a selection with more rows than the configured maximum. Duplicated ids count, because each
+         * repeats its row in the output.
+         *
+         * @throws IllegalArgumentException (a client error) when over the limit
+         */
+        public void requireWithinRowLimit(int requestedRows, String tableName) {
+                if (requestedRows > maxSelectedRows) {
+                        throw new IllegalArgumentException("Too many rows selected for " + tableName + ": "
+                                        + requestedRows + " (maximum " + maxSelectedRows + ").");
+                }
+        }
+
         /**
          * Fetches data from the specified entity class based on row IDs and field
          * names.
@@ -53,6 +77,9 @@ public class DataFetcherService {
                 if (fieldNames == null || fieldNames.isEmpty()) {
                         return List.of();
                 }
+
+                // Backstop for persisted selections: bounded before any query or rendering work.
+                requireWithinRowLimit(rowIds.size(), entityClass.getSimpleName());
 
                 // Ids and field names are detail: not logged at INFO (row values are never logged).
                 log.debug("fetchData: entityClass={}, rowIds={}, fieldNames={}",

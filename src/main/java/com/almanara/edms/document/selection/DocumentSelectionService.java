@@ -87,8 +87,12 @@ public class DocumentSelectionService
     public List<DocumentSelection> saveSelectionsFromRequests(UUID documentId, List<SelectionRequest> requests) {
         GeneratedDocument doc = generatedDocumentRepository.findById(documentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
-        // Authorize every table before anything is deleted or saved.
-        requests.forEach(req -> validateTableName(req.tableName()));
+        // Authorize every table and bound every selection before anything is deleted or saved.
+        requests.forEach(req -> {
+            validateTableName(req.tableName());
+            dataFetcherService.requireWithinRowLimit(req.rowIds() == null ? 0 : req.rowIds().size(),
+                    req.tableName());
+        });
         repository.deleteByGeneratedDocumentId(documentId);
 
         List<DocumentSelection> selections = requests.stream().map(req -> {
@@ -167,6 +171,7 @@ public class DocumentSelectionService
             throw new IllegalArgumentException("Field names cannot be empty");
         }
         validateTableName(request.tableName());
+        dataFetcherService.requireWithinRowLimit(request.rowIds().size(), request.tableName());
 
         try {
             dataFetcherService.validateFieldNames(request.tableName(), request.fieldNames());

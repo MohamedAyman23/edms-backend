@@ -403,6 +403,10 @@ public class DocumentEngineService {
                         if (entityClass == null) {
                                 continue; // reported when the data is loaded
                         }
+                        // Persisted selections can predate the limit: reject them before any fetch or render work.
+                        dataFetcherService.requireWithinRowLimit(
+                                        selection.getRowIds() == null ? 0 : selection.getRowIds().size(),
+                                        selection.getTableName());
                         int missing = dataFetcherService.countMissingRows(entityClass, selection.getRowIds());
                         if (missing > 0) {
                                 throw new IllegalArgumentException("Selected rows are missing or inactive for table "

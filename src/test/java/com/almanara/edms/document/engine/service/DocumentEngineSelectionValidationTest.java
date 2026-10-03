@@ -67,6 +67,19 @@ class DocumentEngineSelectionValidationTest {
         }
     }
 
+    // E1: a persisted selection over the row limit fails validation (permanent) before any fetch or render work
+    @Test
+    void anOversizedPersistedSelectionIsRejectedBeforeAnyRowLookup() {
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("Too many rows selected for employees: 6000"))
+                .when(fetcher).requireWithinRowLimit(org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.eq("employees"));
+
+        assertThatThrownBy(() -> engine.validateBeforeGeneration(docId, "EXCEL"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Too many rows");
+
+        org.mockito.Mockito.verify(fetcher, org.mockito.Mockito.never()).countMissingRows(any(), any());
+    }
+
     @Test
     void missingOrInactiveRowsAreRejectedAsIllegalArgument() {
         when(fetcher.countMissingRows(Employee.class, List.of(rowId, rowId))).thenReturn(1);

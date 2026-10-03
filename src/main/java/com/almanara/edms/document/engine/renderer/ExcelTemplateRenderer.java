@@ -221,7 +221,14 @@ public class ExcelTemplateRenderer {
         if (rowCount == 1)
             return;
 
-        int extraRows = Math.multiplyExact(rowCount - 1, height);
+        // Never expand past the sheet's hard row limit (checked before any row is moved or copied).
+        long extraRowsLong = (long) (rowCount - 1) * height;
+        long maxRowIndex = sheet.getWorkbook().getSpreadsheetVersion().getLastRowIndex();
+        if (Math.max((long) sheet.getLastRowNum(), (long) endRow) + extraRowsLong > maxRowIndex) {
+            throw new IllegalArgumentException("Sheet '" + sheet.getSheetName() + "' would exceed the Excel limit of "
+                    + (maxRowIndex + 1) + " rows: " + rowCount + " records of " + height + " rows each.");
+        }
+        int extraRows = (int) extraRowsLong;
 
         List<CellRangeAddress> blockMerges = sheet.getMergedRegions().stream()
                 .filter(merge -> merge.getFirstRow() >= startRow && merge.getLastRow() <= endRow)
