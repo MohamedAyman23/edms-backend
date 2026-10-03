@@ -299,6 +299,15 @@ public class ExcelTemplateRenderer {
                         targetCell = sheet.getRow(anchor.getRow()).createCell(anchor.getColumn());
                     }
 
+                    // A sole {{table.field}} token is filled from the typed value: a real Number becomes a
+                    // numeric cell, text (identifiers, codes, phone numbers...) is never parsed into a number.
+                    if (SOLE_TOKEN_PATTERN.matcher(original.trim()).matches()) {
+                        Object typed = resolveSoleTokenValue(original.trim(), sheet.getSheetName(), row.getRowNum(),
+                                context, tables, blocks);
+                        setSoleTokenValue(targetCell, original, typed, wrapStyleCache);
+                        continue;
+                    }
+
                     String replaced = replaceTokens(original, sheet.getSheetName(), row.getRowNum(),
                             context, tables, blocks);
 
@@ -314,17 +323,47 @@ public class ExcelTemplateRenderer {
         }
     }
 
-    private void setSmartValue(Cell cell, String original, String value, Map<Integer, CellStyle> wrapStyleCache) {
-        if (SOLE_TOKEN_PATTERN.matcher(original.trim()).matches()) {
-            try {
-                if (value != null && !value.isBlank()) {
-                    cell.setCellValue(Double.parseDouble(value.trim()));
-                    return;
-                }
-            } catch (NumberFormatException ignored) {
-            }
+    /**
+     * Writes the typed value of a sole {@code {{table.field}}} token. Only a real {@link Number} whose value a
+     * double holds exactly becomes a numeric cell; everything else is written as text, unchanged.
+     */
+    private void setSoleTokenValue(Cell cell, String original, Object value,
+            Map<Integer, CellStyle> wrapStyleCache) {
+        if (value instanceof Number number && isExactDouble(number)) {
+            cell.setCellValue(number.doubleValue());
+            return;
         }
+        String text = value == null ? ""
+                : (value instanceof java.math.BigDecimal decimal ? decimal.toPlainString() : String.valueOf(value));
+        setSmartValue(cell, original, text, wrapStyleCache);
+    }
 
+    /** True when the number can be stored in an Excel (double) cell without losing digits or becoming NaN/Infinity. */
+    private static boolean isExactDouble(Number number) {
+        if (number instanceof Double || number instanceof Float) {
+            return Double.isFinite(number.doubleValue());
+        }
+        java.math.BigDecimal decimal = number instanceof java.math.BigDecimal exact
+                ? exact
+                : new java.math.BigDecimal(number.toString());
+        return decimal.precision() <= 15;
+    }
+
+    private Object resolveSoleTokenValue(String token, String sheetName, int rowIndex, DocumentContext context,
+            Map<String, TableData> tables, List<RenderedBlock> blocks) {
+        Matcher matcher = TOKEN_PATTERN.matcher(token);
+        if (!matcher.find()) {
+            return "";
+        }
+        String namespace = matcher.group(1);
+        String field = matcher.group(2);
+        if ("document".equalsIgnoreCase(namespace)) {
+            return resolveDocumentField(field, context);
+        }
+        return resolveTableFieldValue(namespace, field, sheetName, rowIndex, tables, blocks);
+    }
+
+    private void setSmartValue(Cell cell, String original, String value, Map<Integer, CellStyle> wrapStyleCache) {
         if (value != null && value.contains("\n") && !cell.getCellStyle().getWrapText()) {
             int originalStyleIndex = cell.getCellStyle().getIndex();
             CellStyle wrapped = wrapStyleCache.computeIfAbsent(originalStyleIndex, idx -> {
@@ -469,11 +508,20 @@ public class ExcelTemplateRenderer {
             String sheetName, int rowIndex,
             Map<String, TableData> tables,
             List<RenderedBlock> blocks) {
+        Object value = resolveTableFieldValue(tableName, fieldName, sheetName, rowIndex, tables, blocks);
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    /** The raw (typed) value of a table field for the record at the given row, or null when there is none. */
+    private Object resolveTableFieldValue(String tableName, String fieldName,
+            String sheetName, int rowIndex,
+            Map<String, TableData> tables,
+            List<RenderedBlock> blocks) {
 
         TableData table = tables.get(normalize(tableName));
         if (table == null || table.rows() == null || table.rows().isEmpty()) {
             log.warn("Table not found or empty: {}", tableName);
-            return "";
+            return null;
         }
 
         // Block coordinates are already post-expansion; each record occupies
@@ -493,11 +541,10 @@ public class ExcelTemplateRenderer {
 
         if (dataRowIndex >= table.rows().size()) {
             log.warn("Data row index {} exceeds rows.size() {}", dataRowIndex, table.rows().size());
-            return "";
+            return null;
         }
 
-        Object value = table.rows().get(dataRowIndex).get(fieldName);
-        return value == null ? "" : String.valueOf(value);
+        return table.rows().get(dataRowIndex).get(fieldName);
     }
 
     /*
