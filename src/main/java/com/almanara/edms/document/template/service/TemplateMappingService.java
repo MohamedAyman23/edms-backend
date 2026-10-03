@@ -3,11 +3,18 @@ package com.almanara.edms.document.template.service;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
@@ -24,6 +31,9 @@ import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -82,6 +92,9 @@ public class TemplateMappingService {
     private final ExcelTemplateMetadataService metadataService;
 
     private static final String TEMP_ANALYSIS_FOLDER = "templates/_tmp-analysis";
+    /** The only extensions a temp analysis file may have; also decides the original/working file extension. */
+    private static final Set<String> TEMP_EXTENSIONS = Set.of(".xlsx", ".xlsm", ".xltx", ".xltm", ".docx");
+    private static final String UUID_REGEX = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final String ORIGINALS_FOLDER = "templates/originals";
     private static final int GRID_PADDING_ROWS = 5;
     private static final int GRID_PADDING_COLS = 3;
@@ -153,8 +166,10 @@ public class TemplateMappingService {
             throw new IllegalArgumentException("Unsupported type: " + type);
         }
 
-        byte[] fileBytes = fetchTempFile(request.fileId());
-        String originalExtension = getExtensionFromFileId(request.fileId());
+        // Before ANY storage call: fileId is client input and must be this user's own temp analysis file.
+        String tempKey = requireOwnTempKey(request.fileId());
+        byte[] fileBytes = fetchTempFile(tempKey);
+        String originalExtension = getExtensionFromFileId(tempKey);
 
         // ---- 1. Archive the original file ----
         String originalFolder = ORIGINALS_FOLDER + "/" + request.documentTypeId();
@@ -246,8 +261,8 @@ public class TemplateMappingService {
 
         TemplateVersion savedVersion = versionRepository.save(version);
 
-        // ---- 6. Clean up temp file ----
-        deleteTempFile(request.fileId());
+        // ---- 6. Clean up temp file (only the validated key, only after the template was created) ----
+        deleteTempFile(tempKey);
 
         return new CreateFromMappingResponse(versionMapper.toResponse(savedVersion), validation);
     }
@@ -334,25 +349,63 @@ public class TemplateMappingService {
         return infos;
     }
 
+    /**
+     * Stores the uploaded file under {@code templates/_tmp-analysis/<user-segment>/<uuid><ext>}. The key is built
+     * here from the authenticated user and a whitelisted extension only; the client's file name never reaches it.
+     */
     private String storeTempFile(byte[] bytes, String type, String originalFilename) {
-        String extension = ".xlsx";
-        if (originalFilename != null && originalFilename.contains(".")) {
-            int dot = originalFilename.lastIndexOf('.');
-            if (dot >= 0 && dot < originalFilename.length() - 1) {
-                extension = originalFilename.substring(dot);
+        String extension = ".docx";
+        if ("EXCEL".equals(type)) {
+            extension = tempExcelExtensionOf(originalFilename);
+        }
+        String storageKey = TEMP_ANALYSIS_FOLDER + "/" + currentUserSegment() + "/" + UUID.randomUUID() + extension;
+        fileStorageService.uploadFileWithKey(bytes, storageKey, getMimeType(extension));
+        return storageKey;
+    }
+
+    /** Whitelisted Excel extension of a client file name (case-insensitive), defaulting to .xlsx. */
+    private static String tempExcelExtensionOf(String originalFilename) {
+        if (originalFilename != null) {
+            int separator = Math.max(originalFilename.lastIndexOf('/'), originalFilename.lastIndexOf('\\'));
+            String name = originalFilename.substring(separator + 1);
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0) {
+                String extension = name.substring(dot).toLowerCase(Locale.ROOT);
+                if (TEMP_EXTENSIONS.contains(extension) && !".docx".equals(extension)) {
+                    return extension;
+                }
             }
         }
-        if (!"EXCEL".equals(type)) {
-            extension = switch (type) {
-                case "WORD" -> ".docx";
-                default -> ".xlsx";
-            };
+        return ".xlsx";
+    }
+
+    /**
+     * Accepts only {@code templates/_tmp-analysis/<current-user-segment>/<uuid><whitelisted-ext>}. Throws before
+     * any storage call for anything else (other prefixes, traversal, another user's file, bad extension).
+     */
+    private String requireOwnTempKey(String fileId) {
+        Pattern allowed = Pattern.compile(Pattern.quote(TEMP_ANALYSIS_FOLDER + "/" + currentUserSegment() + "/")
+                + UUID_REGEX + "\\.(xlsx|xlsm|xltx|xltm|docx)");
+        if (fileId == null || !allowed.matcher(fileId).matches()) {
+            throw new IllegalArgumentException("Invalid fileId: it must come from this user's upload-and-analyze call.");
         }
-        String mimeType = getMimeType(extension);
-        String fileName = UUID.randomUUID() + extension;
-        FileUploadResponse upload = fileStorageService.uploadFile(
-                bytes, fileName, mimeType, TEMP_ANALYSIS_FOLDER);
-        return upload.storageKey();
+        return fileId;
+    }
+
+    /** Stable, key-safe identifier of the authenticated user (a hash, so usernames cannot collide or inject). */
+    private static String currentUserSegment() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getName() == null || auth.getName().isBlank()
+                || "anonymousUser".equals(auth.getName())) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(auth.getName().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private byte[] fetchTempFile(String fileId) {
