@@ -97,8 +97,17 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
 
         Template existing = getOrThrow(id);
 
-        if (!existing.getDocumentType().getId().equals(request.documentTypeId()) ||
-                !existing.getFormat().equals(request.format())) {
+        boolean identityChanged = !existing.getDocumentType().getId().equals(request.documentTypeId())
+                || !existing.getFormat().equals(request.format());
+
+        // A template's document type and format are fixed once it has any version (its files, mappings and
+        // storage keys belong to that identity); only name changes are allowed from then on.
+        if (identityChanged && versionRepository.existsByTemplateId(id)) {
+            throw new IllegalStateException(
+                    "Cannot change the document type or format of a template that already has versions.");
+        }
+
+        if (identityChanged) {
             if (repository.existsByDocumentTypeIdAndFormat(request.documentTypeId(), request.format())) {
                 throw new DuplicateResourceException("A template for this document type and format already exists.");
             }
