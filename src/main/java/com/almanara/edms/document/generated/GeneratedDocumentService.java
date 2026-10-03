@@ -126,10 +126,37 @@ public class GeneratedDocumentService
                             ". Issued documents can only be archived.");
                 }
             }
+            case FAILED -> {
+                if (target != GeneratedDocument.DocumentStatus.DRAFT &&
+                        target != GeneratedDocument.DocumentStatus.CANCELLED) {
+                    throw new InvalidStateTransitionException("Invalid transition from FAILED: " + target);
+                }
+            }
             case CANCELLED -> throw new InvalidStateTransitionException("Cannot transition from CANCELLED state.");
             case ARCHIVED -> throw new InvalidStateTransitionException("Cannot transition from ARCHIVED state.");
             default -> throw new InvalidStateTransitionException("Unknown status: " + current);
         }
+    }
+
+    /**
+     * Transition rules for the client status endpoint. The generation states (PROCESSING, COMPLETED, FAILED)
+     * belong to the generation pipeline, and a document cannot enter the approval workflow without a
+     * generated file. The worker uses {@link #updateStatus} and the shared transition table instead.
+     */
+    private void validateClientTransition(GeneratedDocument doc, GeneratedDocument.DocumentStatus target) {
+        switch (target) {
+            case PROCESSING, COMPLETED, FAILED -> throw new InvalidStateTransitionException(
+                    "Status " + target + " is set by the system and cannot be requested.");
+            case PENDING_APPROVAL, APPROVED, ISSUED -> {
+                if (doc.getFileSize() == null) {
+                    throw new IllegalStateException("Document has not been generated yet: " + doc.getId());
+                }
+            }
+            default -> {
+                // DRAFT, CANCELLED, ARCHIVED: no extra client rule
+            }
+        }
+        validateStatusTransition(doc.getStatus(), target);
     }
 
     @Override
@@ -206,9 +233,8 @@ public class GeneratedDocumentService
 
         GeneratedDocument existing = getOrThrow(id);
 
-        if (existing.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
-                existing.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED ||
-                existing.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
+        // Only DRAFT documents are editable; anything else is already generated, in flight, or in the workflow.
+        if (existing.getStatus() != GeneratedDocument.DocumentStatus.DRAFT) {
             throw new IllegalStateException("Cannot update document with status: " + existing.getStatus());
         }
 
@@ -252,7 +278,7 @@ public class GeneratedDocumentService
             throw new IllegalArgumentException("Invalid status: " + newStatus);
         }
 
-        validateStatusTransition(oldStatus, targetStatus);
+        validateClientTransition(doc, targetStatus);
         doc.setStatus(targetStatus);
         GeneratedDocument saved = repository.save(doc);
 

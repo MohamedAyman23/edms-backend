@@ -64,6 +64,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "fileSize", ignore = true)
     @Mapping(target = "mimeType", ignore = true)
     @Mapping(target = "userStatus", ignore = true) // ignore userStatus when updating entity from request
+    @Mapping(target = "documentNumber", ignore = true) // allocated by the numbering service; immutable
     // ===== CHANGED: Removed "ignore = true" so MapStruct maps it =====
     @Mapping(target = "runtimeValues", source = "runtimeValues")
     void updateEntityFromRequest(GeneratedDocumentRequest request, @MappingTarget GeneratedDocument entity);
