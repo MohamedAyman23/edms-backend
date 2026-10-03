@@ -171,12 +171,10 @@ public class GeneratedDocumentService
         doc.setTemplateVersion(templateVersion);   // critical
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
 
-        if (request.fileName() == null || request.fileName().isBlank()) {
-            doc.setFileName(documentNumber + (format.equals("PDF") ? ".pdf" : ".xlsx"));
-        }
-        if (request.storageKey() == null || request.storageKey().isBlank()) {
-            doc.setStorageKey("documents/pending/" + documentNumber + (format.equals("PDF") ? ".pdf" : ".xlsx"));
-        }
+        // File metadata is server-owned: never taken from the request.
+        String extension = format.equals("PDF") ? ".pdf" : ".xlsx";
+        doc.setFileName(documentNumber + extension);
+        doc.setStorageKey("documents/pending/" + documentNumber + extension);
 
         // Save and force immediate flush to persist the foreign key
         GeneratedDocument saved = repository.save(doc);

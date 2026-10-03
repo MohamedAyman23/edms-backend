@@ -11,6 +11,7 @@ import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.file.service.FileStorageService;
 
@@ -49,7 +50,8 @@ public class DocumentGenerationConsumer {
         }
 
         if (doc.getStatus() == GeneratedDocument.DocumentStatus.PROCESSING
-                && doc.getStorageKey() != null
+                && doc.getFileSize() != null
+                && GeneratedDocumentStorageKeys.isGenerated(doc.getStorageKey())
                 && fileStorageService.fileExists(doc.getStorageKey())) {
             log.warn("Document {} is PROCESSING but file exists in R2. Fixing DB.", docId);
             generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.COMPLETED, "system");

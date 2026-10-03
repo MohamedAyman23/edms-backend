@@ -1,6 +1,9 @@
 package com.almanara.edms.document.engine.messaging;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -18,8 +21,9 @@ class DocumentGenerationConsumerTest {
 
     private final DocumentEngineService engine = mock(DocumentEngineService.class);
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
+    private final FileStorageService storage = mock(FileStorageService.class);
     private final DocumentGenerationConsumer consumer =
-            new DocumentGenerationConsumer(engine, documents, mock(FileStorageService.class));
+            new DocumentGenerationConsumer(engine, documents, storage);
 
     private final UUID docId = UUID.randomUUID();
     private final UUID signatureId = UUID.randomUUID();
@@ -44,10 +48,49 @@ class DocumentGenerationConsumerTest {
         verify(engine).generateDocument(docId, "WORD", null);
     }
 
-    private void givenProcessingDocument() {
+    // C2: the existing-file shortcut only trusts server-generated keys with recorded file metadata
+    @Test
+    void doesNotShortcutForNonGeneratedKey() {
+        GeneratedDocument doc = givenProcessingDocument();
+        doc.setStorageKey("templates/originals/secret.xlsx");
+        doc.setFileSize(10L);
+
+        consumer.process(message("EXCEL", false, null));
+
+        verify(storage, never()).fileExists(anyString());
+        verify(documents, never()).updateStatus(any(), any(), any());
+        verify(engine).generateDocument(docId, "EXCEL", null);
+    }
+
+    @Test
+    void doesNotShortcutWithoutFileSize() {
+        GeneratedDocument doc = givenProcessingDocument();
+        doc.setStorageKey("generated/pdf/Invoice_INV-1.pdf");
+
+        consumer.process(message("EXCEL", false, null));
+
+        verify(documents, never()).updateStatus(any(), any(), any());
+        verify(engine).generateDocument(docId, "EXCEL", null);
+    }
+
+    @Test
+    void keepsShortcutForExistingGeneratedFile() {
+        GeneratedDocument doc = givenProcessingDocument();
+        doc.setStorageKey("generated/pdf/Invoice_INV-1.pdf");
+        doc.setFileSize(10L);
+        when(storage.fileExists("generated/pdf/Invoice_INV-1.pdf")).thenReturn(true);
+
+        consumer.process(message("PDF", false, null));
+
+        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.COMPLETED, "system");
+        verify(engine, never()).generateDocument(any(), anyString(), any());
+    }
+
+    private GeneratedDocument givenProcessingDocument() {
         GeneratedDocument doc = new GeneratedDocument();
         doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);
         when(documents.getEntityOrThrow(docId)).thenReturn(doc);
+        return doc;
     }
 
     private DocumentGenerationMessage message(String format, boolean wantsPdf, UUID signature) {

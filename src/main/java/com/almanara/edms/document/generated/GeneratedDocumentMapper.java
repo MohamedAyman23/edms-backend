@@ -37,6 +37,10 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "generationError", ignore = true)
     // ===== Removed "ignore = true" so MapStruct maps it =====
     @Mapping(target = "runtimeValues", source = "runtimeValues")
+    @Mapping(target = "fileName", ignore = true)
+    @Mapping(target = "storageKey", ignore = true)
+    @Mapping(target = "fileSize", ignore = true)
+    @Mapping(target = "mimeType", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
     GeneratedDocument toEntity(GeneratedDocumentRequest request);
 
@@ -55,6 +59,10 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "generationStatus", ignore = true)
     @Mapping(target = "generationAttempts", ignore = true)
     @Mapping(target = "generationError", ignore = true)
+    @Mapping(target = "fileName", ignore = true)
+    @Mapping(target = "storageKey", ignore = true)
+    @Mapping(target = "fileSize", ignore = true)
+    @Mapping(target = "mimeType", ignore = true)
     @Mapping(target = "userStatus", ignore = true) // ignore userStatus when updating entity from request
     // ===== CHANGED: Removed "ignore = true" so MapStruct maps it =====
     @Mapping(target = "runtimeValues", source = "runtimeValues")

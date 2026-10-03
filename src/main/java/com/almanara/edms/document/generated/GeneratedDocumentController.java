@@ -82,7 +82,7 @@ public class GeneratedDocumentController
     public ResponseEntity<Resource> download(@PathVariable UUID id) {
         GeneratedDocumentResponse docResponse = service().findById(id);
         requireFileGenerated(docResponse);
-        FileDownloadResponse file = fileStorageService.downloadFile(docResponse.storageKey());
+        FileDownloadResponse file = fileStorageService.downloadFile(GeneratedDocumentStorageKeys.require(docResponse.storageKey()));
         ByteArrayResource resource = new ByteArrayResource(file.content());
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + file.fileName() + "\"")
@@ -98,7 +98,7 @@ public class GeneratedDocumentController
             @RequestParam(defaultValue = "300") long expirySeconds) {
         GeneratedDocumentResponse docResponse = service().findById(id);
         requireFileGenerated(docResponse);
-        String url = fileStorageService.generatePresignedUrl(docResponse.storageKey(),
+        String url = fileStorageService.generatePresignedUrl(GeneratedDocumentStorageKeys.require(docResponse.storageKey()),
                 Duration.ofSeconds(expirySeconds));
         return ResponseEntity.ok(url);
     }

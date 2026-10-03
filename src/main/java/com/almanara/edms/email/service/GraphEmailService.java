@@ -1,6 +1,7 @@
 package com.almanara.edms.email.service;
 
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
+import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.entity.EmailTemplate;
@@ -86,7 +87,7 @@ public class GraphEmailService {
                     GeneratedDocument doc = generatedDocumentRepository.findById(request.documentId())
                             .orElseThrow(() -> new RuntimeException("Document not found: " + request.documentId()));
 
-                    FileDownloadResponse file = fileStorageService.downloadFile(doc.getStorageKey());
+                    FileDownloadResponse file = fileStorageService.downloadFile(GeneratedDocumentStorageKeys.require(doc.getStorageKey()));
 
                     String mimeType = (request.format() != null && "EXCEL".equalsIgnoreCase(request.format()))
                             ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
