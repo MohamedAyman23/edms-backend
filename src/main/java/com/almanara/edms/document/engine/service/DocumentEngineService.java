@@ -12,6 +12,7 @@ import com.almanara.edms.document.engine.dto.RenderedDocument;
 import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
 import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
@@ -82,6 +83,8 @@ public class DocumentEngineService {
                                         "No template version associated with document " + documentId);
                 }
                 TemplateVersion.SourceType sourceType = templateVersion.getSourceType();
+                // The file this generation replaces (a requeued document keeps its previous storage reference).
+                String previousStorageKey = doc.getStorageKey();
 
                 // Never read a template object whose key is not a server-generated template key.
                 TemplateStorageKeys.require(templateVersion.getStorageKey());
@@ -198,9 +201,31 @@ public class DocumentEngineService {
                 GeneratedDocumentResponse response = transactionService.persistGeneratedFile(
                                 documentId, uploadResponse, mimeType);
 
+                // Only now, with the new file stored and persisted, is the replaced object safe to remove.
+                deleteReplacedFile(previousStorageKey, uploadResponse.storageKey(), documentId);
+
                 log.info("Document generated successfully: {} (version: {}) -> stored as {}",
                                 response.documentNumber(), response.documentVersion(), customKey);
                 return response;
+        }
+
+        /**
+         * Deletes the object a successful generation replaced. Best-effort (the document is already COMPLETED),
+         * and only for a real generated file ({@code generated/...}) other than the new one: never the
+         * placeholder of a first generation, the new key itself, or anything outside the generated area.
+         */
+        private void deleteReplacedFile(String previousKey, String newKey, UUID documentId) {
+                if (previousKey == null || previousKey.equals(newKey)
+                                || !GeneratedDocumentStorageKeys.isGenerated(previousKey)) {
+                        return;
+                }
+                try {
+                        fileStorageService.deleteFile(previousKey);
+                        log.info("Deleted replaced file of document {}: {}", documentId, previousKey);
+                } catch (Exception e) {
+                        log.warn("Could not delete replaced file of document {} ({}): {}", documentId, previousKey,
+                                        e.getMessage());
+                }
         }
 
         /**
