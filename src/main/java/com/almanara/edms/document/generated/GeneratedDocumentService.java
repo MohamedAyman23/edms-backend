@@ -264,34 +264,121 @@ public class GeneratedDocumentService
         return mapper.toResponse(saved);
     }
 
+    // ==================== Regeneration (upload-and-replace) validation ====================
+
+    private static final Set<GeneratedDocument.DocumentStatus> REGENERATABLE_STATUSES = java.util.EnumSet.of(
+            GeneratedDocument.DocumentStatus.DRAFT,
+            GeneratedDocument.DocumentStatus.COMPLETED,
+            GeneratedDocument.DocumentStatus.FAILED);
+
+    private static final byte[] PDF_MAGIC = { '%', 'P', 'D', 'F' };
+    private static final byte[] ZIP_MAGIC = { 'P', 'K', 3, 4 };
+    private static final byte[] OLE_MAGIC = { (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1,
+            0x1A, (byte) 0xE1 };
+
+    /** The only formats a document file can be replaced with; folder and canonical mime are derived from it. */
+    private enum RegenerationFormat {
+        PDF("pdf", "pdf", "application/pdf", PDF_MAGIC),
+        XLSX("xlsx", "excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ZIP_MAGIC),
+        XLSM("xlsm", "excel", "application/vnd.ms-excel.sheet.macroEnabled.12", ZIP_MAGIC),
+        XLS("xls", "excel", "application/vnd.ms-excel", OLE_MAGIC),
+        DOCX("docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ZIP_MAGIC);
+
+        final String extension;
+        final String folder;
+        final String mimeType;
+        final byte[] magic;
+
+        RegenerationFormat(String extension, String folder, String mimeType, byte[] magic) {
+            this.extension = extension;
+            this.folder = folder;
+            this.mimeType = mimeType;
+            this.magic = magic;
+        }
+    }
+
+    private static RegenerationFormat validateRegenerationFile(byte[] content, String clientFileName,
+            String claimedMimeType) {
+        if (content == null || content.length == 0) {
+            throw new IllegalArgumentException("File content cannot be empty");
+        }
+        String extension = "";
+        if (clientFileName != null) {
+            int dot = clientFileName.lastIndexOf('.');
+            if (dot >= 0) {
+                extension = clientFileName.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            }
+        }
+        RegenerationFormat format = null;
+        for (RegenerationFormat candidate : RegenerationFormat.values()) {
+            if (candidate.extension.equals(extension)) {
+                format = candidate;
+            }
+        }
+        if (format == null) {
+            throw new IllegalArgumentException("Unsupported file type. Allowed: PDF, XLSX, XLSM, XLS, DOCX.");
+        }
+        if (claimedMimeType == null || !format.mimeType.equalsIgnoreCase(claimedMimeType.trim())) {
+            throw new IllegalArgumentException("The file extension does not match its content type.");
+        }
+        if (!startsWith(content, format.magic)) {
+            throw new IllegalArgumentException("The file content does not match its type.");
+        }
+        return format;
+    }
+
+    private static boolean startsWith(byte[] content, byte[] magic) {
+        if (content.length < magic.length) {
+            return false;
+        }
+        for (int i = 0; i < magic.length; i++) {
+            if (content[i] != magic[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Keeps only [A-Za-z0-9_-], replacing everything else with '_' and bounding the length. */
+    private static String sanitizeComponent(String value, String fallback, int maxLength) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        String cleaned = value.replaceAll("[^A-Za-z0-9_-]", "_");
+        return cleaned.length() > maxLength ? cleaned.substring(0, maxLength) : cleaned;
+    }
+
     @Transactional
     public GeneratedDocumentResponse regenerate(UUID id, byte[] newFileContent, String newFileName, String mimeType) {
         log.debug("Regenerating document: {}", id);
         GeneratedDocument doc = getOrThrow(id);
 
-        if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
-                doc.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED ||
-                doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED) {
+        // Only DRAFT / COMPLETED / FAILED documents can have their file replaced; checked before any upload.
+        if (!REGENERATABLE_STATUSES.contains(doc.getStatus())) {
             throw new IllegalStateException("Cannot regenerate document with status: " + doc.getStatus());
         }
+
+        // Validate the upload locally (extension, claimed content type and real content) before any storage call.
+        RegenerationFormat format = validateRegenerationFile(newFileContent, newFileName, mimeType);
 
         String oldVersion = doc.getDocumentVersion();
         String oldFileName = doc.getFileName();
 
-        // Determine format folder from mimeType
-        String formatFolder = "application/pdf".equalsIgnoreCase(mimeType) ? "pdf" : "excel";
-        String pathPrefix = "generated/" + formatFolder + "/" + doc.getDocumentType().getCode().toLowerCase();
+        // The stored name and folder are built server-side: nothing from the client filename reaches them.
+        String serverFileName = sanitizeComponent(doc.getDocumentNumber(), "document", 100) + "." + format.extension;
+        String pathPrefix = "generated/" + format.folder + "/"
+                + sanitizeComponent(doc.getDocumentType().getCode().toLowerCase(), "doc", 50);
 
         FileUploadResponse uploadResponse = fileStorageService.uploadFile(
                 newFileContent,
-                newFileName != null ? newFileName : doc.getFileName(),
-                mimeType,
+                serverFileName,
+                format.mimeType,
                 pathPrefix);
 
-        doc.setFileName(uploadResponse.fileName());
+        doc.setFileName(serverFileName);
         doc.setStorageKey(uploadResponse.storageKey());
         doc.setFileSize(uploadResponse.size());
-        doc.setMimeType(mimeType);
+        doc.setMimeType(format.mimeType);
         doc.bumpMinorVersion();
 
         GeneratedDocument saved = repository.save(doc);
