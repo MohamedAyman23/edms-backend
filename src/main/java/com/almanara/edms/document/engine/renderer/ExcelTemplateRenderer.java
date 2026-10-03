@@ -1,6 +1,8 @@
 package com.almanara.edms.document.engine.renderer;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -299,6 +301,14 @@ public class ExcelTemplateRenderer {
                         targetCell = sheet.getRow(anchor.getRow()).createCell(anchor.getColumn());
                     }
 
+                    // A cell that is exactly one {{sum:table.field}} token becomes a numeric total.
+                    Matcher soleSum = SUM_TOKEN_PATTERN.matcher(original.trim());
+                    if (soleSum.matches()) {
+                        setSoleTokenValue(targetCell, original, sumOfField(soleSum.group(1), soleSum.group(2), tables),
+                                wrapStyleCache);
+                        continue;
+                    }
+
                     // A sole {{table.field}} token is filled from the typed value: a real Number becomes a
                     // numeric cell, text (identifiers, codes, phone numbers...) is never parsed into a number.
                     if (SOLE_TOKEN_PATTERN.matcher(original.trim()).matches()) {
@@ -393,35 +403,8 @@ public class ExcelTemplateRenderer {
         Matcher sumMatcher = SUM_TOKEN_PATTERN.matcher(text);
         StringBuffer sb = new StringBuffer();
         while (sumMatcher.find()) {
-            String tableName = sumMatcher.group(1);
-            String fieldName = sumMatcher.group(2);
-            TableData table = tables.get(normalize(tableName));
-            double sum = 0.0;
-
-            log.debug("SUM token: table={}, field={}", tableName, fieldName);
-            if (table != null && table.rows() != null) {
-                for (Map<String, Object> row : table.rows()) {
-                    Object value = row.get(fieldName);
-                    switch (value) {
-                        case null -> {
-                        }
-                        case Number n -> sum += n.doubleValue();
-                        case String s -> {
-                            try {
-                                sum += Double.parseDouble(s);
-                            } catch (NumberFormatException ignored) {
-                            }
-                        }
-                        default -> {
-                        }
-                    }
-                }
-            } else {
-                log.debug("Table or rows is null for table: {}", tableName);
-            }
-            log.debug("SUM result: {}", sum);
-
-            String replacement = String.valueOf(sum);
+            BigDecimal sum = sumOfField(sumMatcher.group(1), sumMatcher.group(2), tables);
+            String replacement = sum.toPlainString();
             sumMatcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
         }
         sumMatcher.appendTail(sb);
@@ -492,6 +475,62 @@ public class ExcelTemplateRenderer {
         text = sb.toString();
 
         return text;
+    }
+
+    /**
+     * Exact total of a field over every row of the table. Numbers are added as decimals (never through a
+     * binary double), numeric strings are parsed as decimals, and null, missing, non-numeric and non-finite
+     * values are ignored.
+     */
+    private BigDecimal sumOfField(String tableName, String fieldName, Map<String, TableData> tables) {
+        TableData table = tables.get(normalize(tableName));
+        BigDecimal sum = BigDecimal.ZERO;
+        log.debug("SUM token: table={}, field={}", tableName, fieldName);
+        if (table == null || table.rows() == null) {
+            log.debug("Table or rows is null for table: {}", tableName);
+            return sum;
+        }
+        for (Map<String, Object> row : table.rows()) {
+            BigDecimal value = toDecimal(row.get(fieldName));
+            if (value != null) {
+                sum = sum.add(value);
+            }
+        }
+        log.debug("SUM result: {}", sum);
+        return sum;
+    }
+
+    private static BigDecimal toDecimal(Object value) {
+        switch (value) {
+            case null -> {
+                return null;
+            }
+            case BigDecimal decimal -> {
+                return decimal;
+            }
+            case BigInteger integer -> {
+                return new BigDecimal(integer);
+            }
+            case Double d -> {
+                return Double.isFinite(d) ? BigDecimal.valueOf(d) : null; // decimal text of the double, not its bits
+            }
+            case Float f -> {
+                return Float.isFinite(f) ? new BigDecimal(f.toString()) : null;
+            }
+            case Number n -> {
+                return BigDecimal.valueOf(n.longValue()); // Long, Integer, Short, Byte
+            }
+            case String text -> {
+                try {
+                    return new BigDecimal(text.trim());
+                } catch (NumberFormatException ignored) {
+                    return null;
+                }
+            }
+            default -> {
+                return null;
+            }
+        }
     }
 
     private String resolveDocumentField(String field, DocumentContext context) {
