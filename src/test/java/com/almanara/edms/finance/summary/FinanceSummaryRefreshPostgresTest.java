@@ -44,7 +44,7 @@ import com.almanara.edms.finance.summary.mapper.FinanceSummaryMapper;
 import com.almanara.edms.finance.summary.mapper.FinanceSummaryMapperImpl;
 import com.almanara.edms.finance.summary.repository.FinanceSummaryRepository;
 import com.almanara.edms.finance.summary.service.FinanceSummaryService;
-import com.almanara.edms.order.service.OrderMoneyRecordProbe;
+import com.almanara.edms.finance.settings.service.FinanceMoneyRecordProbes;
 
 /**
  * B6 against a real PostgreSQL: recording a NEW financial document refreshes finance_summary after commit.
@@ -66,7 +66,7 @@ class FinanceSummaryRefreshPostgresTest {
     @EnableJpaRepositories(basePackages = "com.almanara.edms")
     @Import({ JpaAuditingConfig.class, FinancialDocumentService.class, FinancialDocumentMapperImpl.class,
             FinanceSettingsService.class, FinanceSettingsMapperImpl.class, FinanceSummaryMapperImpl.class,
-            OrderMoneyRecordProbe.class })
+            FinanceMoneyRecordProbes.class })
     static class TestConfig {
 
         @Bean
