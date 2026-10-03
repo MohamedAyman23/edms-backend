@@ -125,6 +125,12 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
             throw new DuplicateResourceException("A template for this document type and format already exists.");
         }
 
+        // Validate a client-supplied storageKey before anything is persisted.
+        if (request.sourceType() == TemplateVersion.SourceType.UPLOADED_EXCEL
+                && request.storageKey() != null && !request.storageKey().isBlank()) {
+            TemplateStorageKeys.requireFor(request.storageKey(), documentType.getId());
+        }
+
         Template template = new Template();
         template.setDocumentType(documentType);
         template.setName(request.name());

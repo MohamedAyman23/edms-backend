@@ -72,6 +72,11 @@ public class TemplateVersionService {
             validateDefinitionFields(request.definition());
         }
 
+        // A client-supplied storageKey must be a server-generated key of this template's document type.
+        if (request.storageKey() != null && !request.storageKey().isBlank()) {
+            TemplateStorageKeys.requireFor(request.storageKey(), template.getDocumentType().getId());
+        }
+
         int nextVersion = versionRepository.findMaxVersionNumber(templateId).orElse(0) + 1;
 
         TemplateVersion version = mapper.toEntity(request);
@@ -192,6 +197,7 @@ public class TemplateVersionService {
         if (version.getStorageKey() == null) {
             throw new IllegalStateException("Template has no storage key.");
         }
+        TemplateStorageKeys.require(version.getStorageKey());
         FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
         try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(file.content()))) {
             AnalyzedTemplate analyzed = analyzer.analyze(workbook);
@@ -209,6 +215,7 @@ public class TemplateVersionService {
         if (version.getStorageKey() == null) {
             throw new IllegalStateException("Template has no storage key.");
         }
+        TemplateStorageKeys.require(version.getStorageKey());
         FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
         DocumentContext sampleContext = sampleDataFactory.buildSampleContextFromWord(
                 file.content(), version.getTemplate().getDocumentType());

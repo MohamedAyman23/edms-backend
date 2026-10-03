@@ -41,7 +41,7 @@ class DocumentEngineSelectionValidationTest {
     void setUp() {
         TemplateVersion template = new TemplateVersion();
         template.setSourceType(TemplateVersion.SourceType.UPLOADED_EXCEL);
-        template.setStorageKey("templates/t.xlsx");
+        template.setStorageKey("templates/excel/11111111-1111-1111-1111-111111111111/t_22222222-2222-2222-2222-222222222222.xlsx");
         GeneratedDocument doc = new GeneratedDocument();
         doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);
         doc.setTemplateVersion(template);
@@ -54,6 +54,17 @@ class DocumentEngineSelectionValidationTest {
         selection.setFieldNames(List.of("firstName"));
         when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
         when(fetcher.resolveEntityClass("employees")).thenAnswer(inv -> Employee.class);
+    }
+
+    // H5: an already-stored template key outside the server-generated shape fails before any R2 access
+    @Test
+    void invalidStoredTemplateKeyIsRejectedByValidation() {
+        for (String key : new String[] { "generated/pdf/Invoice_N1.pdf", "templates/excel/../../secret.xlsx", "x" }) {
+            documents.getEntityOrThrow(docId).getTemplateVersion().setStorageKey(key);
+
+            assertThatThrownBy(() -> engine.validateBeforeGeneration(docId, "EXCEL"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

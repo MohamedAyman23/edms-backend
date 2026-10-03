@@ -55,7 +55,7 @@ class DocumentEngineSignatureTest {
     void setUp() throws Exception {
         template = new TemplateVersion();
         template.setSourceType(TemplateVersion.SourceType.UPLOADED_EXCEL);
-        template.setStorageKey("templates/t.xlsx");
+        template.setStorageKey("templates/excel/11111111-1111-1111-1111-111111111111/t_22222222-2222-2222-2222-222222222222.xlsx");
         doc = new GeneratedDocument();
         doc.setTemplateVersion(template);
         when(documents.getEntityOrThrow(docId)).thenReturn(doc);
@@ -88,6 +88,17 @@ class DocumentEngineSignatureTest {
     private void assertNothingRenderedOrStamped() {
         verifyNoInteractions(tx, stamper, excelRenderer);
         verify(storage, never()).downloadFile(anyString());
+    }
+
+    // H5: a stored template key outside the server-generated shape is never read
+    @Test
+    void invalidStoredTemplateKeyFailsBeforeRenderingOrStorageAccess() {
+        template.setStorageKey("generated/pdf/Invoice_N1.pdf");
+
+        assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertNothingRenderedOrStamped();
     }
 
     // ------------------------------------------------------------ request override

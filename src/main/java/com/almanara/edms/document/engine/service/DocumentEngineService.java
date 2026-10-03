@@ -18,6 +18,7 @@ import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.signature.entity.Signature;
 import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.template.entity.TemplateVersion;
+import com.almanara.edms.document.template.service.TemplateStorageKeys;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
@@ -81,6 +82,9 @@ public class DocumentEngineService {
                                         "No template version associated with document " + documentId);
                 }
                 TemplateVersion.SourceType sourceType = templateVersion.getSourceType();
+
+                // Never read a template object whose key is not a server-generated template key.
+                TemplateStorageKeys.require(templateVersion.getStorageKey());
 
                 // Authorization first: nothing is rendered or stamped for a foreign signature.
                 Signature sig = resolveSignatureForStamping(doc, templateVersion, signatureOverride, requester);
@@ -382,6 +386,8 @@ public class DocumentEngineService {
                                         + doc.getDocumentType().getCode()
                                         + " (sourceType=" + sourceType + ")");
                 }
+
+                TemplateStorageKeys.require(templateVersion.getStorageKey());
 
                 DocumentFormat.fromString(format);
 
