@@ -150,6 +150,9 @@ public class ExcelTemplateRenderer {
             fillTokens(workbook, context, tables, renderedBlocks);
             recalculateFormulas(workbook);
 
+            // The metadata sheet only drives rendering: it must not ship in the generated file.
+            metadataService.removeMetadataSheet(workbook);
+
             workbook.write(out);
             byte[] result = out.toByteArray();
             validateGeneratedWorkbook(result);
