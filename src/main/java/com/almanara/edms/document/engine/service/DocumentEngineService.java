@@ -39,6 +39,7 @@ public class DocumentEngineService {
         private final GeneratedDocumentService generatedDocumentService;
         private final DocumentSelectionRepository documentSelectionRepository;
         private final WordFileTemplateRenderer wordFileTemplateRenderer;
+        private final DataFetcherService dataFetcherService;
 
         /**
          * Generates a document for the given ID and format.
@@ -388,6 +389,19 @@ public class DocumentEngineService {
                 if (!hasSelections) {
                         throw new IllegalArgumentException("No selections found for document: " + documentId +
                                         ". Cannot generate. Add selections first.");
+                }
+
+                // Selected rows that no longer exist / are inactive are a permanent failure, never dropped.
+                for (var selection : documentSelectionRepository.findByGeneratedDocumentId(documentId)) {
+                        Class<?> entityClass = dataFetcherService.resolveEntityClass(selection.getTableName());
+                        if (entityClass == null) {
+                                continue; // reported when the data is loaded
+                        }
+                        int missing = dataFetcherService.countMissingRows(entityClass, selection.getRowIds());
+                        if (missing > 0) {
+                                throw new IllegalArgumentException("Selected rows are missing or inactive for table "
+                                                + selection.getTableName() + ": " + missing);
+                        }
                 }
 
                 log.debug("Validation passed for document {}", documentId);

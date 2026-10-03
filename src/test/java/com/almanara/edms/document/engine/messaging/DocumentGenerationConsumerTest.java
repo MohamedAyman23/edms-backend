@@ -100,6 +100,50 @@ class DocumentGenerationConsumerTest {
         verify(engine, never()).generateDocument(any(), anyString(), any(), any());
     }
 
+    // H4: missing/inactive selected rows are a permanent failure — FAILED, no retry, no generation
+    @Test
+    void missingSelectedRowsFailPermanentlyInsteadOfRetrying() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("Selected rows are missing or inactive for table employees: 1"))
+                .when(engine).validateBeforeGeneration(docId, "EXCEL");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+
+        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+        verify(engine, never()).generateDocument(any(), anyString(), any(), any());
+    }
+
+    // H4 race: a row deleted after validation (seen by fetchData) is permanent — FAILED, no generic retry loop
+    @Test
+    void rowsMissingAtFetchTimeFailPermanently() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new com.almanara.edms.document.engine.exception.MissingSelectedRowsException(
+                "Selected rows are missing or inactive for Employee: 1"))
+                .when(engine).generateDocument(docId, "EXCEL", null, "user");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+
+        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+    }
+
+    // Transient / unrelated failures keep their retry behaviour: they propagate and nothing is marked FAILED
+    @Test
+    void otherGenerationFailuresStillPropagateAndAreNotMarkedFailed() {
+        givenProcessingDocument();
+        RuntimeException runtime = new RuntimeException("storage unavailable");
+        IllegalArgumentException generic = new IllegalArgumentException("template mismatch");
+        org.mockito.Mockito.doThrow(runtime).doThrow(generic).when(engine).generateDocument(docId, "EXCEL", null, "user");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
+                .isSameAs(runtime);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
+                .isSameAs(generic);
+
+        verify(documents, never()).updateStatus(any(), any(), any());
+    }
+
     private GeneratedDocument givenProcessingDocument() {
         GeneratedDocument doc = new GeneratedDocument();
         doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);

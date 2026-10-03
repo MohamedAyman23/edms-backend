@@ -1,0 +1,74 @@
+package com.almanara.edms.document.engine.service;
+
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
+import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
+import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.selection.DocumentSelectionRepository;
+import com.almanara.edms.document.selection.entity.DocumentSelection;
+import com.almanara.edms.document.signature.service.SignatureService;
+import com.almanara.edms.document.template.entity.TemplateVersion;
+import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.hr.employee.entity.Employee;
+
+/** H4: generation-time validation rejects selections whose rows are missing or inactive. */
+class DocumentEngineSelectionValidationTest {
+
+    private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
+    private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
+    private final DataFetcherService fetcher = mock(DataFetcherService.class);
+    private final DocumentEngineService engine = new DocumentEngineService(mock(DocumentConversionService.class),
+            mock(SignatureStamper.class), mock(SignatureService.class),
+            mock(DocumentGenerationTransactionService.class), mock(ExcelTemplateRenderer.class),
+            mock(FileStorageService.class), documents, selections, mock(WordFileTemplateRenderer.class), fetcher);
+
+    private final UUID docId = UUID.randomUUID();
+    private final UUID rowId = UUID.randomUUID();
+
+    @BeforeEach
+    void setUp() {
+        TemplateVersion template = new TemplateVersion();
+        template.setSourceType(TemplateVersion.SourceType.UPLOADED_EXCEL);
+        template.setStorageKey("templates/t.xlsx");
+        GeneratedDocument doc = new GeneratedDocument();
+        doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);
+        doc.setTemplateVersion(template);
+        when(documents.getEntityOrThrow(docId)).thenReturn(doc);
+        when(selections.existsByGeneratedDocumentId(docId)).thenReturn(true);
+
+        DocumentSelection selection = new DocumentSelection();
+        selection.setTableName("employees");
+        selection.setRowIds(List.of(rowId, rowId));
+        selection.setFieldNames(List.of("firstName"));
+        when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
+        when(fetcher.resolveEntityClass("employees")).thenAnswer(inv -> Employee.class);
+    }
+
+    @Test
+    void missingOrInactiveRowsAreRejectedAsIllegalArgument() {
+        when(fetcher.countMissingRows(Employee.class, List.of(rowId, rowId))).thenReturn(1);
+
+        assertThatThrownBy(() -> engine.validateBeforeGeneration(docId, "EXCEL"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Selected rows are missing or inactive for table employees: 1");
+    }
+
+    @Test
+    void activeRowsPassValidationIncludingDuplicates() {
+        when(fetcher.countMissingRows(any(), any())).thenReturn(0);
+
+        assertThatCode(() -> engine.validateBeforeGeneration(docId, "EXCEL")).doesNotThrowAnyException();
+    }
+}

@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import com.almanara.edms.common.config.RabbitMQConfig;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
+import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
@@ -75,7 +76,14 @@ public class DocumentGenerationConsumer {
 
         // Generate – if this fails with a non-permanent exception, it will be retried
         // by the interceptor
-        documentEngineService.generateDocument(docId, format, message.signatureId(), message.userId());
+        try {
+            documentEngineService.generateDocument(docId, format, message.signatureId(), message.userId());
+        } catch (MissingSelectedRowsException e) {
+            // A selected row was deleted/deactivated after validation: retrying cannot help.
+            log.error("Permanent failure for {}: {}", docId, e.getMessage());
+            generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+            throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
+        }
         log.info("Generation SUCCEEDED for: {}", docId);
     }
 }

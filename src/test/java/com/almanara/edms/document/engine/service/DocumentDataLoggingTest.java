@@ -71,12 +71,13 @@ class DocumentDataLoggingTest {
     @SuppressWarnings("unchecked")
     @Test
     void fetchDataLogsRowCountButNoValuesIdsOrFieldNamesAtInfo() {
+        UUID rowIdRef = UUID.randomUUID();
         EntityManager em = mock(EntityManager.class, RETURNS_DEEP_STUBS);
         when(em.createQuery(any(CriteriaQuery.class)).getResultList())
-                .thenReturn(List.<Object[]>of(new Object[] { SECRET }));
+                .thenReturn(List.<Object[]>of(new Object[] { rowIdRef, SECRET }));
         DataFetcherService fetcher = new DataFetcherService();
         ReflectionTestUtils.setField(fetcher, "entityManager", em);
-        UUID rowId = UUID.randomUUID();
+        UUID rowId = rowIdRef;
 
         List<Map<String, Object>> rows = fetcher.fetchData(Employee.class, List.of(rowId), List.of("baseSalary"));
 

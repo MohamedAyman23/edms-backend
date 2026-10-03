@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -12,6 +13,8 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -61,7 +64,10 @@ public class DataFetcherService {
                 CriteriaQuery<Object[]> query = cb.createQuery(Object[].class);
                 Root<?> root = query.from(entityClass);
 
+                // "id" is selected internally (first column) so rows can be matched back to the requested
+                // ids; it is not part of the returned row maps.
                 List<Path<?>> paths = new ArrayList<>();
+                paths.add(root.get("id"));
                 for (String field : fieldNames) {
                         paths.add(root.get(field));
                 }
@@ -69,22 +75,67 @@ public class DataFetcherService {
                 query.select(cb.array(paths.toArray(Selection[]::new)));
                 query.where(
                                 cb.and(
-                                                root.get("id").in(rowIds),
+                                                root.get("id").in(new LinkedHashSet<>(rowIds)),
                                                 cb.isTrue(root.get("active"))));
 
                 List<Object[]> result = entityManager.createQuery(query).getResultList();
 
-                List<Map<String, Object>> rows = new ArrayList<>(result.size());
+                Map<Object, Object[]> byId = new HashMap<>();
                 for (Object[] values : result) {
+                        byId.put(values[0], values);
+                }
+
+                // Rows follow the requested id order; a repeated id repeats its row; a missing or inactive
+                // id is an error, never silently dropped.
+                List<Map<String, Object>> rows = new ArrayList<>(rowIds.size());
+                int missing = 0;
+                for (UUID rowId : rowIds) {
+                        Object[] values = rowId == null ? null : byId.get(rowId);
+                        if (values == null) {
+                                missing++;
+                                continue;
+                        }
                         Map<String, Object> row = new LinkedHashMap<>();
                         for (int i = 0; i < fieldNames.size(); i++) {
-                                row.put(fieldNames.get(i), values[i]);
+                                row.put(fieldNames.get(i), values[i + 1]);
                         }
                         rows.add(row);
+                }
+                if (missing > 0) {
+                        throw new MissingSelectedRowsException("Selected rows are missing or inactive for "
+                                        + entityClass.getSimpleName() + ": " + missing);
                 }
 
                 log.info("fetchData: {} returned {} rows", entityClass.getSimpleName(), rows.size());
                 return rows;
+        }
+
+        /**
+         * Counts the distinct requested ids that have no active row (used by generation-time validation).
+         */
+        public int countMissingRows(Class<?> entityClass, List<UUID> rowIds) {
+                if (entityClass == null || rowIds == null || rowIds.isEmpty()) {
+                        return 0;
+                }
+                Set<UUID> distinct = new LinkedHashSet<>(rowIds);
+                distinct.remove(null);
+
+                Set<Object> found = new java.util.HashSet<>();
+                if (!distinct.isEmpty()) {
+                        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+                        CriteriaQuery<Object> query = cb.createQuery(Object.class);
+                        Root<?> root = query.from(entityClass);
+                        query.select(root.get("id"));
+                        query.where(cb.and(root.get("id").in(distinct), cb.isTrue(root.get("active"))));
+                        found.addAll(entityManager.createQuery(query).getResultList());
+                }
+                int missing = rowIds.stream().anyMatch(java.util.Objects::isNull) ? 1 : 0;
+                for (UUID id : distinct) {
+                        if (!found.contains(id)) {
+                                missing++;
+                        }
+                }
+                return missing;
         }
 
         /**
