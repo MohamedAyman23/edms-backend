@@ -105,6 +105,11 @@ public class ExcelTemplateRenderer {
                 ByteArrayOutputStream out = new ByteArrayOutputStream(
                         Math.max(templateBytes.length, 8192))) {
 
+            // The generated workbook is always a plain XLSX: drop macros/controls before anything else touches it.
+            if (workbook instanceof XSSFWorkbook xssf) {
+                ExcelMacroStripper.strip(xssf);
+            }
+
             ExcelTemplateMetadataService.ExcelTemplateMetadata metadata = metadataService.readMetadata(workbook);
             Map<String, TableData> tables = buildTableIndex(context);
 

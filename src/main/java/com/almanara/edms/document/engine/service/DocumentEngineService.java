@@ -159,26 +159,19 @@ public class DocumentEngineService {
                 String formatFolder;
 
                 if (wantsPdf && (templateIsExcel || templateIsWord)) {
-                        // PDF conversion path. The source extension matters for LibreOffice —
-                        // it needs to know whether to invoke the Calc or Writer filter. For
-                        // Excel we read the extension off the storage key so that an .xlsm /
-                        // .xltx / .xltm template still converts correctly; for Word, only
-                        // .docx is accepted so we can hard-code it.
-                        String srcExt = templateIsExcel
-                                        ? resolveExcelSourceExtension(templateVersion.getStorageKey())
-                                        : "docx";
+                        // PDF conversion path. The renderer always emits a plain XLSX workbook
+                        // (macros stripped, whatever the template's extension), so LibreOffice is
+                        // told "xlsx" for Excel; for Word only .docx is accepted.
+                        String srcExt = templateIsExcel ? "xlsx" : "docx";
                         fileContent = conversionService.toPdf(renderedNative, srcExt);
                         fileExtension = ".pdf";
                         mimeType = "application/pdf";
                         formatFolder = "pdf";
                 } else if (templateIsExcel) {
-                        // Native Excel output — preserve the template's original extension
-                        // (.xlsx / .xlsm / .xltx / .xltm) and pick the matching MIME type, so
-                        // a macro-enabled template doesn't get silently renamed to .xlsx.
+                        // Native Excel output is always a plain XLSX: the renderer strips macros, so
+                        // an .xlsm/.xltm/.xltx template must not keep its macro/template extension.
                         fileContent = renderedNative;
-                        String storageKey = templateVersion.getStorageKey();
-                        String ext = getExtensionFromStorageKey(storageKey);
-                        fileExtension = ext.isBlank() ? ".xlsx" : ext;
+                        fileExtension = ".xlsx";
                         mimeType = getMimeTypeForExtension(fileExtension);
                         formatFolder = "excel";
                 } else {
@@ -291,41 +284,6 @@ public class DocumentEngineService {
         }
 
         // ---------- Helper Methods ----------
-
-        /**
-         * Extracts the file extension from a storage key, including the leading dot.
-         * Returns an empty string when the storage key has no extension.
-         *
-         * Example: "templates/excel/{docTypeId}/Packing_List_<uuid>.xlsm" -> ".xlsm"
-         */
-        private String getExtensionFromStorageKey(String storageKey) {
-                if (storageKey == null || storageKey.isBlank()) {
-                        return "";
-                }
-                int lastSlash = storageKey.lastIndexOf('/');
-                String fileName = lastSlash >= 0 ? storageKey.substring(lastSlash + 1) : storageKey;
-                int dot = fileName.lastIndexOf('.');
-                if (dot < 0 || dot == fileName.length() - 1) {
-                        return "";
-                }
-                return fileName.substring(dot);
-        }
-
-        /**
-         * Maps an Excel storage key to the extension LibreOffice needs for PDF conversion.
-         * Falls back to "xlsx" if the storage key has no extension or the extension
-         * is not one LibreOffice recognises.
-         */
-        private String resolveExcelSourceExtension(String storageKey) {
-                String ext = getExtensionFromStorageKey(storageKey).toLowerCase();
-                if (ext.startsWith(".")) {
-                        ext = ext.substring(1);
-                }
-                return switch (ext) {
-                        case "xlsx", "xlsm", "xltx", "xltm" -> ext;
-                        default -> "xlsx";
-                };
-        }
 
         /**
          * Returns the MIME type for a given file extension. Accepts the extension
