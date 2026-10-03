@@ -1,0 +1,169 @@
+package com.almanara.edms.document.engine.messaging;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+import org.aopalliance.intercept.MethodInterceptor;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
+import org.springframework.amqp.rabbit.retry.MessageRecoverer;
+import org.springframework.aop.framework.ProxyFactory;
+
+import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
+import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
+import com.almanara.edms.document.engine.exception.PermanentFailureException;
+import com.almanara.edms.document.engine.service.DocumentEngineService;
+import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.generated.entity.GeneratedDocument.DocumentStatus;
+import com.almanara.edms.file.service.FileStorageService;
+
+/**
+ * E4 end to end through a real retry interceptor (same builder and policy shape as the document container factory,
+ * with a tiny backoff): retries stay as before, a message that exhausts them marks its document FAILED once, and
+ * the permanent-failure paths still end FAILED without a retry loop.
+ */
+class DocumentGenerationRetryFlowTest {
+
+    /** The shape of a Rabbit listener invocation: the retry advice reads the AMQP message from args[1]. */
+    interface Listener {
+        void onMessage(Object channel, Message message);
+    }
+
+    private final DocumentEngineService engine = mock(DocumentEngineService.class);
+    private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
+    private final MessageRecoverer deadLetter = mock(MessageRecoverer.class);
+    private final DocumentGenerationConsumer consumer = new DocumentGenerationConsumer(engine, documents,
+            mock(FileStorageService.class));
+    private final DocumentGenerationFailureRecoverer recoverer = new DocumentGenerationFailureRecoverer(deadLetter,
+            documents);
+
+    private final UUID docId = UUID.randomUUID();
+    private GeneratedDocument doc;
+    private Listener listener;
+    private Message amqp;
+
+    @BeforeEach
+    void setUp() {
+        doc = new GeneratedDocument();
+        doc.setStatus(DocumentStatus.PROCESSING);
+        when(documents.getEntityOrThrow(docId)).thenReturn(doc);
+        // the real service moves PROCESSING -> FAILED; mimic it so a redelivery sees the new status
+        doAnswer(inv -> {
+            if (doc.getStatus() == DocumentStatus.PROCESSING) {
+                doc.setStatus(DocumentStatus.FAILED);
+                return true;
+            }
+            return false;
+        }).when(documents).markGenerationFailed(eq(docId), anyString());
+        doAnswer(inv -> {
+            doc.setStatus(inv.getArgument(1));
+            return null;
+        }).when(documents).updateStatus(eq(docId), any(), anyString());
+
+        MethodInterceptor retry = (MethodInterceptor) RetryInterceptorBuilder.stateless().maxRetries(3)
+                .backOffOptions(1, 1.0, 1).recoverer(recoverer).build();
+        ProxyFactory factory = new ProxyFactory(
+                (Listener) (channel, message) -> consumer.process(new DocumentGenerationMessage(UUID.randomUUID(),
+                        null, docId, "EXCEL", "alice", false, null)));
+        factory.addAdvice(retry);
+        listener = (Listener) factory.getProxy();
+
+        amqp = new Message(("{\"documentId\":\"" + docId + "\"}").getBytes(StandardCharsets.UTF_8),
+                new MessageProperties());
+    }
+
+    // ------------------------------------------------------------ render / template failures
+
+    @Test
+    void aRenderFailureIsRetriedThenMarksTheDocumentFailedOnceAndIsDeadLettered() {
+        RuntimeException failure = new IllegalArgumentException("Repeating blocks overlap on sheet 'S'");
+        doThrow(failure).when(engine).generateDocument(eq(docId), anyString(), any(), anyString());
+
+        listener.onMessage(null, amqp); // the recoverer handles the exhausted message: nothing propagates
+
+        verify(engine, atLeast(2)).generateDocument(eq(docId), anyString(), any(), anyString()); // it was retried
+        verify(documents, times(1)).markGenerationFailed(eq(docId), eq(
+                "IllegalArgumentException: Repeating blocks overlap on sheet 'S'"));
+        verify(deadLetter, times(1)).recover(eq(amqp), any());
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
+    }
+
+    @Test
+    void aTransientFailureThatRecoversNeverMarksFailedOrDeadLetters() {
+        doThrow(new IllegalStateException("storage unavailable")).doReturn(null).when(engine)
+                .generateDocument(eq(docId), anyString(), any(), anyString());
+
+        listener.onMessage(null, amqp);
+
+        verify(engine, times(2)).generateDocument(eq(docId), anyString(), any(), anyString());
+        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(deadLetter, never()).recover(any(), any());
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.PROCESSING);
+    }
+
+    // ------------------------------------------------------------ permanent failures keep their behaviour
+
+    @Test
+    void aValidationFailureEndsFailedWithoutRetryLoopOrRecoverer() {
+        doThrow(new IllegalArgumentException("No selections found")).when(engine).validateBeforeGeneration(eq(docId),
+                anyString());
+
+        listener.onMessage(null, amqp);
+
+        // first delivery -> FAILED + PermanentFailureException; the retry sees FAILED and finishes normally
+        verify(documents, times(1)).updateStatus(docId, DocumentStatus.FAILED, "system");
+        verify(engine, never()).generateDocument(any(), anyString(), any(), anyString());
+        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(deadLetter, never()).recover(any(), any());
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
+    }
+
+    @Test
+    void missingRowsAtFetchTimeEndFailedOnceWithoutRetryLoopOrRecoverer() {
+        doThrow(new MissingSelectedRowsException("Selected rows are missing or inactive for Employee: 1")).when(engine)
+                .generateDocument(eq(docId), anyString(), any(), anyString());
+
+        listener.onMessage(null, amqp);
+
+        verify(documents, times(1)).updateStatus(docId, DocumentStatus.FAILED, "system");
+        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString());
+        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(deadLetter, never()).recover(any(), any());
+    }
+
+    @Test
+    void theConsumerStillThrowsPermanentFailureOnTheFirstDelivery() {
+        doThrow(new IllegalArgumentException("No selections found")).when(engine).validateBeforeGeneration(eq(docId),
+                anyString());
+
+        assertThatThrownBy(() -> consumer.process(new DocumentGenerationMessage(UUID.randomUUID(), null, docId,
+                "EXCEL", "alice", false, null))).isInstanceOf(PermanentFailureException.class);
+    }
+
+    @Test
+    void aSuccessfulGenerationIsUntouchedByTheRecoverer() {
+        listener.onMessage(null, amqp);
+
+        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString());
+        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(deadLetter, never()).recover(any(), any());
+    }
+}

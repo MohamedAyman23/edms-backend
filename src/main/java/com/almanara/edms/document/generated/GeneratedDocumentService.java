@@ -464,6 +464,29 @@ public class GeneratedDocumentService
         return saved;
     }
 
+    /**
+     * Marks a document whose generation exhausted its retries as FAILED, keeping the error for diagnosis.
+     * Only a PROCESSING document is touched, so a retried or duplicated call cannot produce a second transition.
+     *
+     * @return true when the document was moved to FAILED, false when it was no longer PROCESSING
+     */
+    @Transactional
+    public boolean markGenerationFailed(UUID id, String error) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
+            return false;
+        }
+        doc.setStatus(GeneratedDocument.DocumentStatus.FAILED);
+        doc.setGenerationStatus(GenerationStatus.FAILED);
+        doc.setGenerationError(error != null && error.length() > 1000 ? error.substring(0, 1000) : error);
+        doc.setUpdatedBy("system");
+        repository.save(doc);
+
+        auditLogService.logAction("GeneratedDocument", id.toString(), "STATUS_CHANGE",
+                GeneratedDocument.DocumentStatus.PROCESSING.name(), GeneratedDocument.DocumentStatus.FAILED.name());
+        return true;
+    }
+
     @Transactional
     public GeneratedDocumentResponse updateStatus(UUID id, GeneratedDocument.DocumentStatus newStatus, String userId) {
         GeneratedDocument doc = getOrThrow(id);

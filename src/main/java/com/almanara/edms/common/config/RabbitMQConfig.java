@@ -16,6 +16,8 @@ import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.almanara.edms.document.engine.messaging.DocumentGenerationFailureRecoverer;
+
 @Configuration
 public class RabbitMQConfig {
 
@@ -175,7 +177,7 @@ public class RabbitMQConfig {
     public SimpleRabbitListenerContainerFactory documentGenerationContainerFactory(
             ConnectionFactory connectionFactory,
             MessageConverter messageConverter,
-            RabbitTemplate rabbitTemplate) {
+            DocumentGenerationFailureRecoverer documentGenerationRecoverer) {
 
         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
@@ -195,10 +197,8 @@ public class RabbitMQConfig {
                 RetryInterceptorBuilder.stateless()
                         .maxRetries(3)
                         .backOffOptions(2000, 2.0, 15000)
-                        .recoverer(new RepublishMessageRecoverer(
-                                rabbitTemplate,
-                                DOC_DLX,
-                                DOC_DLQ_ROUTING_KEY))
+                        // marks the document FAILED once retries are exhausted, then republishes to the DLX
+                        .recoverer(documentGenerationRecoverer)
                         .build());
 
         return factory;
