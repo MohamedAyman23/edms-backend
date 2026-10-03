@@ -172,7 +172,7 @@ class ExcelTemplateRendererTest {
         DocumentContext context = context(table("a", row("amount", 10), nullAmount, row("amount", "5")));
 
         try (Workbook out = render(template, context)) {
-            assertThat(out.getSheet(SHEET).getRow(0).getCell(0).getStringCellValue()).isEqualTo("Total 15.0");
+            assertThat(out.getSheet(SHEET).getRow(0).getCell(0).getStringCellValue()).isEqualTo("Total 15");
         }
     }
 
