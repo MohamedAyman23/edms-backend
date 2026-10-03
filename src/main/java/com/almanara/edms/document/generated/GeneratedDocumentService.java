@@ -15,6 +15,7 @@ import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.generated.entity.GenerationStatus;
 import com.almanara.edms.document.numbering.NumberingService;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.template.repository.TemplateVersionRepository;
@@ -416,6 +417,51 @@ public class GeneratedDocumentService
         log.info("Document regenerated: {} ({} → {})",
                 saved.getDocumentNumber(), oldVersion, saved.getDocumentVersion());
         return mapper.toResponse(saved);
+    }
+
+    /**
+     * Moves a DRAFT or FAILED document to PROCESSING so its generation can be queued again. The caller must queue
+     * the generation message in the same transaction: if that fails, this change rolls back and the document is
+     * never left falsely PROCESSING. The flush below makes a concurrent requeue of the same document fail here
+     * (optimistic lock) instead of queueing a second generation.
+     *
+     * @return the saved document; its template version, selections, runtime values and identity are untouched
+     */
+    @Transactional
+    public GeneratedDocument requeueForGeneration(UUID id, String userId) {
+        GeneratedDocument doc = getOrThrow(id);
+        GeneratedDocument.DocumentStatus old = doc.getStatus();
+        if (old != GeneratedDocument.DocumentStatus.DRAFT && old != GeneratedDocument.DocumentStatus.FAILED) {
+            throw new IllegalStateException("Cannot requeue document with status: " + old);
+        }
+        if (doc.getTemplateVersion() == null) {
+            throw new IllegalStateException("No template version associated with document " + id);
+        }
+
+        // FAILED goes back to DRAFT and then into generation, both steps allowed by the normal transition table.
+        if (old == GeneratedDocument.DocumentStatus.FAILED) {
+            validateStatusTransition(old, GeneratedDocument.DocumentStatus.DRAFT);
+        }
+        validateStatusTransition(GeneratedDocument.DocumentStatus.DRAFT, GeneratedDocument.DocumentStatus.PROCESSING);
+
+        doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);
+        doc.setGenerationStatus(GenerationStatus.QUEUED);
+        doc.setGenerationError(null);
+        // The old file no longer counts as generated: the worker's existing-file shortcut (PROCESSING + file size +
+        // existing generated key) must not complete a requeued document without rendering. storageKey/fileName stay;
+        // a successful generation replaces them.
+        doc.setFileSize(null);
+        doc.setUpdatedBy(userId);
+        GeneratedDocument saved;
+        try {
+            saved = repository.saveAndFlush(doc);
+        } catch (org.springframework.dao.OptimisticLockingFailureException e) {
+            throw new IllegalStateException("Document is already being requeued: " + id);
+        }
+
+        auditLogService.logAction("GeneratedDocument", id.toString(), "REQUEUE", old.name(),
+                GeneratedDocument.DocumentStatus.PROCESSING.name());
+        return saved;
     }
 
     @Transactional

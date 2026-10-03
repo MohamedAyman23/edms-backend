@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,6 +18,7 @@ import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
 import com.almanara.edms.document.engine.dto.DocumentGenerationResponse;
+import com.almanara.edms.document.engine.dto.RequeueGenerationRequest;
 import com.almanara.edms.document.engine.dto.UnifiedDocumentGenerationRequest;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
@@ -93,5 +95,41 @@ public class DocumentGenerationController {
                                                 docResponse,
                                                 "Document created and generation queued.",
                                                 null));
+        }
+
+        /**
+         * Queues generation again for an existing DRAFT or FAILED document (no new document is created).
+         * The status change and the outbox row are written in one transaction, so a failure to queue leaves the
+         * document as it was; the outbox then publishes the message exactly like a new generation.
+         */
+        @PostMapping("/{id}/requeue")
+        @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
+        @Transactional
+        public ResponseEntity<DocumentGenerationResponse> requeue(@PathVariable UUID id,
+                        @RequestBody(required = false) RequeueGenerationRequest request) {
+
+                String userId = SecurityContextHolder.getContext().getAuthentication().getName();
+                boolean wantsPdf = request != null && request.wantsPdf();
+                UUID signatureId = request == null ? null : request.signatureId();
+
+                // Same signature rule as /generate: an explicit signature must belong to the requester.
+                if (signatureId != null && signatureService.resolveForStamping(signatureId, userId) == null) {
+                        throw ResourceNotFoundException.of("Signature", signatureId);
+                }
+
+                GeneratedDocument doc = documentService.requeueForGeneration(id, userId);
+                String format = switch (doc.getTemplateVersion().getSourceType()) {
+                        case UPLOADED_EXCEL -> "EXCEL";
+                        case UPLOADED_WORD -> "WORD";
+                        default -> throw new IllegalStateException("Only Excel and Word templates can be generated.");
+                };
+
+                DocumentGenerationMessage message = new DocumentGenerationMessage(UUID.randomUUID(), null, id, format,
+                                userId, wantsPdf, signatureId);
+                outboxPublisher.saveOutboxMessage(id, "DOCUMENT_GENERATION", message);
+                eventPublisher.publishEvent(new DocumentGenerationMessageEvent(message));
+
+                return ResponseEntity.accepted().body(new DocumentGenerationResponse(documentService.findById(id),
+                                "Document generation requeued.", null));
         }
 }
