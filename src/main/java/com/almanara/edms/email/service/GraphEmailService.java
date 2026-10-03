@@ -54,10 +54,9 @@ public class GraphEmailService {
             String subject = replacePlaceholders(template.getSubject(), request.variables());
             String bodyHtml = replacePlaceholders(template.getBody(), request.variables());
 
-            // 3. Determine sender
-            String sender = (request.sender() != null && !request.sender().isBlank())
-                    ? request.sender()
-                    : defaultSenderEmail;
+            // 3. Sender: always the configured default mailbox. A client-supplied request.sender() is ignored,
+            // so nobody can send as another mailbox.
+            String sender = defaultSenderEmail;
 
             // 4. Build message
             Message message = new Message();
