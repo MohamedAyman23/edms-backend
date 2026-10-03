@@ -102,7 +102,7 @@ public class DocumentGenerationTransactionService {
                                 tables,
                                 runtimeValues);
 
-                log.info(" DocumentContext tables: {}", tables);
+                log.info(" DocumentContext built: {} tables", tables.size());
 
                 return new RenderedDocument(documentId, document.getDocumentType().getCode(), context);
         }

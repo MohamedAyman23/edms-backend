@@ -5,6 +5,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -84,6 +87,8 @@ public class DocumentSelectionService
     public List<DocumentSelection> saveSelectionsFromRequests(UUID documentId, List<SelectionRequest> requests) {
         GeneratedDocument doc = generatedDocumentRepository.findById(documentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        // Authorize every table before anything is deleted or saved.
+        requests.forEach(req -> validateTableName(req.tableName()));
         repository.deleteByGeneratedDocumentId(documentId);
 
         List<DocumentSelection> selections = requests.stream().map(req -> {
@@ -136,6 +141,21 @@ public class DocumentSelectionService
     private void validateTableName(String tableName) {
         if (!dataFetcherService.isTableRegistered(tableName)) {
             throw new InvalidFilterException("Table not registered for document selection: " + tableName);
+        }
+        requireReadAuthority(tableName);
+    }
+
+    /**
+     * Selecting rows of a table needs the same entity-level READ authority as reading that entity through
+     * its own API (e.g. EMPLOYEE_READ for employees, SETTINGS_READ for system_settings).
+     */
+    private void requireReadAuthority(String tableName) {
+        String required = dataFetcherService.requiredReadAuthority(tableName);
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean allowed = required != null && auth != null && auth.isAuthenticated()
+                && auth.getAuthorities().stream().anyMatch(a -> required.equals(a.getAuthority()));
+        if (!allowed) {
+            throw new AccessDeniedException("Missing authority " + required + " for table " + tableName);
         }
     }
 

@@ -51,7 +51,8 @@ public class DataFetcherService {
                         return List.of();
                 }
 
-                log.info("fetchData: entityClass={}, rowIds={}, fieldNames={}",
+                // Ids and field names are detail: not logged at INFO (row values are never logged).
+                log.debug("fetchData: entityClass={}, rowIds={}, fieldNames={}",
                                 entityClass.getSimpleName(), rowIds, fieldNames);
 
                 validateBasicFields(entityClass, fieldNames);
@@ -82,7 +83,7 @@ public class DataFetcherService {
                         rows.add(row);
                 }
 
-                log.info(" fetchData: returned {} rows: {}", rows.size(), rows);
+                log.info("fetchData: {} returned {} rows", entityClass.getSimpleName(), rows.size());
                 return rows;
         }
 
@@ -182,6 +183,24 @@ public class DataFetcherService {
         }
 
         /**
+         * Returns the existing entity-level READ authority required to select data from a registered
+         * table (or alias), or {@code null} if the table is not registered.
+         */
+        public String requiredReadAuthority(
+                        String tableName) {
+
+                if (tableName == null ||
+                                tableName.isBlank()) {
+                        return null;
+                }
+
+                return TABLE_READ_AUTHORITY.get(
+                                tableName
+                                                .trim()
+                                                .toLowerCase(Locale.ROOT));
+        }
+
+        /**
          * Checks if a table is registered.
          */
         public boolean isTableRegistered(
@@ -217,6 +236,46 @@ public class DataFetcherService {
                                 .sorted()
                                 .toList();
         }
+
+        /**
+         * Every registered table/alias -> the entity's existing {@code <ENTITY>_READ} authority (the same
+         * one its REST controller enforces). Must stay in step with {@link #TABLE_ENTITY_MAP}.
+         */
+        private static final Map<String, String> TABLE_READ_AUTHORITY = Map.ofEntries(
+                        Map.entry("customers", "CUSTOMER_READ"),
+                        Map.entry("suppliers", "SUPPLIER_READ"),
+                        Map.entry("consignees", "CONSIGNEE_READ"),
+                        Map.entry("notify_parties", "NOTIFY_PARTY_READ"),
+                        Map.entry("products", "PRODUCT_READ"),
+                        Map.entry("product_specifications", "PRODUCT_SPECIFICATION_READ"),
+                        Map.entry("packing_types", "PACKING_TYPE_READ"),
+                        Map.entry("units_of_measure", "UNIT_OF_MEASURE_READ"),
+                        Map.entry("countries", "COUNTRY_READ"),
+                        Map.entry("ports", "PORT_READ"),
+                        Map.entry("loading_ports", "PORT_READ"),
+                        Map.entry("discharge_ports", "PORT_READ"),
+                        Map.entry("incoterms", "INCOTERM_READ"),
+                        Map.entry("shipping_terms", "SHIPPING_TERM_READ"),
+                        Map.entry("container_types", "CONTAINER_TYPE_READ"),
+                        Map.entry("shipping_lines", "SHIPPING_LINE_READ"),
+                        Map.entry("freight_forwarders", "FREIGHT_FORWARDER_READ"),
+                        Map.entry("customs_brokers", "CUSTOMS_BROKER_READ"),
+                        Map.entry("currencies", "CURRENCY_READ"),
+                        Map.entry("payment_terms", "PAYMENT_TERM_READ"),
+                        Map.entry("banks", "BANK_READ"),
+                        Map.entry("companies", "COMPANY_READ"),
+                        Map.entry("inspection_companies", "INSPECTION_COMPANY_READ"),
+                        Map.entry("certificate_types", "CERTIFICATE_TYPE_READ"),
+                        Map.entry("shipping_marks", "SHIPPING_MARK_READ"),
+                        Map.entry("standard_clauses", "STANDARD_CLAUSE_READ"),
+                        Map.entry("shipments", "SHIPMENT_READ"),
+                        Map.entry("containers", "SHIPMENT_READ"),
+                        Map.entry("system_settings", "SETTINGS_READ"),
+                        Map.entry("employees", "EMPLOYEE_READ"),
+                        Map.entry("departments", "DEPARTMENT_READ"),
+                        Map.entry("positions", "POSITION_READ"),
+                        Map.entry("orders", "ORDER_READ"),
+                        Map.entry("order_items", "ORDER_READ"));
 
         /**
          * Creates the table entity map.
