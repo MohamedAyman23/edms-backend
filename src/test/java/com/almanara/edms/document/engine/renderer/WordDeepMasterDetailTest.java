@@ -126,6 +126,14 @@ class WordDeepMasterDetailTest {
     }
 
     @Test
+    void theProductionRegistryRendersTheCustomersOrdersItemsChain() throws Exception {
+        WordFileTemplateRenderer production = new WordFileTemplateRenderer(mock(FileStorageService.class));
+
+        assertThat(rows(production.renderBytes(template(CUSTOMER, ORDER, ITEM), context(customers()))))
+                .containsExactly("Head", "K1", "O1", "A1", "A2", "O2", "B1", "K2", "O3", "C1");
+    }
+
+    @Test
     void aRunOfOnlyTheDeepestRowsRepeatsEveryGrandchild() throws Exception {
         assertThat(render(customers(), CUSTOMER, ITEM)).containsExactly("Head", "K1", "A1", "A2", "B1", "K2", "C1");
         assertThat(render(customers(), ITEM)).containsExactly("Head", "A1", "A2", "B1", "C1");

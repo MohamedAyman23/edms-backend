@@ -199,6 +199,36 @@ class DocumentSelectionRelationAuthorizationTest {
         verify(repository, never()).save(any());
     }
 
+    // ------------------------------------------------------------ DE-16B: the standard customers.orders.items chain
+
+    @Test
+    void theStandardCustomersOrdersItemsChainNeedsCustomerReadAndOrderRead() {
+        loginWith("DOCUMENT_CREATE", "CUSTOMER_READ", "ORDER_READ");
+
+        service.saveSelectionsFromRequests(docId, requests("customers", "companyName", "orders.items.productName"));
+
+        verify(repository).saveAll(any());
+    }
+
+    @Test
+    void theStandardChainIsDeniedWithoutOrderReadOrWithoutCustomerRead() {
+        loginWith("DOCUMENT_CREATE", "CUSTOMER_READ");
+        assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId,
+                requests("customers", "companyName", "orders.orderNumber")))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("ORDER_READ");
+        assertThatThrownBy(() -> service.create(request("customers", "orders.items.productName")))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("ORDER_READ");
+
+        loginWith("DOCUMENT_CREATE", "ORDER_READ");
+        assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId,
+                requests("customers", "orders.items.productName")))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("CUSTOMER_READ");
+
+        verify(repository, never()).deleteByGeneratedDocumentId(any());
+        verify(repository, never()).saveAll(any());
+        verify(repository, never()).save(any());
+    }
+
     @Test
     void aBrokenChainIsRejectedAsUnknown() {
         relateCustomersOrdersEmployees();

@@ -36,10 +36,17 @@ public final class RelationRegistry {
         }
     }
 
-    /** The relations of the application. M1: {@code orders.items} over {@code order_items.order}. */
+    /**
+     * The relations of the application: {@code orders.items} over {@code order_items.order} (oldest first), and
+     * {@code customers.orders} over {@code orders.customer}, newest first like the customer's orders page, so
+     * {@code customers.orders.items} is a chain.
+     */
     public static RelationRegistry standard() {
-        return new RelationRegistry(List.of(new RelationDefinition("orders", "items", "order_items", "order",
-                List.of(new OrderBy("createdAt", true)))));
+        return new RelationRegistry(List.of(
+                new RelationDefinition("orders", "items", "order_items", "order",
+                        List.of(new OrderBy("createdAt", true))),
+                new RelationDefinition("customers", "orders", "orders", "customer",
+                        List.of(new OrderBy("createdAt", false)))));
     }
 
     public Optional<RelationDefinition> find(String parentTable, String name) {

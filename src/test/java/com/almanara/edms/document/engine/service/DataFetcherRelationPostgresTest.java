@@ -674,4 +674,63 @@ class DataFetcherRelationPostgresTest {
                     .hasMessageContaining("Relation 'status' on orders is ambiguous");
         });
     }
+
+    // ------------------------------------------------------------ DE-16B: customers.orders in the standard registry
+
+    private UUID order(Connection c, UUID id, UUID customer, String number, long createdSeconds) throws SQLException {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("id", id);
+        values.put("customer_id", customer);
+        values.put("order_number", number);
+        values.put("is_active", true);
+        values.put("created_at", OffsetDateTime.ofInstant(T0.plusSeconds(createdSeconds), ZoneOffset.UTC));
+        return insert(c, "orders", values);
+    }
+
+    @Test
+    void theStandardRegistryLoadsCustomersOrdersItemsNewestOrderFirstInOneQueryPerLevelWithinTheLimits() {
+        runner().run(context -> {
+            try (Connection c = connect()) {
+                UUID k1 = customer(c, "K1");
+                UUID k2 = customer(c, "K2");
+                UUID older = order(c, k1, "O-old", 5, true);
+                UUID newer = order(c, k1, "O-new", 10, true);
+                order(c, k1, "O-inactive", 20, false);
+                order(c, UUID.fromString("00000000-0000-0000-0000-00000000000b"), k2, "T-b", 7);
+                UUID tieA = order(c, UUID.fromString("00000000-0000-0000-0000-00000000000a"), k2, "T-a", 7);
+                item(c, newer, "N-late", 1, 20, true);
+                item(c, newer, "N-early", 1, 10, true);
+                item(c, older, "D1", 1, 1, true);
+                item(c, tieA, "A1", 1, 1, true);
+                EntityManagerFactory emf = context.getBean(EntityManagerFactory.class);
+                DataFetcherService fetcher = fetcher(emf); // the production registry, not the test chain
+                emf.unwrap(SessionFactory.class).getStatistics().clear();
+
+                List<Map<String, Object>> rows = fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1, k2), DEEP_FIELDS);
+
+                assertThat(statements(emf)).isEqualTo(3); // customers, every order, every item
+                assertThat(orderNumbers(rows.get(0))).containsExactly("O-new", "O-old"); // newest first, active only
+                assertThat(orderNumbers(rows.get(1))).containsExactly("T-a", "T-b"); // equal createdAt: id order
+                assertThat(names(orders(rows.get(0)).get(0))).containsExactly("N-early", "N-late"); // items oldest first
+                assertThat(names(orders(rows.get(0)).get(1))).containsExactly("D1");
+                assertThat(names(orders(rows.get(1)).get(1))).isEmpty();
+                assertThat(fetcher.relationTables("customers", DEEP_FIELDS)).containsExactly("orders", "order_items");
+
+                // 4 orders under the two customers; 2 customers + 4 orders + 4 items = 10 rows in all
+                ReflectionTestUtils.setField(fetcher, "maxChildRows", 3);
+                assertThatThrownBy(() -> fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1, k2), DEEP_FIELDS))
+                        .isInstanceOf(TemplateResourceLimitException.class).hasMessageContaining("Too many orders rows");
+                ReflectionTestUtils.setField(fetcher, "maxChildRows", 4);
+                ReflectionTestUtils.setField(fetcher, "maxExpandedRows", 9);
+                assertThatThrownBy(() -> fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1, k2), DEEP_FIELDS))
+                        .isInstanceOf(TemplateResourceLimitException.class).hasMessageContaining("10 (maximum 9)");
+                ReflectionTestUtils.setField(fetcher, "maxExpandedRows", 10);
+                assertThat(fetcher.fetchWithRelations("customers", com.almanara.edms.customer.entity.Customer.class,
+                        List.of(k1, k2), DEEP_FIELDS)).hasSize(2);
+            }
+        });
+    }
 }

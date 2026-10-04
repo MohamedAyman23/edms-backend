@@ -207,6 +207,39 @@ class ExcelTemplateAnalyzerTest {
         }
     }
 
+    // The production registry (no test registry): customers.orders.items validates and renders as customer, order and
+    // item rows.
+    @Test
+    void theProductionCustomersOrdersItemsChainIsValidAndRenders() throws Exception {
+        blocks(new ExcelTemplateBlock(S, 0, 2, "customers"));
+        Consumer<Sheet> template = s -> {
+            text(s, 0, 0, "{{customers.companyName}}");
+            text(s, 1, 0, "{{customers.orders.orderNumber}}");
+            text(s, 2, 0, "{{customers.orders.items.productName}}");
+        };
+
+        assertThat(analyze(template).validation().valid()).isTrue();
+
+        Map<String, Object> order = new java.util.LinkedHashMap<>(Map.of("orderNumber", "O1"));
+        order.put(com.almanara.edms.document.engine.dto.ChildRows.keyFor("items"),
+                new com.almanara.edms.document.engine.dto.ChildRows(List.of(Map.of("productName", "A1"),
+                        Map.of("productName", "A2"))));
+        Map<String, Object> customer = new java.util.LinkedHashMap<>(Map.of("companyName", "K1"));
+        customer.put(com.almanara.edms.document.engine.dto.ChildRows.keyFor("orders"),
+                new com.almanara.edms.document.engine.dto.ChildRows(List.of(order)));
+        DocumentContext context = new DocumentContext("D", "T", "T", "DRAFT", "1", null, Map.of(),
+                List.of(new TableData("customers", List.of(customer))), Map.of());
+        ExcelTemplateRenderer renderer = new ExcelTemplateRenderer(mock(FileStorageService.class),
+                new ExcelWorkbookService(), metadataService);
+
+        try (XSSFWorkbook out = new XSSFWorkbook(
+                new java.io.ByteArrayInputStream(renderer.renderBytes(bytes(template), context)))) {
+            List<String> columnA = new java.util.ArrayList<>();
+            out.getSheet(S).forEach(row -> columnA.add(row.getCell(0).getStringCellValue()));
+            assertThat(columnA).containsExactly("K1", "O1", "A1", "A2");
+        }
+    }
+
     // ------------------------------------------------------------ helpers
 
     private void blocks(ExcelTemplateBlock... blocks) {

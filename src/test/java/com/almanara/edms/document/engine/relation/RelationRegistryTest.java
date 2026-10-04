@@ -27,6 +27,30 @@ class RelationRegistryTest {
     }
 
     @Test
+    void theStandardRegistryHoldsCustomersOrdersNewestFirstMakingCustomersOrdersItemsAChain() {
+        RelationDefinition orders = registry.find("customers", "orders").orElseThrow();
+        assertThat(orders.childTable()).isEqualTo("orders");
+        assertThat(orders.childToParentAttribute()).isEqualTo("customer");
+        assertThat(orders.orderBy()).containsExactly(new OrderBy("createdAt", false)); // id tie-breaker added later
+
+        List<RelationDefinition> chain = registry.resolvePath("customers", List.of("orders", "items")).orElseThrow();
+        assertThat(chain).extracting(RelationDefinition::childTable).containsExactly("orders", "order_items");
+        assertThat(registry.resolveChain(TokenReference.parse("customers.orders.items.productName").orElseThrow()))
+                .hasValue(chain);
+    }
+
+    @Test
+    void theStandardRegistryStillRejectsEveryOtherPath() {
+        assertThat(registry.resolvePath("customers", List.of("items"))).isEmpty();
+        assertThat(registry.resolvePath("customers", List.of("orders", "lines"))).isEmpty();
+        assertThat(registry.resolvePath("customers", List.of("orders", "items", "lines"))).isEmpty();
+        assertThat(registry.resolvePath("customers", List.of("shipments"))).isEmpty();
+        assertThat(registry.resolvePath("orders", List.of("customer"))).isEmpty(); // no reverse relation
+        assertThat(registry.resolvePath("order_items", List.of("order"))).isEmpty();
+        assertThat(registry.resolvePath("customers", List.of("orders", "orders"))).isEmpty();
+    }
+
+    @Test
     void theParentTableIsMatchedCaseInsensitively() {
         assertThat(registry.find("ORDERS", "items")).isPresent();
     }
