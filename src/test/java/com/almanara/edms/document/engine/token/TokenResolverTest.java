@@ -185,4 +185,75 @@ class TokenResolverTest {
         assertThat(flat.value(ref("orders.items.productName"), Scope.DOCUMENT)).isNull();
         assertThat(flat.sum(ref("orders.items.quantity"), Scope.DOCUMENT)).isEqualByComparingTo(BigDecimal.ZERO);
     }
+
+    // ------------------------------------------------------------ M1d: a depth-2 path (customers.orders.items)
+
+    private static final RelationRegistry CHAIN = new RelationRegistry(List.of(
+            new com.almanara.edms.document.engine.relation.RelationDefinition("customers", "orders", "orders",
+                    "customer", List.of()),
+            new com.almanara.edms.document.engine.relation.RelationDefinition("orders", "items", "order_items", "order",
+                    List.of())));
+
+    private static Map<String, Object> customer(String name, Map<String, Object>... orders) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("name", name);
+        row.put(ChildRows.keyFor("orders"), new ChildRows(List.of(orders)));
+        return row;
+    }
+
+    /** K1: O1 [A1(1) A2(2)], O2 [] | K2: O3 [C1(5)] | K3: no orders. */
+    @SuppressWarnings("unchecked")
+    private final TokenResolver deep = new TokenResolver(List.of(new TableData("customers", List.of(
+            customer("K1", parent("O1", child("A1", 1), child("A2", 2)), parent("O2")),
+            customer("K2", parent("O3", child("C1", 5))),
+            customer("K3")))), CHAIN);
+
+    @Test
+    void aDepthTwoValueFollowsTheScopeAtEveryLevel() {
+        TokenReference item = ref("customers.orders.items.productName");
+
+        assertThat(deep.value(item, Scope.DOCUMENT)).isEqualTo("A1");
+        assertThat(deep.value(item, Scope.parent(1))).isEqualTo("C1");
+        assertThat(deep.value(item, Scope.child(0, 0))).isEqualTo("A1");
+        assertThat(deep.value(item, Scope.child(0, 0).descend(1))).isEqualTo("A2");
+        assertThat(deep.value(item, Scope.child(0, 0).descend(9))).isEqualTo("A2"); // clamped
+        assertThat(deep.value(item, Scope.child(0, 1))).isNull(); // O2 has no items
+        assertThat(deep.value(item, Scope.parent(2))).isNull(); // K3 has no orders
+        assertThat(deep.value(item, new Scope(java.util.Arrays.asList(0, null, 1)))).isEqualTo("A1"); // after a gap
+    }
+
+    @Test
+    void aShallowerReferenceInsideADeeperScopeReadsItsOwnLevel() {
+        Scope secondItemOfFirstOrder = Scope.child(0, 0).descend(1);
+
+        assertThat(deep.value(ref("customers.orders.orderNumber"), secondItemOfFirstOrder)).isEqualTo("O1");
+        assertThat(deep.value(ref("customers.name"), secondItemOfFirstOrder)).isEqualTo("K1");
+        assertThat(deep.value(ref("customers.orders.orderNumber"), Scope.child(0, 1).descend(0))).isEqualTo("O2");
+    }
+
+    @Test
+    void depthTwoAggregatesCoverTheRowsBelowWhatTheScopeFixes() {
+        TokenReference quantity = ref("customers.orders.items.quantity");
+
+        assertThat(deep.sum(quantity, Scope.DOCUMENT)).isEqualByComparingTo("8");
+        assertThat(deep.sum(quantity, Scope.parent(0))).isEqualByComparingTo("3");
+        assertThat(deep.sum(quantity, Scope.child(0, 0))).isEqualByComparingTo("3");
+        assertThat(deep.sum(quantity, Scope.child(0, 1))).isEqualByComparingTo("0");
+        assertThat(deep.sum(quantity, Scope.child(0, 0).descend(1))).isEqualByComparingTo("3"); // the item level is not fixed
+        assertThat(deep.sum(quantity, Scope.parent(2))).isEqualByComparingTo("0");
+        assertThat(deep.collection(ref("customers.orders.items.productName"), "/", Scope.DOCUMENT))
+                .isEqualTo("A1/A2/C1");
+        assertThat(deep.collection(ref("customers.orders.items.productName"), null, Scope.parent(1))).isEqualTo("C1");
+        assertThat(deep.collection(ref("customers.orders.orderNumber"), null, Scope.DOCUMENT)).isEqualTo("O1, O2, O3");
+        assertThat(deep.collection(ref("customers.orders.orderNumber"), null, Scope.parent(0))).isEqualTo("O1, O2");
+    }
+
+    @Test
+    void aBrokenOrTooDeepPathIsNotSupported() {
+        assertThat(deep.supports(ref("customers.orders.items.productName"))).isTrue();
+        assertThat(deep.supports(ref("customers.items.productName"))).isFalse();
+        assertThat(deep.supports(ref("customers.orders.items.items.productName"))).isFalse();
+        assertThatThrownBy(() -> deep.value(ref("customers.items.productName"), Scope.DOCUMENT))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

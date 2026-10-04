@@ -161,13 +161,19 @@ public class DataFetcherService {
         }
 
         /**
-         * Fetches the rows of a selection together with the child rows of every relation it names
-         * ({@code items.productName} in {@code fieldNames}).
+         * Fetches the rows of a selection together with the child rows of every relation path it names
+         * ({@code items.productName}, {@code orders.items.productName} in {@code fieldNames}).
          * <p>
          * The parent rows are exactly those of {@link #fetchData}; each also carries a {@link ChildRows} under its
-         * relation key, holding the active children of that parent in the relation's order. All children of a relation
-         * are loaded with one query for every parent id (no per-parent queries). A selection without relation fields
-         * is simply {@code fetchData}.
+         * relation key, holding the active children of that parent in the relation's order, and each child row carries
+         * its own children for a deeper path the same way. The relations are loaded level by level with one query per
+         * relation for every row of the level above (no per-row queries). A row whose children a deeper level loads
+         * fetches its id for that, and drops it again unless it was selected. A selection without relation fields is
+         * simply {@code fetchData}.
+         * <p>
+         * Rows count once per occurrence: a parent selected twice counts its children (and theirs) twice. Each
+         * relation's rows are limited by {@code app.document.max-child-rows}, and the rows of all levels by
+         * {@code app.document.max-expanded-rows}, checked after each level before the next one is fetched.
          *
          * @throws TemplateResourceLimitException when the children (or parents plus children) exceed the configured
          *                                        limits: a permanent failure, never worth retrying
@@ -186,12 +192,16 @@ public class DataFetcherService {
                 }
 
                 List<String> basicNames = new ArrayList<>();
-                Map<RelationDefinition, Set<String>> childFields = new LinkedHashMap<>();
+                RelationNode tree = new RelationNode(null);
                 for (String name : fieldNames) {
                         if (name != null && name.contains(".")) {
                                 RelationField relationField = parseRelationField(tableName, name);
-                                childFields.computeIfAbsent(relationField.relation(), k -> new LinkedHashSet<>())
-                                                .add(relationField.childField());
+                                RelationNode node = tree;
+                                for (RelationDefinition relation : relationField.chain()) {
+                                        node = node.children.computeIfAbsent(relation.name(),
+                                                        k -> new RelationNode(relation));
+                                }
+                                node.fields.add(relationField.childField());
                         } else {
                                 basicNames.add(name);
                         }
@@ -205,32 +215,95 @@ public class DataFetcherService {
                         parents.forEach(row -> row.remove("id"));
                 }
 
-                Set<UUID> distinctParentIds = new LinkedHashSet<>(rowIds);
+                // The rows (by id) that receive the children of a relation, and how often each of them occurs.
+                Map<UUID, List<Map<String, Object>>> parentTargets = new LinkedHashMap<>();
+                Map<UUID, Long> parentOccurrences = new LinkedHashMap<>();
+                for (int i = 0; i < parents.size(); i++) {
+                        parentTargets.computeIfAbsent(rowIds.get(i), k -> new ArrayList<>()).add(parents.get(i));
+                        parentOccurrences.merge(rowIds.get(i), 1L, Long::sum);
+                }
+                List<Edge> level = new ArrayList<>();
+                for (RelationNode node : tree.children.values()) {
+                        level.add(new Edge(node, parentTargets, parentOccurrences));
+                }
+
+                List<Map<String, Object>> internalIds = new ArrayList<>();
                 long expanded = parents.size();
-                for (Map.Entry<RelationDefinition, Set<String>> entry : childFields.entrySet()) {
-                        RelationDefinition relation = entry.getKey();
-                        Map<UUID, List<Map<String, Object>>> byParent = fetchChildren(relation,
-                                        distinctParentIds, new ArrayList<>(entry.getValue()));
-                        long children = 0;
-                        for (int i = 0; i < parents.size(); i++) {
-                                List<Map<String, Object>> rows = byParent.getOrDefault(rowIds.get(i), List.of());
-                                parents.get(i).put(ChildRows.keyFor(relation.name()), new ChildRows(rows));
-                                children += rows.size();
+                while (!level.isEmpty()) {
+                        List<Edge> next = new ArrayList<>();
+                        for (Edge edge : level) {
+                                RelationDefinition relation = edge.node().relation;
+                                boolean needsId = !edge.node().children.isEmpty();
+                                boolean internalId = needsId && !edge.node().fields.contains("id");
+                                List<String> childFields = new ArrayList<>(edge.node().fields);
+                                if (internalId) {
+                                        childFields.add("id");
+                                }
+                                Map<UUID, List<Map<String, Object>>> byParent = fetchChildren(relation,
+                                                edge.occurrences().keySet(), childFields);
+
+                                long children = 0;
+                                Map<UUID, List<Map<String, Object>>> childTargets = new LinkedHashMap<>();
+                                Map<UUID, Long> childOccurrences = new LinkedHashMap<>();
+                                for (Map.Entry<UUID, List<Map<String, Object>>> target : edge.targets().entrySet()) {
+                                        List<Map<String, Object>> rows = byParent.getOrDefault(target.getKey(),
+                                                        List.of());
+                                        for (Map<String, Object> parentRow : target.getValue()) {
+                                                parentRow.put(ChildRows.keyFor(relation.name()), new ChildRows(rows));
+                                        }
+                                        long occurrences = edge.occurrences().get(target.getKey());
+                                        children += occurrences * rows.size();
+                                        if (needsId) {
+                                                for (Map<String, Object> row : rows) {
+                                                        UUID id = (UUID) row.get("id");
+                                                        childTargets.computeIfAbsent(id, k -> new ArrayList<>()).add(row);
+                                                        childOccurrences.merge(id, occurrences, Long::sum);
+                                                        if (internalId) {
+                                                                internalIds.add(row);
+                                                        }
+                                                }
+                                        }
+                                }
+                                if (children > maxChildRows) {
+                                        throw new TemplateResourceLimitException("Too many " + relation.name()
+                                                        + " rows for " + tableName + ": " + children + " (maximum "
+                                                        + maxChildRows + ").");
+                                }
+                                expanded += children;
+                                for (RelationNode child : edge.node().children.values()) {
+                                        next.add(new Edge(child, childTargets, childOccurrences));
+                                }
                         }
-                        if (children > maxChildRows) {
-                                throw new TemplateResourceLimitException("Too many " + relation.name() + " rows for "
-                                                + tableName + ": " + children + " (maximum " + maxChildRows + ").");
+                        if (expanded > maxExpandedRows) {
+                                throw new TemplateResourceLimitException("The selection for " + tableName
+                                                + " expands to too many rows: " + expanded + " (maximum "
+                                                + maxExpandedRows + ").");
                         }
-                        expanded += children;
+                        level = next;
                 }
-                if (expanded > maxExpandedRows) {
-                        throw new TemplateResourceLimitException("The selection for " + tableName
-                                        + " expands to too many rows: " + expanded + " (maximum " + maxExpandedRows
-                                        + ").");
-                }
+                internalIds.forEach(row -> row.remove("id"));
                 log.info("fetchWithRelations: {} returned {} rows with {} relation(s)", tableName, parents.size(),
-                                childFields.size());
+                                tree.children.size());
                 return parents;
+        }
+
+        /** The relations a selection names, as a tree keyed by relation name, with the fields read at each node. */
+        private static final class RelationNode {
+                private final RelationDefinition relation;
+                private final Map<String, RelationNode> children = new LinkedHashMap<>();
+                private final Set<String> fields = new LinkedHashSet<>();
+
+                private RelationNode(RelationDefinition relation) {
+                        this.relation = relation;
+                }
+        }
+
+        /**
+         * A relation to load for the rows of the level above: those rows by id (a duplicated parent has one map per
+         * occurrence) and how many times each id occurs in the document.
+         */
+        private record Edge(RelationNode node, Map<UUID, List<Map<String, Object>>> targets,
+                        Map<UUID, Long> occurrences) {
         }
 
         /** One query for the active children of all {@code parentIds}, grouped by parent id, in the relation's order. */
@@ -244,6 +317,9 @@ public class DataFetcherService {
                         throw new IllegalArgumentException("Table not registered: " + relation.childTable());
                 }
                 validateBasicFields(childClass, childFieldNames);
+                if (parentIds.isEmpty()) {
+                        return Map.of(); // a level above without rows: nothing to load
+                }
 
                 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
                 CriteriaQuery<Object[]> query = cb.createQuery(Object[].class);
@@ -342,14 +418,28 @@ public class DataFetcherService {
                                 basicNames);
         }
 
-        /** A relation field of a selection, resolved against the allowlist. */
-        public record RelationField(RelationDefinition relation, String childField) {
+        /**
+         * A relation field of a selection, resolved against the allowlist: the relations of its path, in order, and the
+         * field of the last one's child table.
+         */
+        public record RelationField(List<RelationDefinition> chain, String childField) {
+
+                public RelationField {
+                        chain = List.copyOf(chain);
+                }
+
+                /** The last relation of the path: the one whose child table holds {@link #childField()}. */
+                public RelationDefinition relation() {
+                        return chain.get(chain.size() - 1);
+                }
         }
 
         /**
-         * Resolves a dotted selection field name ({@code items.productName}) on {@code tableName}.
+         * Resolves a dotted selection field name ({@code items.productName}, {@code orders.items.productName}) on
+         * {@code tableName}.
          *
-         * @throws IllegalArgumentException when it is malformed, deeper than supported, or not an allowlisted relation
+         * @throws IllegalArgumentException when it is malformed, deeper than supported, or not an allowlisted chain of
+         *                                  relations
          */
         public RelationField parseRelationField(String tableName, String fieldName) {
                 TokenReference reference = TokenReference.ofSelectionField(tableName, fieldName)
@@ -362,29 +452,33 @@ public class DataFetcherService {
                         throw new IllegalArgumentException("Relation path too deep in '" + fieldName + "' for "
                                         + tableName + " (maximum " + RelationRegistry.MAX_DEPTH + ").");
                 }
-                RelationDefinition relation = relationRegistry.resolve(reference)
-                                .orElseThrow(() -> new IllegalArgumentException(
-                                                "Unknown relation '" + reference.relationName() + "' on " + tableName));
-                return new RelationField(relation, reference.field());
+                List<RelationDefinition> chain = relationRegistry.resolveChain(reference)
+                                .orElseThrow(() -> new IllegalArgumentException("Unknown relation '"
+                                                + String.join(".", reference.relationPath()) + "' on " + tableName));
+                return new RelationField(chain, reference.field());
         }
 
         private void validateRelationField(String tableName, Class<?> parentClass, String fieldName) {
                 RelationField relationField = parseRelationField(tableName, fieldName);
-                RelationDefinition relation = relationField.relation();
-                if (getBasicFields(parentClass).contains(relation.name())) {
-                        throw new IllegalArgumentException("Relation '" + relation.name() + "' on " + tableName
-                                        + " is ambiguous: a column has the same name.");
+                Class<?> levelClass = parentClass;
+                String levelTable = tableName;
+                for (RelationDefinition relation : relationField.chain()) {
+                        if (getBasicFields(levelClass).contains(relation.name())) {
+                                throw new IllegalArgumentException("Relation '" + relation.name() + "' on "
+                                                + levelTable + " is ambiguous: a column has the same name.");
+                        }
+                        levelClass = resolveEntityClass(relation.childTable());
+                        levelTable = relation.childTable();
+                        if (levelClass == null) {
+                                throw new IllegalArgumentException("Table not registered: " + relation.childTable());
+                        }
                 }
-                Class<?> childClass = resolveEntityClass(relation.childTable());
-                if (childClass == null) {
-                        throw new IllegalArgumentException("Table not registered: " + relation.childTable());
-                }
-                validateBasicFields(childClass, List.of(relationField.childField()));
+                validateBasicFields(levelClass, List.of(relationField.childField()));
         }
 
         /**
-         * The related tables a selection reads through its relation fields (empty for a flat selection). A selection
-         * needs the read authority of each of them as well as the parent's.
+         * The related tables a selection reads through its relation fields (empty for a flat selection): every table
+         * along each relation path. A selection needs the read authority of each of them as well as the parent's.
          *
          * @throws IllegalArgumentException when a relation field is invalid
          */
@@ -393,7 +487,9 @@ public class DataFetcherService {
                 if (fieldNames != null) {
                         for (String name : fieldNames) {
                                 if (name != null && name.contains(".")) {
-                                        tables.add(parseRelationField(tableName, name).relation().childTable());
+                                        for (RelationDefinition relation : parseRelationField(tableName, name).chain()) {
+                                                tables.add(relation.childTable());
+                                        }
                                 }
                         }
                 }

@@ -106,10 +106,19 @@ public class WordFileTemplateRenderer {
     private static final String DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 
     /** The relations a token may name ({@code orders.items}); the allowlist of the data layer. */
-    private final RelationRegistry relationRegistry = RelationRegistry.standard();
+    private RelationRegistry relationRegistry = RelationRegistry.standard();
 
-    /** {@code {{table.field}}} and {@code {{table.relation.field}}} for a registered relation (groups 1, 2, 3). */
-    private final Pattern tokenPattern = relationRegistry.tokenPattern();
+    /**
+     * {@code {{table.field}}} and {@code {{table.relation(.relation)*.field}}} for registered relations (groups 1, 2 =
+     * the dotted relation path, 3).
+     */
+    private Pattern tokenPattern = relationRegistry.tokenPattern();
+
+    /** Replaces the relation allowlist (tests); the token pattern follows it. */
+    void useRelationRegistry(RelationRegistry registry) {
+        this.relationRegistry = registry;
+        this.tokenPattern = registry.tokenPattern();
+    }
 
     /** Default for {@code app.document.max-rendered-rows}. */
     public static final int DEFAULT_MAX_RENDERED_ROWS = 50000;
@@ -296,13 +305,13 @@ public class WordFileTemplateRenderer {
             int height = endRow - startRow + 1;
 
             if (recordRows != null) {
-                List<String> detailRelations = new ArrayList<>(height);
+                List<List<String>> detailPaths = new ArrayList<>(height);
                 for (int r = startRow; r <= endRow; r++) {
-                    detailRelations.add(detailRelationOf(table.getRow(r), bound));
+                    detailPaths.add(detailPathOf(table.getRow(r), bound));
                 }
                 List<Map<String, Object>> records = recordRows.apply(bound);
-                if (!records.isEmpty() && detailRelations.stream().anyMatch(java.util.Objects::nonNull)) {
-                    List<RowSlot> slots = expandMasterDetail(table, startRow, detailRelations, records,
+                if (!records.isEmpty() && detailPaths.stream().anyMatch(path -> !path.isEmpty())) {
+                    List<RowSlot> slots = expandMasterDetail(table, startRow, detailPaths, records,
                             masterDetailRows);
                     rendered.add(new RenderedBlock(startRow, height, bound, slots));
                     shift += slots.size() - height;
@@ -330,7 +339,7 @@ public class WordFileTemplateRenderer {
             int records = Math.max(rowCount, 1);
             List<RowSlot> slots = new ArrayList<>(records * height);
             for (int i = 0; i < records * height; i++) {
-                slots.add(new RowSlot(i / height, -1));
+                slots.add(RowSlot.of(i / height));
             }
             rendered.add(new RenderedBlock(startRow, height, bound, slots));
             shift += (records - 1) * height;
@@ -340,51 +349,26 @@ public class WordFileTemplateRenderer {
 
     /**
      * Expands a top-level block that holds detail rows: for each record, its rows in template order, each run of
-     * contiguous detail rows of one relation repeated {@code max(children of that record, 1)} times. The planned rows
-     * are counted against {@code app.document.max-rendered-rows} before anything is cloned.
+     * contiguous detail rows of one relation repeated {@code max(children of that record, 1)} times, and inside a run,
+     * each run of rows of a deeper relation of that child repeated once per grandchild, and so on down the path. The
+     * planned rows are counted against {@code app.document.max-rendered-rows} while planning, before anything is
+     * cloned.
      * <p>
      * The block is rebuilt from copies of its template rows taken before any change, inserted after the template rows,
      * which are then removed. A plan equal to the template (one record, at most one child per run) changes nothing.
      *
-     * @param detailRelations per template row, its detail relation, or null for a master row
+     * @param detailPaths per template row, its detail relation path (empty for a master row)
      * @return the final row slots of the block
      */
-    private List<RowSlot> expandMasterDetail(XWPFTable table, int startRow, List<String> detailRelations,
+    private List<RowSlot> expandMasterDetail(XWPFTable table, int startRow, List<List<String>> detailPaths,
             List<Map<String, Object>> records, int[] masterDetailRows) {
-        int height = detailRelations.size();
-        List<Integer> sources = new ArrayList<>(); // template offset of each planned row
-        List<RowSlot> slots = new ArrayList<>();
+        int height = detailPaths.size();
+        List<PlannedRow> plan = new ArrayList<>();
         for (int record = 0; record < records.size(); record++) {
-            int offset = 0;
-            while (offset < height) {
-                String relation = detailRelations.get(offset);
-                if (relation == null) {
-                    sources.add(offset);
-                    slots.add(new RowSlot(record, -1));
-                    offset++;
-                    continue;
-                }
-                int runEnd = offset;
-                while (runEnd + 1 < height && relation.equals(detailRelations.get(runEnd + 1))) {
-                    runEnd++;
-                }
-                int children = Math.max(ChildRows.of(records.get(record), relation).size(), 1);
-                for (int child = 0; child < children; child++) {
-                    for (int o = offset; o <= runEnd; o++) {
-                        sources.add(o);
-                        slots.add(new RowSlot(record, child));
-                    }
-                }
-                offset = runEnd + 1;
-            }
+            planRows(detailPaths, 0, height - 1, 0, records.get(record), List.of(record), -1, plan, masterDetailRows);
         }
-
-        masterDetailRows[0] += slots.size();
-        if (masterDetailRows[0] > maxRenderedRows) {
-            throw new TemplateResourceLimitException("Word template expands to too many table rows: "
-                    + masterDetailRows[0] + " (maximum " + maxRenderedRows + ").");
-        }
-        if (slots.size() == height) {
+        List<RowSlot> slots = plan.stream().map(PlannedRow::slot).toList();
+        if (plan.size() == height) {
             return slots; // one record, no run repeated: the template rows are the rendered rows
         }
 
@@ -396,62 +380,112 @@ public class WordFileTemplateRenderer {
         }
         XWPFTableRow next = table.getRow(startRow + height);
         Map<Integer, CTTc> afterCells = next == null ? Map.of() : cellsByGridColumn(next.getCtRow());
-        for (int i = 0; i < sources.size(); i++) {
-            table.insertNewTableRow(startRow + height + i).getCtRow().set(templateRows[sources.get(i)]);
+        for (int i = 0; i < plan.size(); i++) {
+            table.insertNewTableRow(startRow + height + i).getCtRow().set(templateRows[plan.get(i).source()]);
         }
         for (int offset = 0; offset < height; offset++) {
             table.removeRow(startRow);
         }
-        repairVerticalMerges(table, startRow, sources, slots, detailRelations, templateCells, afterCells);
+        repairVerticalMerges(table, startRow, plan, templateCells, afterCells);
         return slots;
     }
 
     /**
+     * One rendered row of a master/detail block: the template row it copies, what it shows, and, when it is the first
+     * row of a further copy of a run (the second child onward), the template offset of that run's last row (else -1).
+     */
+    private record PlannedRow(int source, RowSlot slot, int repeatedRunEnd) {
+    }
+
+    /**
+     * Plans the template rows {@code from..to}, whose detail paths all start with the {@code depth} relations leading
+     * to {@code row}: a row whose path is exactly that long shows {@code row}; a run of rows going one relation deeper
+     * repeats once per child of {@code row} along that relation ({@code max(children, 1)}), each copy planned the same
+     * way one level down.
+     *
+     * @param indices        the row's index at each level (record, child, grandchild...)
+     * @param repeatedRunEnd the marker of the first planned row (see {@link PlannedRow})
+     */
+    private void planRows(List<List<String>> paths, int from, int to, int depth, Map<String, Object> row,
+            List<Integer> indices, int repeatedRunEnd, List<PlannedRow> plan, int[] masterDetailRows) {
+        int pending = repeatedRunEnd;
+        int offset = from;
+        while (offset <= to) {
+            List<String> path = paths.get(offset);
+            if (path.size() == depth) {
+                masterDetailRows[0]++;
+                if (masterDetailRows[0] > maxRenderedRows) {
+                    throw new TemplateResourceLimitException("Word template expands to too many table rows: "
+                            + masterDetailRows[0] + " (maximum " + maxRenderedRows + ").");
+                }
+                plan.add(new PlannedRow(offset, new RowSlot(indices), pending));
+                pending = -1;
+                offset++;
+                continue;
+            }
+            String relation = path.get(depth);
+            int runEnd = offset;
+            while (runEnd + 1 <= to && paths.get(runEnd + 1).size() > depth
+                    && relation.equals(paths.get(runEnd + 1).get(depth))) {
+                runEnd++;
+            }
+            List<Map<String, Object>> children = ChildRows.of(row, relation).rows();
+            int copies = Math.max(children.size(), 1);
+            for (int child = 0; child < copies; child++) {
+                List<Integer> childIndices = new ArrayList<>(indices);
+                childIndices.add(child);
+                planRows(paths, offset, runEnd, depth + 1, children.isEmpty() ? null : children.get(child),
+                        childIndices, child == 0 ? pending : runEnd, plan, masterDetailRows);
+            }
+            pending = -1;
+            offset = runEnd + 1;
+        }
+    }
+
+    /**
      * Keeps vertical merges consistent where expansion put a row next to one it did not follow in the template (the
-     * first row of a further child's copy of a run, the first row of a further record). Rows that keep their template
-     * neighbour are left as they are, so a merge inside a run or inside the master rows repeats per child or record.
+     * first row of a further copy of a run at any level, the first row of a further record). Rows that keep their
+     * template neighbour are left as they are, so a merge inside a run or inside the master rows repeats per copy.
      * <ul>
      * <li>A continue cell under a row without a merge in its column would continue nothing: it restarts.</li>
-     * <li>A restart cell in a further child's copy of a run, whose template merge runs through the rest of the run and
-     * past it, continues: the merge spans every child, as it spans the single template run.</li>
+     * <li>A restart cell in a further copy of a run, whose template merge runs through the rest of the run and past
+     * it, continues: the merge spans every copy, as it spans the single template run.</li>
      * </ul>
-     * A merge that starts inside a run after its first row and continues past it still joins the last child only.
+     * A merge that starts inside a run after its first row and continues past it still joins the last copy only.
      *
      * @param templateCells the cells of each template row by grid column
      * @param afterCells    the cells of the row that followed the block in the template, by grid column
      */
-    private static void repairVerticalMerges(XWPFTable table, int startRow, List<Integer> sources, List<RowSlot> slots,
-            List<String> detailRelations, List<Map<Integer, CTTc>> templateCells, Map<Integer, CTTc> afterCells) {
-        for (int i = 1; i < sources.size(); i++) {
-            int offset = sources.get(i);
-            if (offset == sources.get(i - 1) + 1) {
+    private static void repairVerticalMerges(XWPFTable table, int startRow, List<PlannedRow> plan,
+            List<Map<Integer, CTTc>> templateCells, Map<Integer, CTTc> afterCells) {
+        for (int i = 1; i < plan.size(); i++) {
+            int offset = plan.get(i).source();
+            if (offset == plan.get(i - 1).source() + 1) {
                 continue; // the same neighbour as in the template
             }
+            int runEnd = plan.get(i).repeatedRunEnd();
             Map<Integer, CTTc> above = cellsByGridColumn(table.getRow(startRow + i - 1).getCtRow());
             for (Map.Entry<Integer, CTTc> cell : cellsByGridColumn(table.getRow(startRow + i).getCtRow()).entrySet()) {
                 STMerge.Enum merge = verticalMerge(cell.getValue());
                 if (merge == STMerge.CONTINUE && verticalMerge(above.get(cell.getKey())) == null) {
                     cell.getValue().getTcPr().getVMerge().setVal(STMerge.RESTART);
-                } else if (merge == STMerge.RESTART && slots.get(i).child() > 0
-                        && mergeContinuesPastRun(offset, cell.getKey(), detailRelations, templateCells, afterCells)) {
+                } else if (merge == STMerge.RESTART && runEnd >= 0
+                        && mergeContinuesPastRun(offset, runEnd, cell.getKey(), templateCells, afterCells)) {
                     cell.getValue().getTcPr().getVMerge().setVal(STMerge.CONTINUE);
                 }
             }
         }
     }
 
-    /** True when every later template row of the run starting at {@code offset}, and the row after it, continue. */
-    private static boolean mergeContinuesPastRun(int offset, int column, List<String> detailRelations,
+    /** True when the template rows after {@code offset} up to {@code runEnd}, and the row after the run, continue. */
+    private static boolean mergeContinuesPastRun(int offset, int runEnd, int column,
             List<Map<Integer, CTTc>> templateCells, Map<Integer, CTTc> afterCells) {
-        String relation = detailRelations.get(offset);
-        int o = offset + 1;
-        while (o < detailRelations.size() && relation.equals(detailRelations.get(o))) {
+        for (int o = offset + 1; o <= runEnd; o++) {
             if (verticalMerge(templateCells.get(o).get(column)) != STMerge.CONTINUE) {
                 return false;
             }
-            o++;
         }
-        Map<Integer, CTTc> following = o < templateCells.size() ? templateCells.get(o) : afterCells;
+        Map<Integer, CTTc> following = runEnd + 1 < templateCells.size() ? templateCells.get(runEnd + 1) : afterCells;
         return verticalMerge(following.get(column)) == STMerge.CONTINUE;
     }
 
@@ -482,12 +516,29 @@ public class WordFileTemplateRenderer {
     }
 
     /**
-     * The record a physical row of a block shows and, in a detail row of a top-level block, which child of it
-     * ({@code -1} otherwise). In a child block the record is the child.
+     * What a physical row of a block shows, as an index per level: the record, then in a detail row of a top-level
+     * block the child of that record, and so on down its relation path. In a child block the record is the child.
      */
-    private record RowSlot(int record, int child) {
+    private record RowSlot(List<Integer> indices) {
+        RowSlot {
+            indices = List.copyOf(indices);
+        }
+
+        static RowSlot of(int record) {
+            return new RowSlot(List.of(record));
+        }
+
+        int record() {
+            return indices.get(0);
+        }
+
+        /** True for a detail row of a top-level block: it shows a child (or deeper) row of its record. */
+        boolean isDetail() {
+            return indices.size() > 1;
+        }
+
         Scope scope() {
-            return child < 0 ? Scope.parent(record) : Scope.child(record, child);
+            return new Scope(indices);
         }
     }
 
@@ -530,7 +581,7 @@ public class WordFileTemplateRenderer {
                 TableData parentData = tableMap.get(parentBlock.binding().toLowerCase());
                 for (int r = parentBlock.startRow(); r <= parentBlock.endRow(); r++) {
                     RowSlot slot = parentBlock.slot(r);
-                    if (slot.child() >= 0) {
+                    if (slot.isDetail()) {
                         continue; // a table nested in a detail row is filled for that child, never expanded
                     }
                     int parentIndex = slot.record();
@@ -620,9 +671,9 @@ public class WordFileTemplateRenderer {
                 if ("document".equals(m.group(1))) {
                     continue;
                 }
-                // a relation token binds its row to the relation's root table; one that is not a registered
-                // relation of that table is plain text and binds nothing
-                if (m.group(2) == null || relationRegistry.find(m.group(1), m.group(2)).isPresent()) {
+                // a relation token binds its row to the relation path's root table; one whose path is not a chain of
+                // registered relations from that table is plain text and binds nothing
+                if (m.group(2) == null || relationPath(m.group(1), m.group(2)) != null) {
                     names.add(m.group(1));
                 }
             }
@@ -639,44 +690,59 @@ public class WordFileTemplateRenderer {
     /**
      * The single relation of {@code parentTable} that this nested-table row names ({@code {{orders.items.field}}}), or
      * null when it names none or more than one. Flat tokens of the parent table do not bind (they show the parent's
-     * value in every child row); tokens of other tables or of relations of other tables bind nothing.
+     * value in every child row); tokens of other tables or of relations of other tables bind nothing. A child block
+     * expands one level only: a deeper path ({@code {{orders.items.lines.field}}}) binds its row to its first relation,
+     * and resolves within the child row.
      */
     private String soleRelationInRow(XWPFTableRow row, String parentTable) {
         Set<String> relations = new LinkedHashSet<>();
         for (XWPFTableCell cell : row.getTableCells()) {
-            collectRelations(cell.getParagraphs(), parentTable, relations);
+            Set<List<String>> paths = new LinkedHashSet<>();
+            collectRelationPaths(cell.getParagraphs(), parentTable, paths);
+            paths.forEach(path -> relations.add(path.get(0)));
         }
         return relations.size() == 1 ? relations.iterator().next() : null;
     }
 
     /**
-     * The relation of {@code table} that makes this row of a top-level block a detail row: its own cell paragraphs name
-     * it, and nothing in the row (nested tables included) names another relation of {@code table}. Null for a master
-     * row, including a row whose relation tokens are only in a nested table (an M1b parent row).
+     * The relation path of {@code table} that makes this row of a top-level block a detail row, or an empty list for a
+     * master row. The path is the deepest one its own cell paragraphs name; every path named anywhere in the row,
+     * nested tables included, must lie on it (one chain: {@code items} and {@code items.lines}, never {@code items}
+     * and {@code notes}). A row whose relation tokens are only in a nested table (an M1b parent row), or that names
+     * paths off one chain, is a master row.
      */
-    private String detailRelationOf(XWPFTableRow row, String table) {
-        Set<String> direct = new LinkedHashSet<>();
-        Set<String> all = new LinkedHashSet<>();
+    private List<String> detailPathOf(XWPFTableRow row, String table) {
+        Set<List<String>> direct = new LinkedHashSet<>();
+        Set<List<String>> all = new LinkedHashSet<>();
         for (XWPFTableCell cell : row.getTableCells()) {
-            collectRelations(cell.getParagraphs(), table, direct);
-            collectAllRelations(cell, table, all);
+            collectRelationPaths(cell.getParagraphs(), table, direct);
+            collectAllRelationPaths(cell, table, all);
         }
-        return !direct.isEmpty() && all.size() == 1 ? direct.iterator().next() : null;
+        if (direct.isEmpty()) {
+            return List.of();
+        }
+        List<String> deepest = all.stream().max(java.util.Comparator.comparingInt(List::size)).orElseThrow();
+        for (List<String> path : all) {
+            if (!deepest.subList(0, path.size()).equals(path)) {
+                return List.of(); // two branches of the relation tree: ambiguous
+            }
+        }
+        return direct.stream().max(java.util.Comparator.comparingInt(List::size)).orElseThrow();
     }
 
-    private void collectAllRelations(XWPFTableCell cell, String table, Set<String> relations) {
-        collectRelations(cell.getParagraphs(), table, relations);
+    private void collectAllRelationPaths(XWPFTableCell cell, String table, Set<List<String>> paths) {
+        collectRelationPaths(cell.getParagraphs(), table, paths);
         for (XWPFTable nested : cell.getTables()) {
             for (XWPFTableRow nestedRow : nested.getRows()) {
                 for (XWPFTableCell nestedCell : nestedRow.getTableCells()) {
-                    collectAllRelations(nestedCell, table, relations);
+                    collectAllRelationPaths(nestedCell, table, paths);
                 }
             }
         }
     }
 
-    /** The registered relations of {@code table} named in the paragraphs ({@code {{table.relation.field}}}). */
-    private void collectRelations(List<XWPFParagraph> paragraphs, String table, Set<String> relations) {
+    /** The relation paths of {@code table} named in the paragraphs ({@code {{table.relation(.relation)*.field}}}). */
+    private void collectRelationPaths(List<XWPFParagraph> paragraphs, String table, Set<List<String>> paths) {
         for (XWPFParagraph p : paragraphs) {
             String text = p.getText();
             if (text == null) {
@@ -684,12 +750,20 @@ public class WordFileTemplateRenderer {
             }
             Matcher m = tokenPattern.matcher(text);
             while (m.find()) {
-                if (m.group(2) != null && m.group(1).equalsIgnoreCase(table)
-                        && relationRegistry.find(m.group(1), m.group(2)).isPresent()) {
-                    relations.add(m.group(2));
+                if (m.group(2) != null && m.group(1).equalsIgnoreCase(table)) {
+                    List<String> path = relationPath(m.group(1), m.group(2));
+                    if (path != null) {
+                        paths.add(path);
+                    }
                 }
             }
         }
+    }
+
+    /** The relation names of a dotted path, when they are a registered chain from {@code root}; else null. */
+    private List<String> relationPath(String root, String dottedPath) {
+        List<String> path = List.of(dottedPath.split("\\."));
+        return relationRegistry.resolvePath(root, path).isPresent() ? path : null;
     }
 
     /**
@@ -868,7 +942,7 @@ public class WordFileTemplateRenderer {
      */
     private void fillBlockCell(XWPFTableCell cell, DocumentContext context, TokenResolver resolver, RowSlot slot,
             java.util.function.IntFunction<List<RenderedBlock>> childBlocksOf, Set<XWPFParagraph> filled) {
-        if (slot.child() >= 0) {
+        if (slot.isDetail()) {
             fillCellContents(cell, context, resolver, slot.scope(), filled);
             return;
         }

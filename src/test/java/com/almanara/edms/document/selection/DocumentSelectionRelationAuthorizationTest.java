@@ -148,9 +148,64 @@ class DocumentSelectionRelationAuthorizationTest {
         assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId, requests("orders", "lines.productName")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown relation");
         assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId, requests("orders", "items.lines.sku")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown relation 'items.lines'");
+        assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId,
+                requests("orders", "items.a.b.c.sku")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("too deep");
 
         verify(repository, never()).deleteByGeneratedDocumentId(any());
+        verify(repository, never()).saveAll(any());
+    }
+
+    // ------------------------------------------------------------ M1d: every table of a relation chain
+
+    /** customers.orders (ORDER_READ) then orders.items, here over employees (EMPLOYEE_READ). */
+    private void relateCustomersOrdersEmployees() {
+        ReflectionTestUtils.setField(fetcher, "relationRegistry", new RelationRegistry(List.of(
+                new RelationDefinition("customers", "orders", "orders", "customer", List.of()),
+                new RelationDefinition("orders", "items", "employees", "order", List.of()))));
+    }
+
+    @Test
+    void aDeepSelectionNeedsTheAuthorityOfEveryTableOfTheChain() {
+        relateCustomersOrdersEmployees();
+        loginWith("DOCUMENT_CREATE", "CUSTOMER_READ", "ORDER_READ", "EMPLOYEE_READ");
+
+        service.saveSelectionsFromRequests(docId, requests("customers", "name", "orders.items.firstName"));
+
+        verify(repository).saveAll(any());
+    }
+
+    @Test
+    void aDeepSelectionWithoutTheMiddleOrTheLastAuthorityIsRejected() {
+        relateCustomersOrdersEmployees();
+
+        loginWith("DOCUMENT_CREATE", "CUSTOMER_READ", "EMPLOYEE_READ");
+        assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId,
+                requests("customers", "orders.items.firstName")))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("ORDER_READ");
+
+        loginWith("DOCUMENT_CREATE", "CUSTOMER_READ", "ORDER_READ");
+        assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId,
+                requests("customers", "orders.items.firstName")))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("EMPLOYEE_READ");
+
+        loginWith("DOCUMENT_CREATE", "ORDER_READ", "EMPLOYEE_READ");
+        assertThatThrownBy(() -> service.create(request("customers", "orders.items.firstName")))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("CUSTOMER_READ");
+
+        verify(repository, never()).deleteByGeneratedDocumentId(any());
+        verify(repository, never()).saveAll(any());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void aBrokenChainIsRejectedAsUnknown() {
+        relateCustomersOrdersEmployees();
+        loginWith("DOCUMENT_CREATE", "CUSTOMER_READ", "ORDER_READ", "EMPLOYEE_READ");
+
+        assertThatThrownBy(() -> service.saveSelectionsFromRequests(docId, requests("customers", "items.firstName")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown relation 'items'");
         verify(repository, never()).saveAll(any());
     }
 }

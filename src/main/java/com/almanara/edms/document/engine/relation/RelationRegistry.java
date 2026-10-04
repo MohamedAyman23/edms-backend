@@ -1,5 +1,6 @@
 package com.almanara.edms.document.engine.relation;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -16,12 +17,13 @@ import com.almanara.edms.document.engine.token.TokenReference;
  * The relations templates may use, as an explicit allowlist (like the table registry in {@code DataFetcherService}):
  * nothing is derived by walking JPA associations, so a relation to a sensitive entity cannot be reached by naming it.
  * <p>
- * M1 supports a single relation segment ({@link #MAX_DEPTH}). Deeper paths ({@code orders.items.lines.field}) are the
- * extension point: add definitions whose {@code parentTable} is a child table, and raise the depth.
+ * A relation path is a chain of up to {@link #MAX_DEPTH} relations, each starting at the child table of the one before
+ * ({@code customers.orders.items.field}: {@code customers.orders}, then {@code orders.items}). The bound also stops a
+ * cyclic allowlist (a table related to itself) from producing unbounded paths.
  */
 public final class RelationRegistry {
 
-    public static final int MAX_DEPTH = 1;
+    public static final int MAX_DEPTH = 3;
 
     private final Map<String, RelationDefinition> byKey = new HashMap<>();
 
@@ -47,21 +49,38 @@ public final class RelationRegistry {
         return Optional.ofNullable(byKey.get(key(parentTable, name)));
     }
 
-    /** The relations along {@code path} from {@code root}; empty when any is unknown or the path is too deep. */
+    /**
+     * The relations along {@code path} from {@code root}, each starting at the child table of the previous one; empty
+     * when any is unknown, the chain breaks or the path is longer than {@link #MAX_DEPTH}.
+     */
     public Optional<List<RelationDefinition>> resolvePath(String root, List<String> path) {
         if (path == null || path.isEmpty() || path.size() > MAX_DEPTH) {
             return Optional.empty();
         }
-        Optional<RelationDefinition> relation = find(root, path.get(0));
-        return relation.map(List::of);
+        List<RelationDefinition> chain = new ArrayList<>(path.size());
+        String table = root;
+        for (String name : path) {
+            Optional<RelationDefinition> relation = find(table, name);
+            if (relation.isEmpty()) {
+                return Optional.empty();
+            }
+            chain.add(relation.get());
+            table = relation.get().childTable();
+        }
+        return Optional.of(List.copyOf(chain));
     }
 
-    /** The relation a non-flat reference points at, if it is registered and within the supported depth. */
+    /** The first relation a non-flat reference points at, if its whole path is registered and within the depth. */
     public Optional<RelationDefinition> resolve(TokenReference reference) {
+        return resolveChain(reference).map(chain -> chain.get(0));
+    }
+
+    /** The relations along a non-flat reference's path, if it is registered and within the supported depth. */
+    public Optional<List<RelationDefinition>> resolveChain(TokenReference reference) {
         if (reference == null || reference.isFlat()) {
             return Optional.empty();
         }
-        return resolvePath(reference.root(), reference.relationPath()).map(path -> path.get(0));
+        return resolvePath(reference.root(), reference.relationPath());
     }
 
     /** True when a selection's field names include a relation field ({@code items.productName}). */
@@ -70,16 +89,18 @@ public final class RelationRegistry {
     }
 
     /**
-     * The Word token pattern: {@code {{root.field}}} or {@code {{root.relation.field}}}, where {@code relation} is one of
-     * the registered relation names. Groups: 1 = root, 2 = relation (null for a flat token), 3 = field. A three-part
-     * token naming a relation that is not registered does not match at all, so it stays untouched text. Whether
-     * {@code relation} belongs to {@code root} is a separate check (see {@link #find}).
+     * The Word token pattern: {@code {{root.field}}} or {@code {{root.relation(.relation)*.field}}}, where every
+     * {@code relation} is one of the registered relation names. Groups: 1 = root, 2 = the relation path joined by dots
+     * (null for a flat token), 3 = field. A token naming a relation that is not registered does not match at all, so
+     * it stays untouched text. Whether the path is a chain from {@code root} is a separate check (see
+     * {@link #resolvePath}).
      */
     public Pattern tokenPattern() {
         String relations = byKey.values().stream().map(RelationDefinition::name).distinct().sorted()
                 .collect(Collectors.joining("|"));
-        return Pattern.compile("\\{\\{([a-zA-Z_][a-zA-Z0-9_]*)\\.(?:(" + (relations.isEmpty() ? "(?!)" : relations)
-                + ")\\.)?([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
+        String relation = "(?:" + (relations.isEmpty() ? "(?!)" : relations) + ")";
+        return Pattern.compile("\\{\\{([a-zA-Z_][a-zA-Z0-9_]*)\\.(?:(" + relation + "(?:\\." + relation + "){0,"
+                + (MAX_DEPTH - 1) + "})\\.)?([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
     }
 
     private static String key(String parentTable, String name) {

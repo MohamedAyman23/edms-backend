@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.almanara.edms.document.engine.relation.RelationDefinition.OrderBy;
 import com.almanara.edms.document.engine.token.TokenReference;
 
-/** M1a: the relation allowlist: one relation, depth 1, nothing derived from JPA. */
+/** The relation allowlist: explicit relations, chains of up to MAX_DEPTH, nothing derived from JPA. */
 class RelationRegistryTest {
 
     private final RelationRegistry registry = RelationRegistry.standard();
@@ -41,13 +41,79 @@ class RelationRegistryTest {
     }
 
     @Test
-    void pathsAreLimitedToOneRelation() {
-        assertThat(RelationRegistry.MAX_DEPTH).isEqualTo(1);
+    void theStandardRegistryHasNoPathBeyondOrdersItems() {
         assertThat(registry.resolvePath("orders", List.of("items"))).isPresent();
         assertThat(registry.resolvePath("orders", List.of("items", "lines"))).isEmpty();
         assertThat(registry.resolvePath("orders", List.of())).isEmpty();
         assertThat(registry.resolvePath("orders", null)).isEmpty();
         assertThat(registry.resolvePath("orders", List.of("nope"))).isEmpty();
+    }
+
+    // ------------------------------------------------------------ M1d: relation chains
+
+    /** customers.orders (orders.customer) then orders.items (order_items.order): the real depth-2 chain. */
+    private static final RelationRegistry CHAIN = new RelationRegistry(List.of(
+            new RelationDefinition("customers", "orders", "orders", "customer", List.of(new OrderBy("createdAt", true))),
+            new RelationDefinition("orders", "items", "order_items", "order", List.of(new OrderBy("createdAt", true)))));
+
+    @Test
+    void aPathResolvesToTheChainOfItsRelations() {
+        List<RelationDefinition> chain = CHAIN.resolvePath("customers", List.of("orders", "items")).orElseThrow();
+
+        assertThat(chain).extracting(RelationDefinition::name).containsExactly("orders", "items");
+        assertThat(chain).extracting(RelationDefinition::childTable).containsExactly("orders", "order_items");
+        assertThat(CHAIN.resolvePath("CUSTOMERS", List.of("orders", "items"))).isPresent();
+        assertThat(CHAIN.resolveChain(TokenReference.parse("customers.orders.items.productName").orElseThrow()))
+                .hasValue(chain);
+        assertThat(CHAIN.resolve(TokenReference.parse("customers.orders.items.productName").orElseThrow()))
+                .hasValue(chain.get(0));
+    }
+
+    @Test
+    void aBrokenChainDoesNotResolve() {
+        // items is a relation of orders, not of customers; orders is not a relation of order_items
+        assertThat(CHAIN.resolvePath("customers", List.of("items"))).isEmpty();
+        assertThat(CHAIN.resolvePath("customers", List.of("items", "orders"))).isEmpty();
+        assertThat(CHAIN.resolvePath("customers", List.of("orders", "orders"))).isEmpty();
+        assertThat(CHAIN.resolvePath("customers", List.of("orders", "items", "items"))).isEmpty();
+        assertThat(CHAIN.resolveChain(TokenReference.parse("customers.orders.nope.field").orElseThrow())).isEmpty();
+        assertThat(CHAIN.resolveChain(TokenReference.parse("customers.name").orElseThrow())).isEmpty(); // flat
+        assertThat(CHAIN.resolveChain(null)).isEmpty();
+    }
+
+    @Test
+    void pathsAreLimitedToThreeRelationsEvenWithACyclicAllowlist() {
+        RelationRegistry cyclic = new RelationRegistry(
+                List.of(new RelationDefinition("employees", "reports", "employees", "manager", List.of())));
+
+        assertThat(RelationRegistry.MAX_DEPTH).isEqualTo(3);
+        assertThat(cyclic.resolvePath("employees", List.of("reports", "reports", "reports"))).isPresent();
+        assertThat(cyclic.resolvePath("employees", List.of("reports", "reports", "reports", "reports"))).isEmpty();
+        var pattern = cyclic.tokenPattern();
+        assertThat(pattern.matcher("{{employees.reports.reports.reports.name}}").matches()).isTrue();
+        assertThat(pattern.matcher("{{employees.reports.reports.reports.reports.name}}").find()).isFalse();
+    }
+
+    @Test
+    void theTokenPatternCapturesTheWholeRelationPath() {
+        var pattern = CHAIN.tokenPattern();
+
+        var deep = pattern.matcher("{{customers.orders.items.productName}}");
+        assertThat(deep.matches()).isTrue();
+        assertThat(deep.group(1)).isEqualTo("customers");
+        assertThat(deep.group(2)).isEqualTo("orders.items");
+        assertThat(deep.group(3)).isEqualTo("productName");
+
+        var oneLevel = pattern.matcher("{{customers.orders.orderNumber}}");
+        assertThat(oneLevel.matches()).isTrue();
+        assertThat(oneLevel.group(2)).isEqualTo("orders");
+
+        var fieldNamedLikeARelation = pattern.matcher("{{customers.orders.items}}");
+        assertThat(fieldNamedLikeARelation.matches()).isTrue();
+        assertThat(fieldNamedLikeARelation.group(2)).isEqualTo("orders");
+        assertThat(fieldNamedLikeARelation.group(3)).isEqualTo("items");
+
+        assertThat(pattern.matcher("{{customers.orders.nope.field}}").find()).isFalse();
     }
 
     @Test

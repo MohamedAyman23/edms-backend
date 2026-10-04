@@ -43,6 +43,8 @@ import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.document.engine.dto.ChildRows;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
+import com.almanara.edms.document.engine.relation.RelationDefinition;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.order.entity.Order;
 
 import jakarta.persistence.EntityManagerFactory;
@@ -343,6 +345,8 @@ class DataFetcherRelationPostgresTest {
             assertThatThrownBy(() -> fetcher.validateFieldNames("customers", List.of("items.productName")))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown relation");
             assertThatThrownBy(() -> fetcher.validateFieldNames("orders", List.of("items.lines.sku")))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown relation 'items.lines'");
+            assertThatThrownBy(() -> fetcher.validateFieldNames("orders", List.of("items.a.b.c.sku")))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("too deep");
             assertThatThrownBy(() -> fetcher.validateFieldNames("orders", List.of("items.order")))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("relation/collection");
@@ -450,6 +454,224 @@ class DataFetcherRelationPostgresTest {
                 assertThatThrownBy(() -> fetcher.fetchWithRelations("orders", Order.class, List.of(a, a, a), FIELDS))
                         .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Too many rows selected");
             }
+        });
+    }
+
+    // ------------------------------------------------------------ M1d: customers -> orders -> items
+
+    /** The real depth-2 chain: customers.orders over orders.customer, then orders.items over order_items.order. */
+    private static final RelationRegistry CHAIN = new RelationRegistry(List.of(
+            new RelationDefinition("customers", "orders", "orders", "customer",
+                    List.of(new RelationDefinition.OrderBy("createdAt", true))),
+            new RelationDefinition("orders", "items", "order_items", "order",
+                    List.of(new RelationDefinition.OrderBy("createdAt", true)))));
+
+    private static final List<String> DEEP_FIELDS = List.of("companyName", "orders.orderNumber",
+            "orders.items.productName");
+
+    private DataFetcherService chainFetcher(EntityManagerFactory emf) {
+        DataFetcherService fetcher = fetcher(emf);
+        ReflectionTestUtils.setField(fetcher, "relationRegistry", CHAIN);
+        return fetcher;
+    }
+
+    private UUID customer(Connection c, String name) throws SQLException {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("customer_code", "K-" + UUID.randomUUID());
+        values.put("company_name", name);
+        values.put("is_active", true);
+        return insert(c, "customers", values);
+    }
+
+    private UUID order(Connection c, UUID customer, String number, long createdSeconds, boolean active)
+            throws SQLException {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("customer_id", customer);
+        values.put("order_number", number);
+        values.put("is_active", active);
+        values.put("created_at", OffsetDateTime.ofInstant(T0.plusSeconds(createdSeconds), ZoneOffset.UTC));
+        return insert(c, "orders", values);
+    }
+
+    private static List<Map<String, Object>> orders(Map<String, Object> customer) {
+        return ChildRows.of(customer, "orders").rows();
+    }
+
+    private static List<String> orderNumbers(Map<String, Object> customer) {
+        return orders(customer).stream().map(r -> (String) r.get("orderNumber")).toList();
+    }
+
+    @Test
+    void eachLevelIsLoadedByOneQueryInOrderWithActiveRowsOnly() {
+        runner().run(context -> {
+            try (Connection c = connect()) {
+                UUID k1 = customer(c, "K1");
+                UUID k2 = customer(c, "K2");
+                UUID k3 = customer(c, "K3");
+                UUID o1 = order(c, k1, "O1", 10, true);
+                UUID o2 = order(c, k1, "O2", 5, true); // earlier, so first
+                UUID o3 = order(c, k1, "O3-inactive", 1, false);
+                UUID o4 = order(c, k2, "O4", 1, true);
+                item(c, o1, "I-late", 1, 20, true);
+                item(c, o1, "I-early", 2, 10, true);
+                item(c, o1, "I-inactive", 3, 1, false);
+                item(c, o3, "under-an-inactive-order", 4, 1, true);
+                item(c, o4, "J1", 5, 1, true);
+                EntityManagerFactory emf = context.getBean(EntityManagerFactory.class);
+                DataFetcherService fetcher = chainFetcher(emf);
+                emf.unwrap(SessionFactory.class).getStatistics().clear();
+
+                List<Map<String, Object>> rows = fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1, k2, k3), DEEP_FIELDS);
+
+                assertThat(statements(emf)).isEqualTo(3); // customers, every order, every item
+                assertThat(rows).extracting(r -> r.get("companyName")).containsExactly("K1", "K2", "K3");
+                assertThat(orderNumbers(rows.get(0))).containsExactly("O2", "O1");
+                assertThat(orderNumbers(rows.get(1))).containsExactly("O4");
+                assertThat(orders(rows.get(2))).isEmpty();
+                assertThat(names(orders(rows.get(0)).get(0))).isEmpty(); // O2 has no items
+                assertThat(names(orders(rows.get(0)).get(1))).containsExactly("I-early", "I-late");
+                assertThat(names(orders(rows.get(1)).get(0))).containsExactly("J1");
+                // the order id fetched to load the items is not part of the result
+                assertThat(orders(rows.get(0))).allSatisfy(
+                        order -> assertThat(order).containsOnlyKeys("orderNumber", "@items"));
+                assertThat(ChildRows.of(orders(rows.get(0)).get(1), "items").rows()).allSatisfy(
+                        item -> assertThat(item).containsOnlyKeys("productName"));
+            }
+        });
+    }
+
+    @Test
+    void aSelectedIdAtAMiddleLevelIsKeptAndOnlyDeepFieldsStillGiveOneRowPerParent() {
+        runner().run(context -> {
+            try (Connection c = connect()) {
+                UUID k1 = customer(c, "K1");
+                UUID o1 = order(c, k1, "O1", 1, true);
+                item(c, o1, "I1", 1, 1, true);
+                DataFetcherService fetcher = chainFetcher(context.getBean(EntityManagerFactory.class));
+
+                Map<String, Object> withId = fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1),
+                        List.of("orders.id", "orders.items.productName")).get(0);
+                assertThat(orders(withId).get(0)).containsOnlyKeys("id", "@items").containsEntry("id", o1);
+
+                Map<String, Object> deepOnly = fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1),
+                        List.of("orders.items.productName")).get(0);
+                assertThat(deepOnly).containsOnlyKeys("@orders");
+                assertThat(orders(deepOnly).get(0)).containsOnlyKeys("@items");
+                assertThat(names(orders(deepOnly).get(0))).containsExactly("I1");
+            }
+        });
+    }
+
+    @Test
+    void aDuplicatedParentRepeatsItsWholeTreeAndCountsItEveryTime() {
+        runner().run(context -> {
+            try (Connection c = connect()) {
+                UUID k1 = customer(c, "K1");
+                UUID o1 = order(c, k1, "O1", 1, true);
+                item(c, o1, "I1", 1, 1, true);
+                item(c, o1, "I2", 2, 2, true);
+                DataFetcherService fetcher = chainFetcher(context.getBean(EntityManagerFactory.class));
+
+                List<Map<String, Object>> rows = fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1, k1), DEEP_FIELDS);
+                assertThat(rows).hasSize(2);
+                assertThat(names(orders(rows.get(0)).get(0))).containsExactly("I1", "I2");
+                assertThat(names(orders(rows.get(1)).get(0))).containsExactly("I1", "I2");
+
+                // 2 items x 2 occurrences = 4 item rows; 2 customers + 2 orders + 4 items = 8 rows in all
+                ReflectionTestUtils.setField(fetcher, "maxChildRows", 3);
+                assertThatThrownBy(() -> fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1, k1), DEEP_FIELDS))
+                        .isInstanceOf(TemplateResourceLimitException.class)
+                        .hasMessageContaining("Too many items rows for customers: 4 (maximum 3)");
+                ReflectionTestUtils.setField(fetcher, "maxChildRows", 4);
+                ReflectionTestUtils.setField(fetcher, "maxExpandedRows", 7);
+                assertThatThrownBy(() -> fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1, k1), DEEP_FIELDS))
+                        .isInstanceOf(TemplateResourceLimitException.class).hasMessageContaining("8 (maximum 7)");
+                ReflectionTestUtils.setField(fetcher, "maxExpandedRows", 8);
+                assertThat(fetcher.fetchWithRelations("customers", com.almanara.edms.customer.entity.Customer.class,
+                        List.of(k1, k1), DEEP_FIELDS)).hasSize(2);
+            }
+        });
+    }
+
+    @Test
+    void theExpansionLimitStopsBeforeADeeperLevelIsFetched() {
+        runner().run(context -> {
+            try (Connection c = connect()) {
+                UUID k1 = customer(c, "K1");
+                UUID o1 = order(c, k1, "O1", 1, true);
+                order(c, k1, "O2", 2, true);
+                item(c, o1, "I1", 1, 1, true);
+                EntityManagerFactory emf = context.getBean(EntityManagerFactory.class);
+                DataFetcherService fetcher = chainFetcher(emf);
+                ReflectionTestUtils.setField(fetcher, "maxExpandedRows", 2); // 1 customer + 2 orders = 3
+                emf.unwrap(SessionFactory.class).getStatistics().clear();
+
+                assertThatThrownBy(() -> fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1), DEEP_FIELDS))
+                        .isInstanceOf(TemplateResourceLimitException.class).hasMessageContaining("3 (maximum 2)");
+                assertThat(statements(emf)).isEqualTo(2); // the items were never queried
+            }
+        });
+    }
+
+    @Test
+    void deepFieldsAreValidatedAlongTheWholeChainAndReportEveryTable() {
+        runner().run(context -> {
+            DataFetcherService fetcher = chainFetcher(context.getBean(EntityManagerFactory.class));
+
+            fetcher.validateFieldNames("customers", List.of("companyName", "orders.orderNumber",
+                    "orders.items.productName"));
+
+            assertThatThrownBy(() -> fetcher.validateFieldNames("customers", List.of("orders.items.nope")))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown field 'nope'");
+            assertThatThrownBy(() -> fetcher.validateFieldNames("customers", List.of("orders.nope.x")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Unknown relation 'orders.nope'");
+            assertThatThrownBy(() -> fetcher.validateFieldNames("customers", List.of("items.productName")))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown relation 'items'");
+            assertThatThrownBy(() -> fetcher.validateFieldNames("customers", List.of("orders.items.order")))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("relation/collection");
+            assertThat(fetcher.relationTables("customers", List.of("companyName", "orders.items.productName",
+                    "orders.orderNumber"))).containsExactly("orders", "order_items");
+        });
+    }
+
+    @Test
+    void aLevelWithoutRowsSkipsTheQueriesBelowIt() {
+        runner().run(context -> {
+            try (Connection c = connect()) {
+                UUID k1 = customer(c, "K1");
+                EntityManagerFactory emf = context.getBean(EntityManagerFactory.class);
+                DataFetcherService fetcher = chainFetcher(emf);
+                emf.unwrap(SessionFactory.class).getStatistics().clear();
+
+                List<Map<String, Object>> rows = fetcher.fetchWithRelations("customers",
+                        com.almanara.edms.customer.entity.Customer.class, List.of(k1), DEEP_FIELDS);
+
+                assertThat(statements(emf)).isEqualTo(2); // customers, orders; no items query for no orders
+                assertThat(orders(rows.get(0))).isEmpty();
+            }
+        });
+    }
+
+    @Test
+    void aDeeperRelationNamedLikeAColumnOfItsParentTableIsAmbiguous() {
+        runner().run(context -> {
+            DataFetcherService fetcher = fetcher(context.getBean(EntityManagerFactory.class));
+            // orders.status is also a column of orders
+            ReflectionTestUtils.setField(fetcher, "relationRegistry", new RelationRegistry(List.of(
+                    new RelationDefinition("customers", "orders", "orders", "customer", List.of()),
+                    new RelationDefinition("orders", "status", "order_items", "order", List.of()))));
+
+            assertThatThrownBy(() -> fetcher.validateFieldNames("customers", List.of("orders.status.productName")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Relation 'status' on orders is ambiguous");
         });
     }
 }
