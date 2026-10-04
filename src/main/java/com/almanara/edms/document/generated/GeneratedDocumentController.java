@@ -9,6 +9,7 @@ import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.service.FileStorageService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Pageable;
@@ -34,6 +35,10 @@ public class GeneratedDocumentController
     private final GeneratedDocumentService service;
     private final FileStorageService fileStorageService;
     private final DocumentDataAccess dataAccess;
+
+    /** Longest lifetime a presigned download URL may be given: a URL stays usable after its access is revoked. */
+    @Value("${app.document.presigned-url.max-seconds:3600}")
+    private long maxPresignedUrlSeconds = 3600;
 
     @Override
     protected GeneratedDocumentService service() {
@@ -99,6 +104,9 @@ public class GeneratedDocumentController
     @PreAuthorize("hasAuthority('DOCUMENT_DOWNLOAD')")
     public ResponseEntity<String> getPresignedUrl(@PathVariable UUID id,
             @RequestParam(defaultValue = "300") long expirySeconds) {
+        if (expirySeconds < 1 || expirySeconds > maxPresignedUrlSeconds) {
+            throw new IllegalArgumentException("expirySeconds must be between 1 and " + maxPresignedUrlSeconds);
+        }
         GeneratedDocumentResponse docResponse = service().findById(id);
         dataAccess.requireDocumentDataReadable(id);
         requireFileGenerated(docResponse);

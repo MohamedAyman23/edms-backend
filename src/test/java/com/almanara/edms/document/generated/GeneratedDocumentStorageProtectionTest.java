@@ -253,4 +253,46 @@ class GeneratedDocumentStorageProtectionTest {
         assertThat(entity.getFileSize()).isEqualTo(10L);
         assertThat(entity.getMimeType()).isEqualTo("application/pdf");
     }
+
+    // ------------------------------------------------------------ DE-14: bounded presigned-URL lifetime
+
+    private static final String KEY = "generated/pdf/Invoice_INV-1.pdf";
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = { 0, -1, 3601, Long.MAX_VALUE })
+    void anExpiryOutsideOneSecondToTheMaximumIsRejectedBeforeAnyLookupOrStorageCall(long expirySeconds) {
+        GeneratedDocumentController controller = controllerFor(KEY);
+
+        assertThatThrownBy(() -> controller.getPresignedUrl(UUID.randomUUID(), expirySeconds))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("expirySeconds must be between 1 and 3600");
+
+        verify(lastDocs, never()).findById(any());
+        verifyNoInteractions(storage, selections);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = { 1, 300, 3600 })
+    void anExpiryWithinTheRangeIsPresignedForExactlyThatLong(long expirySeconds) {
+        GeneratedDocumentController controller = controllerFor(KEY);
+        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+
+        assertThat(controller.getPresignedUrl(UUID.randomUUID(), expirySeconds).getBody()).isEqualTo("https://signed");
+
+        verify(storage).generatePresignedUrl(KEY, Duration.ofSeconds(expirySeconds));
+    }
+
+    @Test
+    void theMaximumIsConfigurable() {
+        GeneratedDocumentController controller = controllerFor(KEY);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "maxPresignedUrlSeconds", 600L);
+        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+
+        assertThat(controller.getPresignedUrl(UUID.randomUUID(), 600).getBody()).isEqualTo("https://signed");
+        assertThatThrownBy(() -> controller.getPresignedUrl(UUID.randomUUID(), 601))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("expirySeconds must be between 1 and 600");
+
+        verify(storage).generatePresignedUrl(KEY, Duration.ofSeconds(600)); // only the valid request was presigned
+    }
 }
