@@ -4,12 +4,14 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -141,6 +143,10 @@ public class ExcelTemplateRenderer {
             TokenResolver resolver = new TokenResolver(tables.entrySet().stream()
                     .map(entry -> new TableData(entry.getKey(), entry.getValue().rows())).toList(),
                     RelationRegistry.standard());
+            // One formula-parsing view of the workbook for the whole render. It reads sheets and names from the
+            // workbook as they are; its only cache (the workbook's Excel tables by name) cannot go stale, because
+            // rendering never adds or removes a table.
+            FormulaParsingWorkbook parsingWorkbook = parsingWorkbook(workbook);
 
             // Expand blocks top-to-bottom per sheet. Rows inserted for one block
             // push every later block on that sheet down by the same amount
@@ -172,7 +178,7 @@ public class ExcelTemplateRenderer {
                 int shift = shiftBySheet.getOrDefault(block.sheet(), 0);
                 int startRow = block.startRow() + shift;
                 int endRow = block.endRow() + shift;
-                expandBlock(sheet, startRow, endRow, rowCount, budget);
+                expandBlock(sheet, startRow, endRow, rowCount, budget, parsingWorkbook);
 
                 int height = endRow - startRow + 1;
                 int records = Math.max(rowCount, 1);
@@ -181,8 +187,8 @@ public class ExcelTemplateRenderer {
                 shiftBySheet.put(block.sheet(), shift + (records - 1) * height);
             }
 
-            applyFormulaTokens(workbook, renderedBlocks, formulaFields);
-            fillTokens(workbook, context, tables, resolver, renderedBlocks);
+            applyFormulaTokens(workbook, renderedBlocks, formulaFields, parsingWorkbook);
+            fillTokens(workbook, new FillState(context, tables, resolver, renderedBlocks));
             recalculateFormulas(workbook);
 
             // The metadata sheet only drives rendering: it must not ship in the generated file.
@@ -251,7 +257,8 @@ public class ExcelTemplateRenderer {
 
     // ---------- Block Expansion ----------
 
-    private void expandBlock(Sheet sheet, int startRow, int endRow, int rowCount, RenderedRowBudget budget) {
+    private void expandBlock(Sheet sheet, int startRow, int endRow, int rowCount, RenderedRowBudget budget,
+            FormulaParsingWorkbook parsingWorkbook) {
         if (startRow < 0 || endRow < startRow) {
             throw new IllegalArgumentException("Invalid repeating block.");
         }
@@ -300,7 +307,8 @@ public class ExcelTemplateRenderer {
                 Row target = sheet.getRow(destStart + offset);
                 if (target == null)
                     target = sheet.createRow(destStart + offset);
-                copyRow(sourceRows.get(offset), target, sheet, startRow + offset, destStart + offset);
+                copyRow(sourceRows.get(offset), target, sheet, startRow + offset, destStart + offset,
+                        parsingWorkbook);
             }
         }
 
@@ -319,9 +327,7 @@ public class ExcelTemplateRenderer {
     // ---------- Token Replacement ----------
 
     // write to the merged anchor cell, not the clicked cell
-    private void fillTokens(Workbook workbook, DocumentContext context,
-            Map<String, TableData> tables, TokenResolver resolver,
-            List<RenderedBlock> blocks) {
+    private void fillTokens(Workbook workbook, FillState state) {
 
         // Scoped locally per render call — style indices are only meaningful within
         // this one workbook, and this service is a singleton bean handling many
@@ -329,48 +335,41 @@ public class ExcelTemplateRenderer {
         Map<Integer, CellStyle> wrapStyleCache = new HashMap<>();
 
         for (Sheet sheet : workbook) {
+            MergedAnchors anchors = MergedAnchors.prepare(sheet);
             for (Row row : sheet) {
                 for (Cell cell : row) {
-                    if (cell.getCellType() != CellType.STRING)
+                    if (!isTokenCell(cell))
                         continue;
 
                     String original = cell.getStringCellValue();
-                    if (original == null || !original.contains("{{"))
-                        continue;
 
                     // ----- RESOLVE MERGED ANCHOR -----
-                    CellAddress anchor = resolveMergedAnchor(sheet, cell.getRowIndex(), cell.getColumnIndex());
+                    CellAddress anchor = anchors.anchorOf(cell.getRowIndex(), cell.getColumnIndex());
                     Cell targetCell = sheet.getRow(anchor.getRow()).getCell(anchor.getColumn());
                     if (targetCell == null) {
                         targetCell = sheet.getRow(anchor.getRow()).createCell(anchor.getColumn());
                     }
 
-                    // A cell that is exactly one {{sum:table.field}} token becomes a numeric total.
-                    Matcher soleSum = SUM_TOKEN_PATTERN.matcher(original.trim());
-                    if (soleSum.matches()) {
-                        setSoleTokenValue(targetCell, original, sumOfField(soleSum.group(1), soleSum.group(2), resolver),
+                    CompiledCell compiled = state.compiled.computeIfAbsent(original, CompiledCell::compile);
+                    switch (compiled.kind()) {
+                        // A cell that is exactly one {{sum:table.field}} token becomes a numeric total.
+                        case SOLE_SUM -> setSoleTokenValue(targetCell, original, sumOfField(compiled.sole(), state),
                                 wrapStyleCache);
-                        continue;
-                    }
-
-                    // A sole {{table.field}} token is filled from the typed value: a real Number becomes a
-                    // numeric cell, text (identifiers, codes, phone numbers...) is never parsed into a number.
-                    if (SOLE_TOKEN_PATTERN.matcher(original.trim()).matches()) {
-                        Object typed = resolveSoleTokenValue(original.trim(), sheet.getSheetName(), row.getRowNum(),
-                                context, tables, resolver, blocks);
-                        setSoleTokenValue(targetCell, original, typed, wrapStyleCache);
-                        continue;
-                    }
-
-                    String replaced = replaceTokens(original, sheet.getSheetName(), row.getRowNum(),
-                            context, tables, resolver, blocks);
-
-                    if (!original.equals(replaced)) {
-                        log.debug("Cell {} (anchor {}) : '{}' -> '{}'",
-                                cell.getAddress().formatAsString(),
-                                anchor.formatAsString(),
-                                original, replaced);
-                        setSmartValue(targetCell, original, replaced, wrapStyleCache);
+                        // A sole {{table.field}} token is filled from the typed value: a real Number becomes a
+                        // numeric cell, text (identifiers, codes, phone numbers...) is never parsed into a number.
+                        case SOLE_FIELD -> setSoleTokenValue(targetCell, original,
+                                resolveSoleTokenValue(compiled.sole(), sheet.getSheetName(), row.getRowNum(), state),
+                                wrapStyleCache);
+                        case TEXT -> {
+                            String replaced = replaceTokens(compiled, sheet.getSheetName(), row.getRowNum(), state);
+                            if (!original.equals(replaced)) {
+                                log.debug("Cell {} (anchor {}) : '{}' -> '{}'",
+                                        cell.getAddress().formatAsString(),
+                                        anchor.formatAsString(),
+                                        original, replaced);
+                                setSmartValue(targetCell, original, replaced, wrapStyleCache);
+                            }
+                        }
                     }
                 }
             }
@@ -403,18 +402,11 @@ public class ExcelTemplateRenderer {
         return decimal.precision() <= 15;
     }
 
-    private Object resolveSoleTokenValue(String token, String sheetName, int rowIndex, DocumentContext context,
-            Map<String, TableData> tables, TokenResolver resolver, List<RenderedBlock> blocks) {
-        Matcher matcher = TOKEN_PATTERN.matcher(token);
-        if (!matcher.find()) {
-            return "";
+    private Object resolveSoleTokenValue(Token token, String sheetName, int rowIndex, FillState state) {
+        if ("document".equalsIgnoreCase(token.table())) {
+            return resolveDocumentField(token.field(), state.context);
         }
-        String namespace = matcher.group(1);
-        String field = matcher.group(2);
-        if ("document".equalsIgnoreCase(namespace)) {
-            return resolveDocumentField(field, context);
-        }
-        return resolveTableFieldValue(namespace, field, sheetName, rowIndex, tables, resolver, blocks);
+        return resolveTableFieldValue(token, sheetName, rowIndex, state);
     }
 
     private void setSmartValue(Cell cell, String original, String value, Map<Integer, CellStyle> wrapStyleCache) {
@@ -432,58 +424,49 @@ public class ExcelTemplateRenderer {
         cell.setCellValue(value);
     }
 
-    private String replaceTokens(String text, String sheetName, int rowIndex,
-            DocumentContext context,
-            Map<String, TableData> tables, TokenResolver resolver,
-            List<RenderedBlock> blocks) {
-
-        if (text == null || !text.contains("{{")) {
-            return text;
-        }
-
-        // One pass over every token kind: a replacement is final and never rescanned, so a data value or a runtime
-        // value that happens to contain "{{...}}" stays literal text instead of being evaluated by a later pass.
-        Matcher matcher = ANY_TOKEN_PATTERN.matcher(text);
-        StringBuffer sb = new StringBuffer();
-        while (matcher.find()) {
-            String value;
-            if (matcher.group(1) != null) {
-                // {{sum:table.field}}
-                value = sumOfField(matcher.group(1), matcher.group(2), resolver).toPlainString();
-            } else if (matcher.group(3) != null) {
-                // {{collection:table.field|delimiter}}
-                value = collectionValue(matcher.group(3), matcher.group(4), matcher.group(5), resolver);
-            } else if (matcher.group(6) != null) {
-                // {{runtime:key|default}}
-                String key = matcher.group(6);
-                String defaultValue = unescapeSpecialChars(matcher.group(7));
-                Map<String, String> runtimeValues = context.runtimeValues();
-                String provided = runtimeValues != null ? runtimeValues.get(key) : null;
-                value = (provided != null && !provided.isBlank()) ? provided : defaultValue;
-                log.debug("RUNTIME token: key={}, hasUserValue={}", key, provided != null && !provided.isBlank());
-            } else {
-                // {{table.field}} / {{document.field}}
-                String namespace = matcher.group(8);
-                String field = matcher.group(9);
-                value = "document".equalsIgnoreCase(namespace)
-                        ? resolveDocumentField(field, context)
-                        : resolveTableField(namespace, field, sheetName, rowIndex, tables, resolver, blocks);
+    // One pass over every token kind: a replacement is final and never rescanned, so a data value or a runtime
+    // value that happens to contain "{{...}}" stays literal text instead of being evaluated by a later pass.
+    private String replaceTokens(CompiledCell compiled, String sheetName, int rowIndex, FillState state) {
+        StringBuilder text = new StringBuilder();
+        for (Object part : compiled.parts()) {
+            if (!(part instanceof Token token)) {
+                text.append((String) part);
+                continue;
             }
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(value == null ? "" : value));
+            String value = switch (token.kind()) {
+                // {{sum:table.field}}
+                case SUM -> sumOfField(token, state).toPlainString();
+                // {{collection:table.field|delimiter}}
+                case COLLECTION -> collectionValue(token, state);
+                // {{runtime:key|default}}
+                case RUNTIME -> runtimeValue(token, state.context);
+                // {{table.field}} / {{document.field}}
+                case FIELD -> "document".equalsIgnoreCase(token.table())
+                        ? resolveDocumentField(token.field(), state.context)
+                        : resolveTableField(token, sheetName, rowIndex, state);
+            };
+            text.append(value == null ? "" : value);
         }
-        matcher.appendTail(sb);
-        text = sb.toString();
+        return text.toString();
+    }
 
-        return text;
+    private String runtimeValue(Token token, DocumentContext context) {
+        String key = token.field();
+        Map<String, String> runtimeValues = context.runtimeValues();
+        String provided = runtimeValues != null ? runtimeValues.get(key) : null;
+        log.debug("RUNTIME token: key={}, hasUserValue={}", key, provided != null && !provided.isBlank());
+        return (provided != null && !provided.isBlank()) ? provided : token.argument();
     }
 
     /** The values of a field over every row of the table, joined by the delimiter (default ", "). */
-    private String collectionValue(String tableName, String fieldName, String rawDelimiter,
-            TokenResolver resolver) {
-        TokenReference reference = flatReference(tableName, fieldName, resolver);
+    private String collectionValue(Token token, FillState state) {
+        TokenReference reference = state.supported(token);
+        if (reference == null) {
+            return "";
+        }
         // the resolver joins with ", " when the (unescaped) delimiter is null
-        return reference == null ? ""
-                : resolver.collection(reference, unescapeSpecialChars(rawDelimiter), Scope.DOCUMENT);
+        return state.collections.computeIfAbsent(new CollectionKey(reference, token.argument()),
+                key -> state.resolver.collection(key.reference(), key.delimiter(), Scope.DOCUMENT));
     }
 
     /**
@@ -491,17 +474,13 @@ public class ExcelTemplateRenderer {
      * binary double), numeric strings are parsed as decimals, and null, missing, non-numeric and non-finite
      * values are ignored.
      */
-    private BigDecimal sumOfField(String tableName, String fieldName, TokenResolver resolver) {
-        log.debug("SUM token: table={}, field={}", tableName, fieldName);
-        TokenReference reference = flatReference(tableName, fieldName, resolver);
-        BigDecimal sum = reference == null ? BigDecimal.ZERO : resolver.sum(reference, Scope.DOCUMENT);
+    private BigDecimal sumOfField(Token token, FillState state) {
+        log.debug("SUM token: table={}, field={}", token.table(), token.field());
+        TokenReference reference = state.supported(token);
+        BigDecimal sum = reference == null ? BigDecimal.ZERO
+                : state.sums.computeIfAbsent(reference, key -> state.resolver.sum(key, Scope.DOCUMENT));
         log.debug("SUM result: {}", sum);
         return sum;
-    }
-
-    /** {@code table.field} as a reference the resolver can read, or null (the token then resolves to nothing). */
-    private static TokenReference flatReference(String tableName, String fieldName, TokenResolver resolver) {
-        return TokenReference.parse(tableName + "." + fieldName).filter(resolver::supports).orElse(null);
     }
 
     private String resolveDocumentField(String field, DocumentContext context) {
@@ -514,39 +493,25 @@ public class ExcelTemplateRenderer {
         };
     }
 
-    private String resolveTableField(String tableName, String fieldName,
-            String sheetName, int rowIndex,
-            Map<String, TableData> tables, TokenResolver resolver,
-            List<RenderedBlock> blocks) {
-        Object value = resolveTableFieldValue(tableName, fieldName, sheetName, rowIndex, tables, resolver, blocks);
+    private String resolveTableField(Token token, String sheetName, int rowIndex, FillState state) {
+        Object value = resolveTableFieldValue(token, sheetName, rowIndex, state);
         return value == null ? "" : String.valueOf(value);
     }
 
     /** The raw (typed) value of a table field for the record at the given row, or null when there is none. */
-    private Object resolveTableFieldValue(String tableName, String fieldName,
-            String sheetName, int rowIndex,
-            Map<String, TableData> tables, TokenResolver resolver,
-            List<RenderedBlock> blocks) {
-
-        TableData table = tables.get(normalize(tableName));
+    private Object resolveTableFieldValue(Token token, String sheetName, int rowIndex, FillState state) {
+        String tableName = token.table();
+        TableData table = state.tables.get(normalize(tableName));
         if (table == null || table.rows() == null || table.rows().isEmpty()) {
             log.warn("Table not found or empty: {}", tableName);
             return null;
         }
 
-        // Block coordinates are already post-expansion; each record occupies
-        // `height` consecutive rows.
+        // Block coordinates are already post-expansion; a row outside a block of this table shows its first record.
         int dataRowIndex = 0;
-        for (RenderedBlock block : blocks) {
-            if (!block.sheet().equals(sheetName))
-                continue;
-            if (!block.table().equalsIgnoreCase(tableName))
-                continue;
-
-            if (rowIndex >= block.startRow() && rowIndex <= block.endRow()) {
-                dataRowIndex = (rowIndex - block.startRow()) / block.height();
-                break;
-            }
+        RenderedBlock block = state.blocks.blockAt(sheetName, rowIndex);
+        if (block != null && block.table().equalsIgnoreCase(tableName)) {
+            dataRowIndex = block.recordAt(rowIndex);
         }
 
         if (dataRowIndex >= table.rows().size()) {
@@ -554,8 +519,8 @@ public class ExcelTemplateRenderer {
             return null;
         }
 
-        TokenReference reference = flatReference(tableName, fieldName, resolver);
-        return reference == null ? null : resolver.value(reference, Scope.parent(dataRowIndex));
+        TokenReference reference = state.supported(token);
+        return reference == null ? null : state.resolver.value(reference, Scope.parent(dataRowIndex));
     }
 
     /*
@@ -631,7 +596,8 @@ public class ExcelTemplateRenderer {
 
     // ---------- Row Copying ----------
 
-    private void copyRow(RowSnapshot source, Row target, Sheet sheet, int sourceRow, int targetRow) {
+    private void copyRow(RowSnapshot source, Row target, Sheet sheet, int sourceRow, int targetRow,
+            FormulaParsingWorkbook parsingWorkbook) {
         if (source.height() != null) {
             target.setHeight(source.height());
         } else {
@@ -650,7 +616,7 @@ public class ExcelTemplateRenderer {
                 case ERROR -> targetCell.setCellErrorValue((Byte) srcCell.value());
                 case FORMULA -> {
                     String formula = (String) srcCell.value();
-                    targetCell.setCellFormula(copyFormula(sheet, formula, sourceRow, targetRow));
+                    targetCell.setCellFormula(copyFormula(sheet, formula, sourceRow, targetRow, parsingWorkbook));
                 }
                 case BLANK -> targetCell.setBlank();
                 default -> {
@@ -672,13 +638,13 @@ public class ExcelTemplateRenderer {
      * become #REF! like in Excel. If the formula can't be parsed, it's kept
      * unchanged.
      */
-    private String copyFormula(Sheet sheet, String formula, int sourceRow, int targetRow) {
+    private String copyFormula(Sheet sheet, String formula, int sourceRow, int targetRow,
+            FormulaParsingWorkbook parsingWorkbook) {
         if (formula == null || formula.isBlank() || sourceRow == targetRow) {
             return formula;
         }
 
         Workbook workbook = sheet.getWorkbook();
-        FormulaParsingWorkbook parsingWorkbook = parsingWorkbook(workbook);
         if (parsingWorkbook == null) {
             log.warn("Unsupported workbook type {} — formula '{}' copied unchanged",
                     workbook.getClass().getSimpleName(), formula);
@@ -805,11 +771,10 @@ public class ExcelTemplateRenderer {
      * formula token with a real formula, validated by POI before writing.
      */
     private void applyFormulaTokens(Workbook workbook, List<RenderedBlock> renderedBlocks,
-            Map<String, FieldPosition> positions) {
+            Map<String, FieldPosition> positions, FormulaParsingWorkbook parsingWorkbook) {
         if (positions.isEmpty()) {
             return;
         }
-        FormulaParsingWorkbook parsingWorkbook = parsingWorkbook(workbook);
         for (Sheet sheet : workbook) {
             for (Row row : sheet) {
                 for (Cell cell : row) {
@@ -834,7 +799,7 @@ public class ExcelTemplateRenderer {
                         if (block.height() > 1) {
                             // A multi-row block becomes one argument per record; Excel (and POI) allow at most 255.
                             // Checked before the list is built: the same template and data would fail on every retry.
-                            int records = (block.endRow() - block.startRow() + 1) / block.height();
+                            int records = block.records();
                             int maxArgs = SpreadsheetVersion.EXCEL2007.getMaxFunctionArgs();
                             if (records > maxArgs) {
                                 throw new TemplateResourceLimitException("Formula token at " + sheetName + "!"
@@ -867,8 +832,8 @@ public class ExcelTemplateRenderer {
 
     /** The field's cell in every rendered record of the block. */
     private static String fieldReference(RenderedBlock block, FieldPosition position) {
-        int records = (block.endRow() - block.startRow() + 1) / block.height();
-        int firstRow = block.startRow() + position.rowOffset();
+        int records = block.records();
+        int firstRow = block.firstRowOf(0) + position.rowOffset();
         if (block.height() == 1) {
             return new CellRangeAddress(firstRow, firstRow + records - 1, position.column(), position.column())
                     .formatAsString();
@@ -877,7 +842,7 @@ public class ExcelTemplateRenderer {
         // POI can evaluate the former, so PDFs get correct cached values.
         List<String> cells = new ArrayList<>(records);
         for (int k = 0; k < records; k++) {
-            cells.add(new CellAddress(firstRow + k * block.height(), position.column()).formatAsString());
+            cells.add(new CellAddress(block.firstRowOf(k) + position.rowOffset(), position.column()).formatAsString());
         }
         return String.join(",", cells);
     }
@@ -1005,7 +970,7 @@ public class ExcelTemplateRenderer {
         return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 
-    private String unescapeSpecialChars(String raw) {
+    private static String unescapeSpecialChars(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -1018,20 +983,243 @@ public class ExcelTemplateRenderer {
                 .replace("\\\\", "\\");
     }
 
-    // ---------- Helper to resolve merged anchor ----------
-    private CellAddress resolveMergedAnchor(Sheet sheet, int rowIndex, int columnIndex) {
-        for (CellRangeAddress region : sheet.getMergedRegions()) {
-            if (region.isInRange(rowIndex, columnIndex)) {
-                return new CellAddress(region.getFirstRow(), region.getFirstColumn());
-            }
-        }
-        return new CellAddress(rowIndex, columnIndex);
-    }
-
     // ---------- Inner Snapshot Records ----------
 
-    /** A repeating block after expansion: final row range plus the template block height. */
+    /**
+     * A repeating block after expansion: final row range plus the template block height. Every record shows the
+     * template rows once, so which record a row shows is arithmetic; callers go through {@link #records()},
+     * {@link #recordAt(int)} and {@link #firstRowOf(int)} rather than repeating it.
+     */
     private record RenderedBlock(String sheet, int startRow, int endRow, int height, String table) {
+
+        /** How many records the block shows (one for a block without data, whose template rows stay). */
+        int records() {
+            return (endRow - startRow + 1) / height;
+        }
+
+        /** The record a row of the block shows. */
+        int recordAt(int row) {
+            return (row - startRow) / height;
+        }
+
+        /** The first row of a record. */
+        int firstRowOf(int record) {
+            return startRow + record * height;
+        }
+    }
+
+    /** The rendered blocks of each sheet in row order, so the block holding a row is found by binary search. */
+    private static final class BlockIndex {
+
+        private final Map<String, List<RenderedBlock>> bySheet = new HashMap<>();
+
+        BlockIndex(List<RenderedBlock> blocks) {
+            for (RenderedBlock block : blocks) {
+                bySheet.computeIfAbsent(block.sheet(), sheet -> new ArrayList<>()).add(block);
+            }
+            bySheet.values().forEach(sheetBlocks -> sheetBlocks.sort(Comparator.comparingInt(RenderedBlock::startRow)));
+        }
+
+        /** The block holding {@code row} on {@code sheet}, or null. Blocks of a sheet never overlap (validated). */
+        RenderedBlock blockAt(String sheet, int row) {
+            List<RenderedBlock> sheetBlocks = bySheet.get(sheet);
+            if (sheetBlocks == null) {
+                return null;
+            }
+            RenderedBlock candidate = null;
+            int low = 0;
+            int high = sheetBlocks.size() - 1;
+            while (low <= high) {
+                int middle = (low + high) >>> 1;
+                RenderedBlock block = sheetBlocks.get(middle);
+                if (block.startRow() <= row) {
+                    candidate = block;
+                    low = middle + 1;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            return candidate != null && row <= candidate.endRow() ? candidate : null;
+        }
+    }
+
+    /**
+     * The merged-region anchor of each token cell of a sheet, found in one pass over the regions instead of a scan of
+     * every region per token cell. As before, a cell in several (overlapping) regions belongs to the first of them in
+     * sheet order, and a cell in none is its own anchor. Merged regions do not change while tokens are filled.
+     */
+    private static final class MergedAnchors {
+
+        private final Map<Long, CellAddress> anchors = new HashMap<>();
+
+        /**
+         * Indexes the token cells of {@code sheet} and creates any anchor row or cell they write to that the file does
+         * not have, before the cells are iterated: creating it during the iteration would fail.
+         */
+        static MergedAnchors prepare(Sheet sheet) {
+            MergedAnchors index = new MergedAnchors();
+            List<CellRangeAddress> regions = sheet.getMergedRegions();
+            if (regions.isEmpty()) {
+                return index;
+            }
+            TreeMap<Integer, List<Integer>> tokenColumnsByRow = new TreeMap<>();
+            for (Row row : sheet) {
+                for (Cell cell : row) {
+                    if (isTokenCell(cell)) {
+                        tokenColumnsByRow.computeIfAbsent(cell.getRowIndex(), r -> new ArrayList<>())
+                                .add(cell.getColumnIndex());
+                    }
+                }
+            }
+            for (CellRangeAddress region : regions) {
+                int from = Math.min(region.getFirstRow(), region.getLastRow());
+                int to = Math.max(region.getFirstRow(), region.getLastRow());
+                for (Map.Entry<Integer, List<Integer>> tokenRow : tokenColumnsByRow.subMap(from, true, to, true)
+                        .entrySet()) {
+                    for (int column : tokenRow.getValue()) {
+                        if (region.isInRange(tokenRow.getKey(), column)) {
+                            index.anchors.putIfAbsent(key(tokenRow.getKey(), column),
+                                    new CellAddress(region.getFirstRow(), region.getFirstColumn()));
+                        }
+                    }
+                }
+            }
+            for (CellAddress anchor : index.anchors.values()) {
+                Row row = sheet.getRow(anchor.getRow());
+                if (row == null) {
+                    row = sheet.createRow(anchor.getRow());
+                }
+                if (row.getCell(anchor.getColumn()) == null) {
+                    row.createCell(anchor.getColumn());
+                }
+            }
+            return index;
+        }
+
+        /** The anchor of a token cell: the top-left cell of its merged region, or the cell itself. */
+        CellAddress anchorOf(int row, int column) {
+            CellAddress anchor = anchors.get(key(row, column));
+            return anchor != null ? anchor : new CellAddress(row, column);
+        }
+
+        private static long key(int row, int column) {
+            return ((long) row << 32) | (column & 0xFFFFFFFFL);
+        }
+    }
+
+    /** A text cell that may hold tokens: the cells the token pass reads. */
+    private static boolean isTokenCell(Cell cell) {
+        if (cell.getCellType() != CellType.STRING) {
+            return false;
+        }
+        String value = cell.getStringCellValue();
+        return value != null && value.contains("{{");
+    }
+
+    /** What a token of a text cell is: {@code sum:}, {@code collection:}, {@code runtime:} or a table/document field. */
+    private enum TokenKind {
+        SUM, COLLECTION, RUNTIME, FIELD
+    }
+
+    /**
+     * One parsed token. {@code table}/{@code field} are the token's {@code table.field} (a runtime token's key is its
+     * field), {@code reference} their shared-resolver reference (null when they are not one), and {@code argument} the
+     * unescaped collection delimiter or runtime default.
+     */
+    private record Token(TokenKind kind, String table, String field, TokenReference reference, String argument) {
+
+        static Token of(TokenKind kind, String table, String field, String argument) {
+            TokenReference reference = table == null ? null : TokenReference.parse(table + "." + field).orElse(null);
+            return new Token(kind, table, field, reference, argument);
+        }
+    }
+
+    /**
+     * The parsed form of one cell text, so copies of a block row (which repeat the same texts) are parsed once: a cell
+     * that is exactly one {@code {{sum:table.field}}} or one {@code {{table.field}}} token ({@code sole}), or text whose
+     * {@code parts} are literal strings and tokens.
+     */
+    private record CompiledCell(Kind kind, Token sole, List<Object> parts) {
+
+        enum Kind {
+            SOLE_SUM, SOLE_FIELD, TEXT
+        }
+
+        /** The same classification and token grammar as matching the text with the token patterns each time. */
+        static CompiledCell compile(String text) {
+            String trimmed = text.trim();
+            Matcher soleSum = SUM_TOKEN_PATTERN.matcher(trimmed);
+            if (soleSum.matches()) {
+                return new CompiledCell(Kind.SOLE_SUM,
+                        Token.of(TokenKind.SUM, soleSum.group(1), soleSum.group(2), null), List.of());
+            }
+            if (SOLE_TOKEN_PATTERN.matcher(trimmed).matches()) {
+                Matcher field = TOKEN_PATTERN.matcher(trimmed);
+                if (field.find()) {
+                    return new CompiledCell(Kind.SOLE_FIELD,
+                            Token.of(TokenKind.FIELD, field.group(1), field.group(2), null), List.of());
+                }
+            }
+            List<Object> parts = new ArrayList<>();
+            Matcher matcher = ANY_TOKEN_PATTERN.matcher(text);
+            int last = 0;
+            while (matcher.find()) {
+                if (matcher.start() > last) {
+                    parts.add(text.substring(last, matcher.start()));
+                }
+                if (matcher.group(1) != null) {
+                    parts.add(Token.of(TokenKind.SUM, matcher.group(1), matcher.group(2), null));
+                } else if (matcher.group(3) != null) {
+                    parts.add(Token.of(TokenKind.COLLECTION, matcher.group(3), matcher.group(4),
+                            unescapeSpecialChars(matcher.group(5))));
+                } else if (matcher.group(6) != null) {
+                    parts.add(Token.of(TokenKind.RUNTIME, null, matcher.group(6),
+                            unescapeSpecialChars(matcher.group(7))));
+                } else {
+                    parts.add(Token.of(TokenKind.FIELD, matcher.group(8), matcher.group(9), null));
+                }
+                last = matcher.end();
+            }
+            if (last < text.length()) {
+                parts.add(text.substring(last));
+            }
+            return new CompiledCell(Kind.TEXT, null, List.copyOf(parts));
+        }
+    }
+
+    /** A collection total: the reference and its (unescaped) delimiter, null for the default. */
+    private record CollectionKey(TokenReference reference, String delimiter) {
+    }
+
+    /**
+     * What one render's token pass shares: the data, the resolver, the block each row belongs to, the parsed form of
+     * each distinct cell text, and the flat totals already computed (a flat {@code sum:}/{@code collection:} covers
+     * every row of its table wherever it appears, so its value is the same in every cell). Scoped to one render call:
+     * this service is a singleton, so none of it may be a field. Its maps hold one entry per distinct cell text or
+     * token of the workbook.
+     */
+    private static final class FillState {
+
+        final DocumentContext context;
+        final Map<String, TableData> tables;
+        final TokenResolver resolver;
+        final BlockIndex blocks;
+        final Map<String, CompiledCell> compiled = new HashMap<>();
+        final Map<TokenReference, BigDecimal> sums = new HashMap<>();
+        final Map<CollectionKey, String> collections = new HashMap<>();
+
+        FillState(DocumentContext context, Map<String, TableData> tables, TokenResolver resolver,
+                List<RenderedBlock> blocks) {
+            this.context = context;
+            this.tables = tables;
+            this.resolver = resolver;
+            this.blocks = new BlockIndex(blocks);
+        }
+
+        /** The token's reference when the resolver can read it, or null (the token then resolves to nothing). */
+        TokenReference supported(Token token) {
+            return token.reference() != null && resolver.supports(token.reference()) ? token.reference() : null;
+        }
     }
 
     private record RowSnapshot(Short height, boolean zeroHeight, List<CellSnapshot> cells) {
