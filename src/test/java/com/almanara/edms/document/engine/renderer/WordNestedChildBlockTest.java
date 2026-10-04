@@ -1,6 +1,7 @@
 package com.almanara.edms.document.engine.renderer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import java.awt.image.BufferedImage;
@@ -401,5 +402,44 @@ class WordNestedChildBlockTest {
 
         assertThat(withChildRows).isEqualTo(withoutChildRows);
         assertThat(withChildRows).contains("Doc DOC-1 first O1");
+    }
+
+    // ------------------------------------------------------------ DE-04: one rendered-row limit for every block
+
+    private List<Map<String, Object>> twoOrdersWithTwoAndThreeItems() {
+        return List.of(order("O1", item("A1", 1), item("A2", 2)), order("O2", item("B1", 3), item("B2", 4),
+                item("B3", 5)));
+    }
+
+    @Test
+    void flatRepeatingRowsCountAgainstTheRenderedRowLimit() throws Exception {
+        byte[] flat = template("Product"); // the nested table holds no child block: only the 2 order rows repeat
+        org.springframework.test.util.ReflectionTestUtils.setField(renderer, "maxRenderedRows", 1);
+
+        assertThatThrownBy(() -> renderer.renderBytes(flat, context(twoOrdersWithTwoAndThreeItems())))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.TemplateResourceLimitException.class)
+                .hasMessageContaining("too many table rows: 2 (maximum 1)");
+    }
+
+    @Test
+    void nestedChildRowsCountAgainstTheSameLimit() throws Exception {
+        // 2 order rows + 2 + 3 item rows = 7: only the nested child blocks take it past 6
+        org.springframework.test.util.ReflectionTestUtils.setField(renderer, "maxRenderedRows", 6);
+
+        assertThatThrownBy(() -> renderer.renderBytes(standardTemplate(), context(twoOrdersWithTwoAndThreeItems())))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.TemplateResourceLimitException.class)
+                .hasMessageContaining("(maximum 6)");
+    }
+
+    @Test
+    void renderingWithinTheLimitIsUnchanged() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(renderer, "maxRenderedRows", 7);
+
+        byte[] rendered = renderer.renderBytes(standardTemplate(), context(twoOrdersWithTwoAndThreeItems()));
+
+        try (XWPFDocument doc = open(rendered)) {
+            assertThat(nestedRows(doc, 1)).containsExactly("Product", "A1 x 1", "A2 x 2", "end");
+            assertThat(nestedRows(doc, 2)).containsExactly("Product", "B1 x 3", "B2 x 4", "B3 x 5", "end");
+        }
     }
 }

@@ -131,4 +131,105 @@ class DocumentConversionServiceTest {
         assertThat(first).startsWith("-env:UserInstallation=file:");
         assertThat(second).startsWith("-env:UserInstallation=file:").isNotEqualTo(first);
     }
+
+    // ------------------------------------------------------------ DE-06: a bounded number of conversions at once
+
+    /** A conversion that succeeds: writes the PDF LibreOffice would write next to its log. */
+    private static Object convertsSuccessfully(org.mockito.invocation.InvocationOnMock inv) throws Exception {
+        Path logFile = inv.getArgument(1);
+        Files.write(logFile.getParent().resolve("input.pdf"), "%PDF".getBytes());
+        return 0;
+    }
+
+    @Test
+    void noMoreConversionsRunAtOnceThanConfigured() throws Exception {
+        ReflectionTestUtils.setField(service, "maxConcurrent", 2);
+        DocumentConversionService spy = spy(service);
+        java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger mostAtOnce = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(inv -> {
+            mostAtOnce.accumulateAndGet(running.incrementAndGet(), Math::max);
+            Thread.sleep(150);
+            running.decrementAndGet();
+            return convertsSuccessfully(inv);
+        }).when(spy).run(any(), any(), any());
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(6);
+        try {
+            List<java.util.concurrent.Future<byte[]>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                results.add(pool.submit(() -> spy.toPdf(new byte[] { 1 }, "xlsx")));
+            }
+            for (java.util.concurrent.Future<byte[]> result : results) {
+                assertThat(new String(result.get(30, java.util.concurrent.TimeUnit.SECONDS))).isEqualTo("%PDF");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(mostAtOnce.get()).isEqualTo(2);
+    }
+
+    @Test
+    void aFailedOrTimedOutConversionReleasesItsSlot() throws Exception {
+        ReflectionTestUtils.setField(service, "maxConcurrent", 1);
+        ReflectionTestUtils.setField(service, "acquireTimeoutMs", 500L);
+        DocumentConversionService spy = spy(service);
+        doThrow(new IllegalStateException("LibreOffice conversion timed out after 120s")) // a timeout
+                .doReturn(3) // a failed conversion (non-zero exit)
+                .doAnswer(DocumentConversionServiceTest::convertsSuccessfully)
+                .when(spy).run(any(), any(), any());
+
+        assertThatThrownBy(() -> spy.toPdf(new byte[] { 1 }, "xlsx")).hasMessageContaining("timed out");
+        assertThatThrownBy(() -> spy.toPdf(new byte[] { 1 }, "xlsx")).hasMessageContaining("exit 3");
+        // with the only slot leaked this would wait 500 ms and fail for want of a slot
+        assertThat(new String(spy.toPdf(new byte[] { 1 }, "xlsx"))).isEqualTo("%PDF");
+    }
+
+    @Test
+    void waitingForASlotIsBoundedByTheAcquisitionTimeoutNotTheConversionTimeout() throws Exception {
+        ReflectionTestUtils.setField(service, "maxConcurrent", 1);
+        ReflectionTestUtils.setField(service, "timeoutSeconds", 120L); // the conversion timeout
+        ReflectionTestUtils.setField(service, "acquireTimeoutMs", 300L);
+        DocumentConversionService spy = spy(service);
+        java.util.concurrent.CountDownLatch busy = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(inv -> {
+            busy.countDown();
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            return convertsSuccessfully(inv);
+        }).when(spy).run(any(), any(), any());
+        Thread first = new Thread(() -> spy.toPdf(new byte[] { 1 }, "xlsx"));
+        first.start();
+        try {
+            assertThat(busy.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            long started = System.nanoTime();
+            // an IllegalStateException is not a permanent failure: the generation is retried
+            assertThatThrownBy(() -> spy.toPdf(new byte[] { 1 }, "xlsx"))
+                    .isExactlyInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("No PDF conversion slot became free within 300 ms");
+            long waitedMs = (System.nanoTime() - started) / 1_000_000;
+            assertThat(waitedMs).isBetween(250L, 5_000L); // about 300 ms, nowhere near 120 s
+        } finally {
+            release.countDown();
+            first.join(10_000);
+        }
+    }
+
+    @Test
+    void theAcquisitionTimeoutLeavesTheConversionTimeoutUnchanged() throws Exception {
+        ReflectionTestUtils.setField(service, "timeoutSeconds", 120L);
+        ReflectionTestUtils.setField(service, "acquireTimeoutMs", 50L);
+        DocumentConversionService spy = spy(service);
+        List<Duration> timeouts = new java.util.ArrayList<>();
+        doAnswer(inv -> {
+            timeouts.add(inv.getArgument(2));
+            return convertsSuccessfully(inv);
+        }).when(spy).run(any(), any(), any());
+
+        spy.toPdf(new byte[] { 1 }, "xlsx");
+
+        assertThat(timeouts).containsExactly(Duration.ofSeconds(120));
+    }
 }

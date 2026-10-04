@@ -40,6 +40,7 @@ import org.apache.poi.ss.util.CellAddress;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFEvaluationWorkbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.almanara.edms.document.engine.dto.DocumentContext;
@@ -90,6 +91,10 @@ public class ExcelTemplateRenderer {
     private final FileStorageService fileStorageService;
     private final ExcelWorkbookService workbookService;
     private final ExcelTemplateMetadataService metadataService;
+
+    /** Most rows the repeating blocks of one workbook may expand into (shared limit with Word). */
+    @Value("${app.document.max-rendered-rows:50000}")
+    private int maxRenderedRows = RenderedRowBudget.DEFAULT_MAX_RENDERED_ROWS;
 
     // ---------- Public API ----------
 
@@ -148,6 +153,7 @@ public class ExcelTemplateRenderer {
             Map<String, FieldPosition> formulaFields = locateFormulaTokenFields(workbook, blocks);
 
             List<RenderedBlock> renderedBlocks = new ArrayList<>(blocks.size());
+            RenderedRowBudget budget = new RenderedRowBudget(maxRenderedRows, "Excel template expands to too many rows");
             Map<String, Integer> shiftBySheet = new HashMap<>();
             for (ExcelTemplateMetadataService.ExcelTemplateBlock block : blocks) {
                 TableData table = tables.get(normalize(block.table()));
@@ -159,7 +165,7 @@ public class ExcelTemplateRenderer {
                 int shift = shiftBySheet.getOrDefault(block.sheet(), 0);
                 int startRow = block.startRow() + shift;
                 int endRow = block.endRow() + shift;
-                expandBlock(sheet, startRow, endRow, rowCount);
+                expandBlock(sheet, startRow, endRow, rowCount, budget);
 
                 int height = endRow - startRow + 1;
                 int records = Math.max(rowCount, 1);
@@ -238,18 +244,19 @@ public class ExcelTemplateRenderer {
 
     // ---------- Block Expansion ----------
 
-    private void expandBlock(Sheet sheet, int startRow, int endRow, int rowCount) {
+    private void expandBlock(Sheet sheet, int startRow, int endRow, int rowCount, RenderedRowBudget budget) {
         if (startRow < 0 || endRow < startRow) {
             throw new IllegalArgumentException("Invalid repeating block.");
         }
 
         int height = endRow - startRow + 1;
-        if (rowCount <= 0) {
-            clearTokens(sheet, startRow, endRow);
+        if (rowCount <= 1) {
+            budget.reserve(height); // the template rows themselves: one record, or blanked
+            if (rowCount <= 0) {
+                clearTokens(sheet, startRow, endRow);
+            }
             return;
         }
-        if (rowCount == 1)
-            return;
 
         // Never expand past the sheet's hard row limit (checked before any row is moved or copied).
         long extraRowsLong = (long) (rowCount - 1) * height;
@@ -258,6 +265,8 @@ public class ExcelTemplateRenderer {
             throw new IllegalArgumentException("Sheet '" + sheet.getSheetName() + "' would exceed the Excel limit of "
                     + (maxRowIndex + 1) + " rows: " + rowCount + " records of " + height + " rows each.");
         }
+        // The shared rendered-row limit, also before any row is moved or copied.
+        budget.reserve((long) rowCount * height);
         int extraRows = (int) extraRowsLong;
 
         List<CellRangeAddress> blockMerges = sheet.getMergedRegions().stream()

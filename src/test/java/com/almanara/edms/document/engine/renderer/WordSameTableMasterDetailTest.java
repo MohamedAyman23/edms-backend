@@ -484,17 +484,27 @@ class WordSameTableMasterDetailTest {
                 order("O2", item("B1", 3))))))).containsExactly("Order", "O1", "A1", "A2", "O2", "B1");
     }
 
+    /** DE-04: the cap is one limit for every block of the document, flat and nested child blocks included. */
     @Test
-    void theRenderedRowCapDoesNotApplyToFlatOrNestedChildBlocks() throws Exception {
-        ReflectionTestUtils.setField(renderer, "maxRenderedRows", 1);
+    void theRenderedRowCapAlsoAppliesToFlatAndNestedChildBlocks() throws Exception {
         List<Map<String, Object>> orders = List.of(order("O1", item("A1", 1), item("A2", 2)), order("O2"),
                 order("O3"));
 
+        ReflectionTestUtils.setField(renderer, "maxRenderedRows", 2); // 3 flat order rows
+        assertThatThrownBy(() -> render(orders, "{{orders.orderNumber}}"))
+                .isInstanceOf(TemplateResourceLimitException.class).hasMessageContaining("maximum 2");
+        ReflectionTestUtils.setField(renderer, "maxRenderedRows", 3);
         assertThat(render(orders, "{{orders.orderNumber}}")).containsExactly("Order", "O1", "O2", "O3");
 
         XWPFDocument doc = table("{{orders.orderNumber}}");
         nested(doc.getTables().get(0).getRow(1).getCell(0), "{{orders.items.productName}}");
-        try (XWPFDocument out = open(renderer.renderBytes(WordDocxFixtures.write(doc), context(orders)))) {
+        byte[] nestedTemplate = WordDocxFixtures.write(doc);
+        // 3 order rows + child rows 2 + 1 + 1 (no children still give one blank row) = 7
+        ReflectionTestUtils.setField(renderer, "maxRenderedRows", 6);
+        assertThatThrownBy(() -> renderer.renderBytes(nestedTemplate, context(orders)))
+                .isInstanceOf(TemplateResourceLimitException.class).hasMessageContaining("maximum 6");
+        ReflectionTestUtils.setField(renderer, "maxRenderedRows", 7);
+        try (XWPFDocument out = open(renderer.renderBytes(nestedTemplate, context(orders)))) {
             assertThat(nestedTexts(out.getTables().get(0).getRow(1).getCell(0))).containsExactly("A1", "A2");
         }
     }

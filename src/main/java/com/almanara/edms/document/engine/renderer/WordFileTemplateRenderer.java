@@ -121,9 +121,9 @@ public class WordFileTemplateRenderer {
     }
 
     /** Default for {@code app.document.max-rendered-rows}. */
-    public static final int DEFAULT_MAX_RENDERED_ROWS = 50000;
+    public static final int DEFAULT_MAX_RENDERED_ROWS = RenderedRowBudget.DEFAULT_MAX_RENDERED_ROWS;
 
-    /** Most table rows the master/detail blocks of one document may expand into. */
+    /** Most table rows the repeating blocks of one document (flat, master/detail, nested) may expand into. */
     @Value("${app.document.max-rendered-rows:50000}")
     private int maxRenderedRows = DEFAULT_MAX_RENDERED_ROWS;
 
@@ -183,9 +183,11 @@ public class WordFileTemplateRenderer {
                 // counts change row indices, same two-pass approach as
                 // ExcelTemplateRenderer. The blocks are kept per top-level table, by index.
                 List<List<RenderedBlock>> blocksByTable = new ArrayList<>();
-                int[] masterDetailRows = { 0 }; // rows produced by master/detail blocks so far, against the cap
+                // every row any block expands to counts against one cap, reserved before it is cloned
+                RenderedRowBudget budget = new RenderedRowBudget(maxRenderedRows,
+                        "Word template expands to too many table rows");
                 for (XWPFTable table : doc.getTables()) {
-                    blocksByTable.add(expandRepeatingBlocks(table, tableMap, masterDetailRows));
+                    blocksByTable.add(expandRepeatingBlocks(table, tableMap, budget));
                 }
                 boolean cloned = blocksByTable.stream().flatMap(List::stream).anyMatch(RenderedBlock::grew);
                 if (cloned) {
@@ -198,7 +200,7 @@ public class WordFileTemplateRenderer {
                 // 1b) Child blocks: a nested table of a parent block row whose rows name a relation of that
                 // parent's table ({{orders.items.productName}}) repeats once per child of THAT parent row.
                 Map<NestedKey, List<RenderedBlock>> childBlocks = new HashMap<>();
-                if (expandChildBlocks(doc, blocksByTable, tableMap, childBlocks)) {
+                if (expandChildBlocks(doc, blocksByTable, tableMap, childBlocks, budget)) {
                     doc = reopen(doc);
                     ensureUniqueIds(doc);
                 }
@@ -259,16 +261,16 @@ public class WordFileTemplateRenderer {
      * Expands repeating blocks in the given top-level Word table: rows bound to a data table repeat once per row of it.
      * @param table The Word table to expand.
      * @param tableMap The map of table names to their data.
-     * @param masterDetailRows The rows produced by master/detail blocks so far in this document (updated).
+     * @param budget The rows this document's blocks may still expand to (updated).
      */
     private List<RenderedBlock> expandRepeatingBlocks(XWPFTable table, Map<String, TableData> tableMap,
-            int[] masterDetailRows) {
+            RenderedRowBudget budget) {
         Function<String, List<Map<String, Object>>> rowsOf = name -> {
             TableData data = tableMap.get(name.toLowerCase());
             return (data == null || data.rows() == null) ? List.of() : data.rows();
         };
         return expandBlocks(table, this::soleDataTableNameInRow, name -> rowsOf.apply(name).size(), true, rowsOf,
-                masterDetailRows);
+                budget);
     }
 
     /**
@@ -281,11 +283,11 @@ public class WordFileTemplateRenderer {
      *                       keeps its tokens and resolves them to empty, so parent fields in its row still show
      * @param recordRows     the records of a binding, for a top-level table whose blocks may hold detail rows; null for
      *                       a nested table (child blocks have no detail rows)
-     * @param masterDetailRows the rows produced by master/detail blocks so far (updated); null with {@code recordRows}
+     * @param budget         the rows this document's blocks may still expand to (updated)
      */
     private List<RenderedBlock> expandBlocks(XWPFTable table, Function<XWPFTableRow, String> binding,
             ToIntFunction<String> recordCount, boolean blankWhenEmpty,
-            Function<String, List<Map<String, Object>>> recordRows, int[] masterDetailRows) {
+            Function<String, List<Map<String, Object>>> recordRows, RenderedRowBudget budget) {
         List<int[]> blocks = detectBlocks(table, binding); // {startRow, endRow}, 0-based inclusive
         blocks.sort((a, b) -> Integer.compare(a[0], b[0]));
 
@@ -312,7 +314,7 @@ public class WordFileTemplateRenderer {
                 List<Map<String, Object>> records = recordRows.apply(bound);
                 if (!records.isEmpty() && detailPaths.stream().anyMatch(path -> !path.isEmpty())) {
                     List<RowSlot> slots = expandMasterDetail(table, startRow, detailPaths, records,
-                            masterDetailRows);
+                            budget);
                     rendered.add(new RenderedBlock(startRow, height, bound, slots));
                     shift += slots.size() - height;
                     continue;
@@ -320,6 +322,7 @@ public class WordFileTemplateRenderer {
             }
 
             int rowCount = recordCount.applyAsInt(bound);
+            budget.reserve((long) Math.max(rowCount, 1) * height); // before any row of the block is cloned
 
             if (rowCount == 0) {
                 if (blankWhenEmpty) {
@@ -361,11 +364,11 @@ public class WordFileTemplateRenderer {
      * @return the final row slots of the block
      */
     private List<RowSlot> expandMasterDetail(XWPFTable table, int startRow, List<List<String>> detailPaths,
-            List<Map<String, Object>> records, int[] masterDetailRows) {
+            List<Map<String, Object>> records, RenderedRowBudget budget) {
         int height = detailPaths.size();
         List<PlannedRow> plan = new ArrayList<>();
         for (int record = 0; record < records.size(); record++) {
-            planRows(detailPaths, 0, height - 1, 0, records.get(record), List.of(record), -1, plan, masterDetailRows);
+            planRows(detailPaths, 0, height - 1, 0, records.get(record), List.of(record), -1, plan, budget);
         }
         List<RowSlot> slots = plan.stream().map(PlannedRow::slot).toList();
         if (plan.size() == height) {
@@ -407,17 +410,13 @@ public class WordFileTemplateRenderer {
      * @param repeatedRunEnd the marker of the first planned row (see {@link PlannedRow})
      */
     private void planRows(List<List<String>> paths, int from, int to, int depth, Map<String, Object> row,
-            List<Integer> indices, int repeatedRunEnd, List<PlannedRow> plan, int[] masterDetailRows) {
+            List<Integer> indices, int repeatedRunEnd, List<PlannedRow> plan, RenderedRowBudget budget) {
         int pending = repeatedRunEnd;
         int offset = from;
         while (offset <= to) {
             List<String> path = paths.get(offset);
             if (path.size() == depth) {
-                masterDetailRows[0]++;
-                if (masterDetailRows[0] > maxRenderedRows) {
-                    throw new TemplateResourceLimitException("Word template expands to too many table rows: "
-                            + masterDetailRows[0] + " (maximum " + maxRenderedRows + ").");
-                }
+                budget.reserve(1);
                 plan.add(new PlannedRow(offset, new RowSlot(indices), pending));
                 pending = -1;
                 offset++;
@@ -435,7 +434,7 @@ public class WordFileTemplateRenderer {
                 List<Integer> childIndices = new ArrayList<>(indices);
                 childIndices.add(child);
                 planRows(paths, offset, runEnd, depth + 1, children.isEmpty() ? null : children.get(child),
-                        childIndices, child == 0 ? pending : runEnd, plan, masterDetailRows);
+                        childIndices, child == 0 ? pending : runEnd, plan, budget);
             }
             pending = -1;
             offset = runEnd + 1;
@@ -572,7 +571,8 @@ public class WordFileTemplateRenderer {
      * @return true when rows were cloned (the caller must then reopen the document)
      */
     private boolean expandChildBlocks(XWPFDocument doc, List<List<RenderedBlock>> blocksByTable,
-            Map<String, TableData> tableMap, Map<NestedKey, List<RenderedBlock>> childBlocks) {
+            Map<String, TableData> tableMap, Map<NestedKey, List<RenderedBlock>> childBlocks,
+            RenderedRowBudget budget) {
         boolean cloned = false;
         List<XWPFTable> tables = doc.getTables();
         for (int t = 0; t < tables.size(); t++) {
@@ -593,7 +593,7 @@ public class WordFileTemplateRenderer {
                         for (int n = 0; n < nestedTables.size(); n++) {
                             List<RenderedBlock> blocks = expandBlocks(nestedTables.get(n),
                                     row -> soleRelationInRow(row, parentBlock.binding()),
-                                    relation -> ChildRows.of(parentRow, relation).size(), false, null, null);
+                                    relation -> ChildRows.of(parentRow, relation).size(), false, null, budget);
                             if (!blocks.isEmpty()) {
                                 childBlocks.put(new NestedKey(t, r, c, n), blocks);
                                 cloned |= blocks.stream().anyMatch(RenderedBlock::grew);

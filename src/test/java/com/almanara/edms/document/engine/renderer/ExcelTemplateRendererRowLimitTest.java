@@ -84,4 +84,30 @@ class ExcelTemplateRendererRowLimitTest {
             assertThat(sheet.getRow(2).getCell(0).getStringCellValue()).isEqualTo("item-2");
         }
     }
+
+    // ------------------------------------------------------------ DE-04: the shared rendered-row limit
+
+    @Test
+    void anExpansionPastTheRenderedRowLimitIsRejectedBeforeAnyRowIsMoved() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(renderer, "maxRenderedRows", 5);
+
+        // 3 records x 2 rows = 6 > 5
+        assertThatThrownBy(() -> renderer.renderBytes(template(2), context(3)))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.TemplateResourceLimitException.class)
+                .hasMessageContaining("Excel template expands to too many rows: 6 (maximum 5)");
+    }
+
+    @Test
+    void anExpansionWithinTheRenderedRowLimitIsUnchanged() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(renderer, "maxRenderedRows", 6);
+
+        byte[] result = renderer.renderBytes(template(2), context(3));
+
+        try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(result))) {
+            Sheet sheet = workbook.getSheet("Sheet1");
+            assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo("item-0");
+            assertThat(sheet.getRow(2).getCell(0).getStringCellValue()).isEqualTo("item-1");
+            assertThat(sheet.getRow(4).getCell(0).getStringCellValue()).isEqualTo("item-2");
+        }
+    }
 }

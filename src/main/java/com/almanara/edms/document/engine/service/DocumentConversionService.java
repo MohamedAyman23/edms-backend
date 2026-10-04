@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -38,6 +39,17 @@ public class DocumentConversionService {
     @Value("${app.libreoffice.timeout-seconds:120}")
     private long timeoutSeconds;
 
+    /** Most LibreOffice conversions this process runs at once; further ones wait for a free slot. */
+    @Value("${app.libreoffice.max-concurrent:2}")
+    private int maxConcurrent = 2;
+
+    /** How long a conversion waits for a free slot; short, so a busy instance gives the message back for a retry. */
+    @Value("${app.libreoffice.acquire-timeout-ms:1000}")
+    private long acquireTimeoutMs = 1000;
+
+    /** Created on first use, from the configured {@link #maxConcurrent}. */
+    private volatile Semaphore permits;
+
     /**
      * Converts an Excel or Word file to PDF.
      *
@@ -51,6 +63,39 @@ public class DocumentConversionService {
         }
         String ext = normalizeExtension(sourceExtension);
 
+        // Each soffice process takes hundreds of MB: at most maxConcurrent run at once. The wait for a slot has its own
+        // short bound (not the conversion timeout); no free slot in time is an ordinary (retryable) conversion failure.
+        Semaphore slots = permits();
+        try {
+            if (!slots.tryAcquire(acquireTimeoutMs, TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("No PDF conversion slot became free within " + acquireTimeoutMs
+                        + " ms (at most " + maxConcurrent + " conversions run at once).");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("PDF conversion interrupted", e);
+        }
+        try {
+            return convert(source, ext);
+        } finally {
+            slots.release();
+        }
+    }
+
+    private Semaphore permits() {
+        Semaphore current = permits;
+        if (current == null) {
+            synchronized (this) {
+                if (permits == null) {
+                    permits = new Semaphore(Math.max(1, maxConcurrent), true);
+                }
+                current = permits;
+            }
+        }
+        return current;
+    }
+
+    private byte[] convert(byte[] source, String ext) {
         Path workDir = null;
         try {
             workDir = Files.createTempDirectory("edms-convert-");
