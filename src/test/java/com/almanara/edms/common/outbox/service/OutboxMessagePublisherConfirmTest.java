@@ -1,5 +1,6 @@
 package com.almanara.edms.common.outbox.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -138,14 +139,14 @@ class OutboxMessagePublisherConfirmTest {
     void anExhaustedLatestGenerationMessageFailsItsDocumentAndIsHandledOnce() {
         OutboxMessage row = exhausted();
         when(repository.findByAggregateIdAndType(documentId, "DOCUMENT_GENERATION")).thenReturn(List.of(row));
-        when(documents.markGenerationFailed(eq(documentId), anyString())).thenReturn(true);
+        when(documents.markGenerationFailed(eq(documentId), anyInt(), anyString())).thenReturn(true);
 
         publisher.retryFailedMessages();
 
-        verify(documents).markGenerationFailed(documentId,
+        verify(documents).markGenerationFailed(documentId, 0,
                 "Generation message could not be delivered: No broker confirmation within 5000 ms");
         InOrder order = inOrder(documents, repository);
-        order.verify(documents).markGenerationFailed(eq(documentId), anyString());
+        order.verify(documents).markGenerationFailed(eq(documentId), anyInt(), anyString());
         order.verify(repository).markAsFailed(row.getId(), row.getLastError()); // past the ceiling: never again
         order.verify(repository).resetFailedToPending(eq(OutboxMessagePublisher.MAX_OUTBOX_ATTEMPTS), any());
     }
@@ -159,7 +160,7 @@ class OutboxMessagePublisherConfirmTest {
 
         publisher.retryFailedMessages();
 
-        verify(documents, never()).markGenerationFailed(any(), anyString());
+        verify(documents, never()).markGenerationFailed(any(), anyInt(), anyString());
         verify(repository).markAsFailed(old.getId(), old.getLastError());
     }
 
@@ -167,7 +168,7 @@ class OutboxMessagePublisherConfirmTest {
     void aDocumentThatCannotBeMarkedNowIsTriedAgainNextRunWithoutBlockingTheReset() {
         OutboxMessage row = exhausted();
         when(repository.findByAggregateIdAndType(documentId, "DOCUMENT_GENERATION")).thenReturn(List.of(row));
-        when(documents.markGenerationFailed(eq(documentId), anyString())).thenThrow(new IllegalStateException("db"));
+        when(documents.markGenerationFailed(eq(documentId), anyInt(), anyString())).thenThrow(new IllegalStateException("db"));
 
         publisher.retryFailedMessages();
 
@@ -179,7 +180,7 @@ class OutboxMessagePublisherConfirmTest {
     void anExhaustedMessageOfADeletedDocumentIsHandledOnce() {
         OutboxMessage row = exhausted();
         when(repository.findByAggregateIdAndType(documentId, "DOCUMENT_GENERATION")).thenReturn(List.of(row));
-        when(documents.markGenerationFailed(eq(documentId), anyString()))
+        when(documents.markGenerationFailed(eq(documentId), anyInt(), anyString()))
                 .thenThrow(ResourceNotFoundException.of("GeneratedDocument", documentId));
 
         publisher.retryFailedMessages();
@@ -195,7 +196,57 @@ class OutboxMessagePublisherConfirmTest {
 
         verify(repository).findByStatusAndTypeAndAttempts(OutboxMessage.Status.FAILED, "DOCUMENT_GENERATION",
                 OutboxMessagePublisher.MAX_OUTBOX_ATTEMPTS);
-        verify(documents, never()).markGenerationFailed(any(), anyString());
+        verify(documents, never()).markGenerationFailed(any(), anyInt(), anyString());
+    }
+
+    // ------------------------------------------------------------ DE-07: the generation attempt travels with the message
+
+    @Test
+    void theStoredPayloadKeepsTheAttemptOfTheQueuedMessage() {
+        when(repository.save(any(OutboxMessage.class))).thenAnswer(inv -> {
+            OutboxMessage saved = inv.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(UUID.randomUUID());
+            }
+            return saved;
+        });
+
+        publisher.saveOutboxMessage(documentId, "DOCUMENT_GENERATION", new DocumentGenerationMessage(UUID.randomUUID(),
+                null, documentId, "EXCEL", "alice", true, null, 4));
+
+        org.mockito.ArgumentCaptor<OutboxMessage> rows = org.mockito.ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(repository, org.mockito.Mockito.atLeastOnce()).save(rows.capture());
+        OutboxMessage row = rows.getValue();
+        DocumentGenerationMessage stored = JSON.readValue(row.getPayload(), DocumentGenerationMessage.class);
+        assertThat(stored.attempt()).isEqualTo(4);
+        assertThat(stored.outboxId()).isEqualTo(row.getId());
+    }
+
+    @Test
+    void anExhaustedMessageFailsOnlyTheAttemptItWasQueuedFor() {
+        OutboxMessage row = exhausted();
+        row.setPayload(JSON.writeValueAsString(new DocumentGenerationMessage(UUID.randomUUID(), row.getId(),
+                documentId, "EXCEL", "user", false, null, 3)));
+        when(repository.findByAggregateIdAndType(documentId, "DOCUMENT_GENERATION")).thenReturn(List.of(row));
+
+        publisher.retryFailedMessages();
+
+        verify(documents).markGenerationFailed(documentId, 3,
+                "Generation message could not be delivered: No broker confirmation within 5000 ms");
+    }
+
+    @Test
+    void aPayloadFromBeforeAttemptsReadsAsAttemptZero() {
+        String legacy = "{\"messageId\":\"" + UUID.randomUUID() + "\",\"outboxId\":null,\"documentId\":\"" + documentId
+                + "\",\"format\":\"EXCEL\",\"userId\":\"user\",\"wantsPdf\":false,\"signatureId\":null}";
+
+        assertThat(JSON.readValue(legacy, DocumentGenerationMessage.class).attempt()).isZero();
+
+        OutboxMessage row = exhausted();
+        row.setPayload(legacy);
+        when(repository.findByAggregateIdAndType(documentId, "DOCUMENT_GENERATION")).thenReturn(List.of(row));
+        publisher.retryFailedMessages();
+        verify(documents).markGenerationFailed(eq(documentId), eq(0), anyString()); // a document of that time: 0
     }
 
     // ------------------------------------------------------------ fixtures
@@ -222,7 +273,7 @@ class OutboxMessagePublisherConfirmTest {
         row.setStatus(status);
         row.setAttempts(attempts);
         row.setPayload(JSON.writeValueAsString(new DocumentGenerationMessage(UUID.randomUUID(), row.getId(),
-                documentId, "EXCEL", "user", false, null)));
+                documentId, "EXCEL", "user", false, null, 0)));
         return row;
     }
 

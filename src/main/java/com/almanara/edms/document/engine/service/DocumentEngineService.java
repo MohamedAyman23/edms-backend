@@ -74,11 +74,27 @@ public class DocumentEngineService {
          */
         public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
                         UUID signatureOverride, String requester) {
+                return generate(documentId, formatValue, signatureOverride, requester, null);
+        }
+
+        /**
+         * Generates a document for generation attempt {@code attempt} (its queued message's): the file is neither
+         * uploaded nor stored once the document has moved on to another attempt.
+         */
+        public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
+                        UUID signatureOverride, String requester, int attempt) {
+                return generate(documentId, formatValue, signatureOverride, requester, attempt);
+        }
+
+        /** @param requestedAttempt the attempt to generate for, or null for the document's current one */
+        private GeneratedDocumentResponse generate(UUID documentId, String formatValue,
+                        UUID signatureOverride, String requester, Integer requestedAttempt) {
                 DocumentFormat format = DocumentFormat.fromString(formatValue);
                 log.info("Starting document generation for: {} (format: {})", documentId, format);
 
                 // Load doc + its template version once
                 GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
+                int attempt = requestedAttempt != null ? requestedAttempt : doc.getGenerationAttempts();
                 TemplateVersion templateVersion = doc.getTemplateVersion();
                 if (templateVersion == null) {
                         throw new IllegalStateException(
@@ -190,12 +206,23 @@ public class DocumentEngineService {
 
                 String customKey = "generated/" + formatFolder + "/" + finalFileName;
 
+                // The key is the document's, shared by every attempt: an attempt the document has moved on from must
+                // not upload over the file of a newer one. (Read afresh: the document may have changed while this
+                // rendered; persisting checks again under the optimistic lock.)
+                int currentAttempt = generatedDocumentService.getEntityOrThrow(documentId).getGenerationAttempts();
+                if (currentAttempt != attempt) {
+                        throw new GenerationSupersededException("Document " + documentId + " moved on to generation"
+                                        + " attempt " + currentAttempt + "; the file of attempt " + attempt
+                                        + " is discarded before it is uploaded.");
+                }
+
                 FileUploadResponse uploadResponse = fileStorageService.uploadFileWithKey(
                                 fileContent, customKey, mimeType);
 
                 GeneratedDocumentResponse response;
                 try {
-                        response = transactionService.persistGeneratedFile(documentId, uploadResponse, mimeType);
+                        response = transactionService.persistGeneratedFile(documentId, attempt, uploadResponse,
+                                        mimeType);
                 } catch (GenerationSupersededException e) {
                         // The document moved on while rendering: its file stays, the object just uploaded goes.
                         discardUploadIfSuperseded(documentId, uploadResponse.storageKey());

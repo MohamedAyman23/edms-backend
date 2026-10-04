@@ -104,6 +104,22 @@ class DocumentGenerationControllerRequeueTest {
         assertThat(message.getValue().signatureId()).isNull();
     }
 
+    // DE-07: a requeue queues its message for the attempt the requeue started
+    @Test
+    void theRequeuedMessageCarriesTheNewAttempt() {
+        when(documents.requeueForGeneration(docId, "alice")).thenAnswer(inv -> {
+            GeneratedDocument doc = document(TemplateVersion.SourceType.UPLOADED_EXCEL);
+            doc.setGenerationAttempts(3); // the service moved the document to its next attempt
+            return doc;
+        });
+
+        controller.requeue(docId, null);
+
+        ArgumentCaptor<DocumentGenerationMessage> message = ArgumentCaptor.forClass(DocumentGenerationMessage.class);
+        verify(outbox).saveOutboxMessage(eq(docId), eq("DOCUMENT_GENERATION"), message.capture());
+        assertThat(message.getValue().attempt()).isEqualTo(3);
+    }
+
     @Test
     void aWordTemplateIsQueuedAsWordAndNoBodyMeansDefaults() {
         when(documents.requeueForGeneration(docId, "alice")).thenAnswer(inv -> document(

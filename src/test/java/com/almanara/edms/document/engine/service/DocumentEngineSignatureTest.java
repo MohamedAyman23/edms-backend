@@ -1,5 +1,6 @@
 package com.almanara.edms.document.engine.service;
 
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -70,7 +71,7 @@ class DocumentEngineSignatureTest {
         when(stamper.stampExcel(any(), any())).thenReturn(new byte[] { 2 });
         when(storage.uploadFileWithKey(any(), anyString(), anyString()))
                 .thenReturn(mock(FileUploadResponse.class));
-        when(tx.persistGeneratedFile(any(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
+        when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
     }
 
     private Signature sig(UUID id) {

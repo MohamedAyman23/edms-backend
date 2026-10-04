@@ -140,14 +140,16 @@ public class DocumentGenerationTransactionService {
          * document is still marked COMPLETED with its file, and the
          * admin can trigger a re-record manually.
          *
-         * Only an active PROCESSING document is completed. One cancelled, deleted or otherwise moved on while it
-         * rendered is left untouched, without a financial record; a change committed while this runs is caught by the
-         * optimistic lock.
+         * Only an active PROCESSING document still on generation {@code attempt} is completed. One cancelled, deleted,
+         * requeued or otherwise moved on while it rendered is left untouched, without a financial record; a change
+         * committed while this runs is caught by the optimistic lock.
          *
-         * @throws GenerationSupersededException when the document is no longer an active PROCESSING document
+         * @param attempt the generation attempt the file was rendered for
+         * @throws GenerationSupersededException when the document is no longer an active PROCESSING document on that
+         *                                       attempt
          */
         @Transactional
-        public GeneratedDocumentResponse persistGeneratedFile(UUID documentId, FileUploadResponse upload,
+        public GeneratedDocumentResponse persistGeneratedFile(UUID documentId, int attempt, FileUploadResponse upload,
                         String mimeType) {
                 GeneratedDocument document = generatedDocumentRepository.findById(documentId)
                                 .orElseThrow(() -> new DocumentNotFoundException(documentId));
@@ -155,6 +157,11 @@ public class DocumentGenerationTransactionService {
                         throw new GenerationSupersededException("Document " + documentId + " is no longer generating ("
                                         + (document.isActive() ? document.getStatus() : "deleted")
                                         + "); the generated file is discarded.");
+                }
+                if (document.getGenerationAttempts() != attempt) {
+                        throw new GenerationSupersededException("Document " + documentId + " is generating attempt "
+                                        + document.getGenerationAttempts() + ", not " + attempt
+                                        + "; the generated file is discarded.");
                 }
 
                 document.setFileName(upload.fileName());

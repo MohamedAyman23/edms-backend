@@ -447,6 +447,7 @@ public class GeneratedDocumentService
         doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);
         doc.setGenerationStatus(GenerationStatus.QUEUED);
         doc.setGenerationError(null);
+        doc.setGenerationAttempts(doc.getGenerationAttempts() + 1); // a new attempt: older deliveries become stale
         // The old file no longer counts as generated: the worker's existing-file shortcut (PROCESSING + file size +
         // existing generated key) must not complete a requeued document without rendering. storageKey/fileName stay;
         // a successful generation replaces them.
@@ -464,25 +465,34 @@ public class GeneratedDocumentService
         return saved;
     }
 
-    /** Records that the generation of a document has been queued (its outbox message is being written). */
+    /**
+     * Records that the generation of a document has been queued (its outbox message is being written) as a new
+     * generation attempt.
+     *
+     * @return the attempt the queued message must carry
+     */
     @Transactional
-    public void markGenerationQueued(UUID id) {
+    public int markGenerationQueued(UUID id) {
         GeneratedDocument doc = getOrThrow(id);
         doc.setGenerationStatus(GenerationStatus.QUEUED);
         doc.setGenerationError(null);
+        doc.setGenerationAttempts(doc.getGenerationAttempts() + 1);
         repository.save(doc);
+        return doc.getGenerationAttempts();
     }
 
     /**
-     * Marks a document whose generation exhausted its retries as FAILED, keeping the error for diagnosis.
-     * Only a PROCESSING document is touched, so a retried or duplicated call cannot produce a second transition.
+     * Marks a document whose generation failed as FAILED, keeping the error for diagnosis. Only a PROCESSING document
+     * still on {@code attempt} is touched, so a retried or duplicated call cannot produce a second transition and a
+     * late failure of an earlier attempt cannot fail a newer one.
      *
-     * @return true when the document was moved to FAILED, false when it was no longer PROCESSING
+     * @param attempt the generation attempt that failed (its message's)
+     * @return true when the document was moved to FAILED, false when it was no longer PROCESSING on that attempt
      */
     @Transactional
-    public boolean markGenerationFailed(UUID id, String error) {
+    public boolean markGenerationFailed(UUID id, int attempt, String error) {
         GeneratedDocument doc = getOrThrow(id);
-        if (doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
+        if (doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING || doc.getGenerationAttempts() != attempt) {
             return false;
         }
         doc.setStatus(GeneratedDocument.DocumentStatus.FAILED);

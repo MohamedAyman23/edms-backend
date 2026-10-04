@@ -49,7 +49,7 @@ class GeneratedDocumentMarkFailedTest {
 
     @Test
     void aProcessingDocumentBecomesFailedAndKeepsTheError() {
-        boolean marked = service.markGenerationFailed(id, "IllegalArgumentException: bad template");
+        boolean marked = service.markGenerationFailed(id, 0, "IllegalArgumentException: bad template");
 
         assertThat(marked).isTrue();
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
@@ -61,7 +61,7 @@ class GeneratedDocumentMarkFailedTest {
 
     @Test
     void theStoredErrorIsBoundedToTheColumnSize() {
-        service.markGenerationFailed(id, "x".repeat(5000));
+        service.markGenerationFailed(id, 0, "x".repeat(5000));
 
         assertThat(doc.getGenerationError()).hasSize(1000);
     }
@@ -71,7 +71,7 @@ class GeneratedDocumentMarkFailedTest {
     void anyOtherStatusIsLeftUntouchedSoThereIsNoDuplicateTransition(DocumentStatus status) {
         doc.setStatus(status);
 
-        boolean marked = service.markGenerationFailed(id, "boom");
+        boolean marked = service.markGenerationFailed(id, 0, "boom");
 
         assertThat(marked).isFalse();
         assertThat(doc.getStatus()).isEqualTo(status);
@@ -82,8 +82,8 @@ class GeneratedDocumentMarkFailedTest {
 
     @Test
     void callingItTwiceMarksFailedOnlyOnce() {
-        assertThat(service.markGenerationFailed(id, "boom")).isTrue();
-        assertThat(service.markGenerationFailed(id, "boom again")).isFalse();
+        assertThat(service.markGenerationFailed(id, 0, "boom")).isTrue();
+        assertThat(service.markGenerationFailed(id, 0, "boom again")).isFalse();
 
         verify(repository, org.mockito.Mockito.times(1)).save(any());
         assertThat(doc.getGenerationError()).isEqualTo("boom");
@@ -94,8 +94,32 @@ class GeneratedDocumentMarkFailedTest {
         UUID other = UUID.randomUUID();
         when(repository.findById(other)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.markGenerationFailed(other, "boom"))
+        assertThatThrownBy(() -> service.markGenerationFailed(other, 0, "boom"))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    // DE-07: a late failure of an earlier attempt leaves the newer attempt PROCESSING, without its error
+    @Test
+    void aStaleAttemptLeavesTheDocumentUnchanged() {
+        doc.setGenerationAttempts(2);
+
+        assertThat(service.markGenerationFailed(id, 1, "an earlier attempt failed")).isFalse();
+
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.PROCESSING);
+        assertThat(doc.getGenerationError()).isNull();
+        verify(repository, never()).save(any());
+        verify(audit, never()).logAction(any(), any(), any(), any(), any());
+
+        assertThat(service.markGenerationFailed(id, 2, "the current attempt failed")).isTrue();
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
+    }
+
+    // DE-07: every queued generation is a new attempt, numbered for its message
+    @Test
+    void queueingAGenerationStartsTheNextAttempt() {
+        assertThat(service.markGenerationQueued(id)).isEqualTo(1);
+        assertThat(service.markGenerationQueued(id)).isEqualTo(2);
+        assertThat(doc.getGenerationAttempts()).isEqualTo(2);
     }
 
     // DE-10: queueing a generation records it and clears an earlier error

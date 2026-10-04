@@ -105,4 +105,22 @@ class DocumentGenerationControllerSignatureTest {
         order.verify(outbox).saveOutboxMessage(org.mockito.ArgumentMatchers.eq(docId),
                 org.mockito.ArgumentMatchers.eq("DOCUMENT_GENERATION"), any());
     }
+
+    // DE-07: the message of a new generation carries the attempt its queueing started (the first one)
+    @Test
+    void aNewGenerationQueuesItsMessageForTheAttemptJustStarted() {
+        UUID docId = UUID.randomUUID();
+        when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
+                docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, "DRAFT", "a", "k", null, null,
+                "V1.0", true, null, null, null, null));
+        when(documents.markGenerationQueued(docId)).thenReturn(1);
+
+        controller.generateUnified(request(null));
+
+        org.mockito.ArgumentCaptor<com.almanara.edms.document.engine.dto.DocumentGenerationMessage> message =
+                org.mockito.ArgumentCaptor.forClass(com.almanara.edms.document.engine.dto.DocumentGenerationMessage.class);
+        verify(outbox).saveOutboxMessage(org.mockito.ArgumentMatchers.eq(docId),
+                org.mockito.ArgumentMatchers.eq("DOCUMENT_GENERATION"), message.capture());
+        assertThat(message.getValue().attempt()).isEqualTo(1);
+    }
 }

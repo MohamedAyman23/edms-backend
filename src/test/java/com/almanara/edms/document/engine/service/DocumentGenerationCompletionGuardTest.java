@@ -1,9 +1,11 @@
 package com.almanara.edms.document.engine.service;
 
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -63,7 +65,7 @@ class DocumentGenerationCompletionGuardTest {
     void aDocumentNoLongerProcessingIsLeftUntouchedWithoutAFinancialRecord(DocumentStatus status) {
         GeneratedDocument doc = storedDocument(status, true);
 
-        assertThatThrownBy(() -> tx.persistGeneratedFile(docId, upload, "application/pdf"))
+        assertThatThrownBy(() -> tx.persistGeneratedFile(docId, 0, upload, "application/pdf"))
                 .isInstanceOf(GenerationSupersededException.class).hasMessageContaining(status.name());
 
         assertUntouched(doc, status);
@@ -73,7 +75,7 @@ class DocumentGenerationCompletionGuardTest {
     void aDeletedDocumentIsLeftUntouchedWithoutAFinancialRecord() {
         GeneratedDocument doc = storedDocument(DocumentStatus.PROCESSING, false);
 
-        assertThatThrownBy(() -> tx.persistGeneratedFile(docId, upload, "application/pdf"))
+        assertThatThrownBy(() -> tx.persistGeneratedFile(docId, 0, upload, "application/pdf"))
                 .isInstanceOf(GenerationSupersededException.class).hasMessageContaining("deleted");
 
         assertUntouched(doc, DocumentStatus.PROCESSING);
@@ -86,7 +88,7 @@ class DocumentGenerationCompletionGuardTest {
         doc.setGenerationError("an earlier attempt failed");
         when(repository.saveAndFlush(doc)).thenReturn(doc);
 
-        tx.persistGeneratedFile(docId, upload, "application/pdf");
+        tx.persistGeneratedFile(docId, 0, upload, "application/pdf");
 
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.COMPLETED);
         assertThat(doc.getStorageKey()).isEqualTo(NEW_KEY);
@@ -98,6 +100,18 @@ class DocumentGenerationCompletionGuardTest {
         assertThat(doc.getGenerationError()).isNull();
         verify(repository).saveAndFlush(doc);
         verify(finance).recordFromGeneratedDocument(docId);
+    }
+
+    // DE-07: a file rendered for an earlier attempt never completes the newer one
+    @Test
+    void aFileOfAnEarlierAttemptIsLeftUntouchedWithoutAFinancialRecord() {
+        GeneratedDocument doc = storedDocument(DocumentStatus.PROCESSING, true);
+        doc.setGenerationAttempts(2);
+
+        assertThatThrownBy(() -> tx.persistGeneratedFile(docId, 1, upload, "application/pdf"))
+                .isInstanceOf(GenerationSupersededException.class).hasMessageContaining("attempt 2, not 1");
+
+        assertUntouched(doc, DocumentStatus.PROCESSING);
     }
 
     private GeneratedDocument storedDocument(DocumentStatus status, boolean active) {
@@ -226,6 +240,48 @@ class DocumentGenerationCompletionGuardTest {
         verify(storage, never()).deleteFile(UPLOADED_KEY);
     }
 
+    // ------------------------------------------------------------ DE-07: an earlier attempt uploads nothing
+
+    @Test
+    void anAttemptTheDocumentMovedOnFromWhileRenderingUploadsNothing() {
+        GeneratedDocument doc = givenEngineGeneration(OLD_KEY, OLD_KEY, null);
+        doc.setGenerationAttempts(1);
+        when(excelRenderer.render(anyString(), any())).thenAnswer(inv -> {
+            doc.setGenerationAttempts(2); // requeued while attempt 1 rendered
+            return new byte[] { 1 };
+        });
+
+        assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice", 1))
+                .isInstanceOf(GenerationSupersededException.class)
+                .hasMessageContaining("moved on to generation attempt 2");
+
+        // nothing written under the key the newer attempt shares, nothing stored, nothing deleted
+        verify(storage, never()).uploadFileWithKey(any(), anyString(), anyString());
+        verify(engineTx, never()).persistGeneratedFile(any(), anyInt(), any(), anyString());
+        verify(storage, never()).deleteFile(anyString());
+    }
+
+    @Test
+    void theCurrentAttemptIsUploadedAndPersistedForThatAttempt() {
+        GeneratedDocument doc = givenEngineGeneration(OLD_KEY, UPLOADED_KEY, null);
+        doc.setGenerationAttempts(2);
+
+        engine.generateDocument(docId, "EXCEL", null, "alice", 2);
+
+        verify(storage).uploadFileWithKey(any(), anyString(), anyString());
+        verify(engineTx).persistGeneratedFile(eq(docId), eq(2), any(), anyString());
+    }
+
+    @Test
+    void withoutAnAttemptTheDocumentsCurrentOneIsGenerated() {
+        GeneratedDocument doc = givenEngineGeneration(OLD_KEY, UPLOADED_KEY, null);
+        doc.setGenerationAttempts(5);
+
+        engine.generateDocument(docId, "EXCEL", null, "alice");
+
+        verify(engineTx).persistGeneratedFile(eq(docId), eq(5), any(), anyString());
+    }
+
     private static GenerationSupersededException superseded() {
         return new GenerationSupersededException("Document is no longer generating (CANCELLED)");
     }
@@ -240,7 +296,8 @@ class DocumentGenerationCompletionGuardTest {
     }
 
     /** {@code persistFailure} null: the persist succeeds. */
-    private void givenEngineGeneration(String documentKey, String uploadedKey, RuntimeException persistFailure) {
+    private GeneratedDocument givenEngineGeneration(String documentKey, String uploadedKey,
+            RuntimeException persistFailure) {
         TemplateVersion template = new TemplateVersion();
         template.setSourceType(TemplateVersion.SourceType.UPLOADED_EXCEL);
         template.setStorageKey("templates/excel/11111111-1111-1111-1111-111111111111/t_22222222-2222-2222-2222-222222222222.xlsx");
@@ -257,11 +314,12 @@ class DocumentGenerationCompletionGuardTest {
         when(storage.uploadFileWithKey(any(), anyString(), anyString())).thenReturn(
                 new FileUploadResponse("f.xlsx", uploadedKey, null, "x", 1L, "ok"));
         if (persistFailure == null) {
-            when(engineTx.persistGeneratedFile(any(), any(), anyString()))
+            when(engineTx.persistGeneratedFile(any(), anyInt(), any(), anyString()))
                     .thenReturn(mock(com.almanara.edms.document.generated.dto.GeneratedDocumentResponse.class));
         } else {
-            when(engineTx.persistGeneratedFile(any(), any(), anyString())).thenThrow(persistFailure);
+            when(engineTx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenThrow(persistFailure);
         }
+        return doc;
     }
 
     // ------------------------------------------------------------ the worker ends the message quietly
@@ -274,13 +332,13 @@ class DocumentGenerationCompletionGuardTest {
         doc.setStatus(DocumentStatus.PROCESSING);
         when(workerDocuments.getEntityOrThrow(docId)).thenReturn(doc);
         org.mockito.Mockito.doThrow(new GenerationSupersededException("no longer generating"))
-                .when(workerEngine).generateDocument(docId, "EXCEL", null, "user");
+                .when(workerEngine).generateDocument(docId, "EXCEL", null, "user", 0);
         DocumentGenerationConsumer consumer = new DocumentGenerationConsumer(workerEngine, workerDocuments);
 
         consumer.process(new DocumentGenerationMessage(UUID.randomUUID(), UUID.randomUUID(), docId, "EXCEL", "user",
-                false, null)); // returns normally: acknowledged, no retry, no DLQ
+                false, null, 0)); // returns normally: acknowledged, no retry, no DLQ
 
         verify(workerDocuments, never()).updateStatus(any(), any(), any());
-        verify(workerDocuments, never()).markGenerationFailed(any(), any());
+        verify(workerDocuments, never()).markGenerationFailed(any(), anyInt(), any());
     }
 }

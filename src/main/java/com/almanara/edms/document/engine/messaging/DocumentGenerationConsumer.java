@@ -56,27 +56,36 @@ public class DocumentGenerationConsumer {
             return;
         }
 
+        // A delivery of an earlier attempt (a late retry, a duplicate publish) must not run the current one: it
+        // would generate with the earlier request's options or fail the newer attempt with its own error.
+        if (message.attempt() != doc.getGenerationAttempts()) {
+            log.warn("Stale generation message for document {}: attempt {}, current attempt {}. Ignoring.", docId,
+                    message.attempt(), doc.getGenerationAttempts());
+            return;
+        }
+
         // Permanent failure detection – mark document as FAILED before throwing
         try {
             documentEngineService.validateBeforeGeneration(docId, format);
             documentEngineService.validateSignatureAccess(docId, message.signatureId(), message.userId());
         } catch (IllegalArgumentException e) {
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
-            generatedDocumentService.markGenerationFailed(docId, e.getMessage()); // FAILED, with the reason
+            generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
             throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
         }
 
         // Generate – if this fails with a non-permanent exception, it will be retried
         // by the interceptor
         try {
-            documentEngineService.generateDocument(docId, format, message.signatureId(), message.userId());
+            documentEngineService.generateDocument(docId, format, message.signatureId(), message.userId(),
+                    message.attempt());
         } catch (MissingSelectedRowsException | MissingTemplateDataException | TemplateResourceLimitException
                 | InvalidSignatureImageException e) {
             // A selected row was deleted/deactivated after validation, the template reads data the selection does
             // not include, the template exceeds a resource limit, or the stored signature image is unusable:
             // retrying cannot help.
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
-            generatedDocumentService.markGenerationFailed(docId, e.getMessage()); // FAILED, with the reason
+            generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
             throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
         } catch (GenerationSupersededException e) {
             // Cancelled or deleted while rendering: the document stays as the user left it, nothing to retry.

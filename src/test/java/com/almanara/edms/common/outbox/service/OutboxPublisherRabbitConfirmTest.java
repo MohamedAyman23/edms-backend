@@ -122,7 +122,7 @@ class OutboxPublisherRabbitConfirmTest {
         row.setAggregateId(UUID.randomUUID());
         row.setType("DOCUMENT_GENERATION");
         row.setPayload(JSON.writeValueAsString(new DocumentGenerationMessage(UUID.randomUUID(), row.getId(),
-                row.getAggregateId(), "EXCEL", "user", false, null)));
+                row.getAggregateId(), "EXCEL", "user", false, null, 0)));
         when(repository.findAndLockPendingMessages(any())).thenReturn(List.of(row));
         return row;
     }

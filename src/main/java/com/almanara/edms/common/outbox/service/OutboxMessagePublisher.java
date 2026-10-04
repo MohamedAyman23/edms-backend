@@ -73,7 +73,8 @@ public class OutboxMessagePublisher {
                     payload.format(),
                     payload.userId(),
                     payload.wantsPdf(),
-                    payload.signatureId()
+                    payload.signatureId(),
+                    payload.attempt()
             );
 
             String json = jsonMapper.writeValueAsString(payloadWithOutboxId);
@@ -188,7 +189,7 @@ public class OutboxMessagePublisher {
                         DOCUMENT_GENERATION);
                 if (!rows.isEmpty() && rows.get(0).getId().equals(row.getId())) {
                     boolean failed = generatedDocumentService.markGenerationFailed(row.getAggregateId(),
-                            "Generation message could not be delivered: " + row.getLastError());
+                            attemptOf(row), "Generation message could not be delivered: " + row.getLastError());
                     if (failed) {
                         log.error("Document {} marked FAILED: its generation message could not be delivered ({})",
                                 row.getAggregateId(), row.getLastError());
@@ -203,6 +204,11 @@ public class OutboxMessagePublisher {
             }
             outboxRepository.markAsFailed(row.getId(), row.getLastError());
         }
+    }
+
+    /** The generation attempt a stored generation message was queued for (0 for a payload from before attempts). */
+    private int attemptOf(OutboxMessage row) {
+        return jsonMapper.readValue(row.getPayload(), DocumentGenerationMessage.class).attempt();
     }
 
     @Scheduled(cron = "0 0 3 * * *") // daily at 3am

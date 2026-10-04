@@ -89,6 +89,20 @@ class GeneratedDocumentRequeueTest {
         verify(audit).logAction("GeneratedDocument", id.toString(), "REQUEUE", from.name(), "PROCESSING");
     }
 
+    // DE-07: every requeue starts the next generation attempt; a rejected one starts none
+    @Test
+    void eachRequeueStartsTheNextAttemptAndARejectedOneStartsNone() {
+        doc.setGenerationAttempts(1);
+
+        assertThat(service.requeueForGeneration(id, "alice").getGenerationAttempts()).isEqualTo(2);
+
+        assertThatThrownBy(() -> service.requeueForGeneration(id, "bob")).isInstanceOf(IllegalStateException.class);
+        assertThat(doc.getGenerationAttempts()).isEqualTo(2); // already PROCESSING: no new attempt
+
+        doc.setStatus(DocumentStatus.FAILED);
+        assertThat(service.requeueForGeneration(id, "alice").getGenerationAttempts()).isEqualTo(3);
+    }
+
     @Test
     void theDocumentIdentityTemplateAndDataAreUntouched() {
         service.requeueForGeneration(id, "alice");

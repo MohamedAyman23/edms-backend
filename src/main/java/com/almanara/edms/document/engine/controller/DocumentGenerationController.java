@@ -78,7 +78,7 @@ public class DocumentGenerationController {
 
                 // 3. Update status to PROCESSING
                 documentService.updateStatus(docId, GeneratedDocument.DocumentStatus.PROCESSING, userId);
-                documentService.markGenerationQueued(docId);
+                int attempt = documentService.markGenerationQueued(docId);
 
                 // 4. Queue async generation
                 UUID messageId = UUID.randomUUID();
@@ -89,7 +89,8 @@ public class DocumentGenerationController {
                                 request.format(),
                                 userId,
                                 request.wantsPdf(),
-                                request.signatureId());
+                                request.signatureId(),
+                                attempt);
                 outboxPublisher.saveOutboxMessage(docId, "DOCUMENT_GENERATION", message);
                 eventPublisher.publishEvent(new DocumentGenerationMessageEvent(message));
 
@@ -130,7 +131,7 @@ public class DocumentGenerationController {
                 };
 
                 DocumentGenerationMessage message = new DocumentGenerationMessage(UUID.randomUUID(), null, id, format,
-                                userId, wantsPdf, signatureId);
+                                userId, wantsPdf, signatureId, doc.getGenerationAttempts());
                 outboxPublisher.saveOutboxMessage(id, "DOCUMENT_GENERATION", message);
                 eventPublisher.publishEvent(new DocumentGenerationMessageEvent(message));
 

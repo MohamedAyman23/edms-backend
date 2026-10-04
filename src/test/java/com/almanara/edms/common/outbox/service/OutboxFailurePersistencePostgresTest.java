@@ -198,7 +198,7 @@ class OutboxFailurePersistencePostgresTest {
         row.setPayload("{}");
         OutboxMessage saved = repository.save(row);
         saved.setPayload(JSON.writeValueAsString(new DocumentGenerationMessage(UUID.randomUUID(), saved.getId(),
-                saved.getAggregateId(), "EXCEL", "user", false, null)));
+                saved.getAggregateId(), "EXCEL", "user", false, null, 0)));
         return repository.save(saved).getId();
     }
 

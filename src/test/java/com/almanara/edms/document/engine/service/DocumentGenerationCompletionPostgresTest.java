@@ -119,7 +119,7 @@ class DocumentGenerationCompletionPostgresTest {
         runner().run(context -> {
             UUID documentId = seedProcessingInvoice();
 
-            context.getBean(DocumentGenerationTransactionService.class).persistGeneratedFile(documentId, upload(),
+            context.getBean(DocumentGenerationTransactionService.class).persistGeneratedFile(documentId, 0, upload(),
                     "application/pdf");
 
             assertThat(column(documentId, "status")).isEqualTo("COMPLETED");
@@ -136,7 +136,7 @@ class DocumentGenerationCompletionPostgresTest {
                     documentId);
 
             assertThatThrownBy(() -> context.getBean(DocumentGenerationTransactionService.class)
-                    .persistGeneratedFile(documentId, upload(), "application/pdf"))
+                    .persistGeneratedFile(documentId, 0, upload(), "application/pdf"))
                     .isInstanceOf(GenerationSupersededException.class);
 
             assertThat(column(documentId, "status")).isEqualTo("CANCELLED");
@@ -154,7 +154,7 @@ class DocumentGenerationCompletionPostgresTest {
                     documentId);
 
             assertThatThrownBy(() -> context.getBean(DocumentGenerationTransactionService.class)
-                    .persistGeneratedFile(documentId, upload(), "application/pdf"))
+                    .persistGeneratedFile(documentId, 0, upload(), "application/pdf"))
                     .isInstanceOf(GenerationSupersededException.class);
 
             assertThat(column(documentId, "status")).isEqualTo("PROCESSING");
@@ -162,6 +162,30 @@ class DocumentGenerationCompletionPostgresTest {
             assertThat(financialRows(documentId)).isZero();
             assertThat(context.getBean(DocumentGenerationTransactionService.class).currentDocument(documentId))
                     .isEqualTo(new DocumentGenerationTransactionService.CurrentDocument(false, OLD_KEY));
+        });
+    }
+
+    // DE-07: the document was requeued (attempt 2) while attempt 1 rendered: attempt 1's file completes nothing
+    @Test
+    void aFileOfAnEarlierAttemptLeavesTheRequeuedInvoiceProcessingWithoutAFinancialRecord() {
+        runner().run(context -> {
+            UUID documentId = seedProcessingInvoice();
+            update("UPDATE edms.generated_documents SET generation_attempts = 2, version = version + 1 WHERE id = ?",
+                    documentId);
+
+            assertThatThrownBy(() -> context.getBean(DocumentGenerationTransactionService.class)
+                    .persistGeneratedFile(documentId, 1, upload(), "application/pdf"))
+                    .isInstanceOf(GenerationSupersededException.class);
+
+            assertThat(column(documentId, "status")).isEqualTo("PROCESSING");
+            assertThat(column(documentId, "storage_key")).isEqualTo(OLD_KEY);
+            assertThat(column(documentId, "document_version")).isEqualTo("V1.0");
+            assertThat(financialRows(documentId)).isZero();
+
+            context.getBean(DocumentGenerationTransactionService.class).persistGeneratedFile(documentId, 2, upload(),
+                    "application/pdf");
+            assertThat(column(documentId, "status")).isEqualTo("COMPLETED");
+            assertThat(financialRows(documentId)).isEqualTo(1);
         });
     }
 
@@ -182,7 +206,7 @@ class DocumentGenerationCompletionPostgresTest {
                 context.getBean(GeneratedDocumentRepository.class).findById(documentId).orElseThrow();
                 update("UPDATE edms.generated_documents SET status = 'CANCELLED', version = version + 1 WHERE id = ?",
                         documentId);
-                service.persistGeneratedFile(documentId, upload(), "application/pdf");
+                service.persistGeneratedFile(documentId, 0, upload(), "application/pdf");
             })).isInstanceOf(OptimisticLockingFailureException.class);
 
             assertThat(column(documentId, "status")).isEqualTo("CANCELLED");

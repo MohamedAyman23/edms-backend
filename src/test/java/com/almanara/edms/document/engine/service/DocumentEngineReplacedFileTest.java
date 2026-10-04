@@ -1,5 +1,6 @@
 package com.almanara.edms.document.engine.service;
 
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -67,7 +68,7 @@ class DocumentEngineReplacedFileTest {
         when(excelRenderer.render(anyString(), any())).thenReturn(new byte[] { 1 });
         when(storage.uploadFileWithKey(any(), anyString(), anyString())).thenReturn(
                 new FileUploadResponse("Invoice_N1.xlsx", NEW_KEY, null, "x", 1L, "ok"));
-        when(tx.persistGeneratedFile(any(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
+        when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
     }
 
     // ------------------------------------------------------------ deleted after success
@@ -78,7 +79,7 @@ class DocumentEngineReplacedFileTest {
 
         InOrder order = inOrder(storage, tx);
         order.verify(storage).uploadFileWithKey(any(), anyString(), anyString());
-        order.verify(tx).persistGeneratedFile(any(), any(), anyString());
+        order.verify(tx).persistGeneratedFile(any(), anyInt(), any(), anyString());
         order.verify(storage).deleteFile(OLD_KEY);
         verify(storage, times(1)).deleteFile(anyString());
     }
@@ -115,12 +116,12 @@ class DocumentEngineReplacedFileTest {
                 .isInstanceOf(IllegalStateException.class);
 
         verify(storage, never()).deleteFile(anyString());
-        verify(tx, never()).persistGeneratedFile(any(), any(), anyString());
+        verify(tx, never()).persistGeneratedFile(any(), anyInt(), any(), anyString());
     }
 
     @Test
     void aFailedPersistKeepsThePreviousObject() {
-        when(tx.persistGeneratedFile(any(), any(), anyString())).thenThrow(new IllegalStateException("db down"));
+        when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenThrow(new IllegalStateException("db down"));
 
         assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice"))
                 .isInstanceOf(IllegalStateException.class);

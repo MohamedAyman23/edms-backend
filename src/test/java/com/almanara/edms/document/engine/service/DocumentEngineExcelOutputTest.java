@@ -1,5 +1,6 @@
 package com.almanara.edms.document.engine.service;
 
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -62,7 +63,7 @@ class DocumentEngineExcelOutputTest {
         when(conversion.toPdf(any(), anyString())).thenReturn(new byte[] { 2 });
         when(storage.uploadFileWithKey(any(), anyString(), anyString())).thenReturn(
                 new FileUploadResponse("x", "generated/excel/Invoice_N1.xlsx", null, "x", 1L, "ok"));
-        when(tx.persistGeneratedFile(any(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
+        when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
     }
 
     private void templateKey(String ext) {
@@ -80,7 +81,7 @@ class DocumentEngineExcelOutputTest {
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
         verify(storage).uploadFileWithKey(any(), key.capture(), eq(XLSX_MIME));
         assertThat(key.getValue()).isEqualTo("generated/excel/Invoice_N1.xlsx");
-        verify(tx).persistGeneratedFile(any(), any(), eq(XLSX_MIME));
+        verify(tx).persistGeneratedFile(any(), anyInt(), any(), eq(XLSX_MIME));
     }
 
     @ParameterizedTest

@@ -59,12 +59,13 @@ public class DocumentGenerationFailureRecoverer implements MessageRecoverer {
                         rootMessage(cause));
                 return;
             }
-            boolean marked = documents.markGenerationFailed(documentId, rootMessage(cause));
+            boolean marked = documents.markGenerationFailed(documentId, attemptOf(message), rootMessage(cause));
             if (marked) {
                 log.error("Generation retries exhausted for document {}: marked FAILED ({})", documentId,
                         rootMessage(cause));
             } else {
-                log.warn("Generation retries exhausted for document {} but it is no longer PROCESSING", documentId);
+                log.warn("Generation retries exhausted for document {} but it is no longer PROCESSING on that"
+                        + " attempt", documentId);
             }
         } catch (Exception e) {
             log.error("Could not mark document {} FAILED after exhausted retries: {}", documentId, e.getMessage());
@@ -85,6 +86,12 @@ public class DocumentGenerationFailureRecoverer implements MessageRecoverer {
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /** The generation attempt of the message (0 for a payload from before attempts, like a document of that time). */
+    private static int attemptOf(Message message) {
+        JsonNode node = JSON.readTree(message.getBody()).get("attempt");
+        return node == null || node.isNull() ? 0 : node.asInt();
     }
 
     /** "ExceptionType: message" of the deepest cause: what actually went wrong, without a stack trace. */
