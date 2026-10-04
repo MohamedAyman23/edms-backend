@@ -14,6 +14,7 @@ import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.exception.DocumentNotFoundException;
 import com.almanara.edms.document.generated.GeneratedDocumentMapper;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
@@ -76,10 +77,15 @@ public class DocumentGenerationTransactionService {
                                 throw new DocumentGenerationException(
                                                 "Unknown data table: " + selection.getTableName());
                         }
-                        List<Map<String, Object>> rows = dataFetcherService.fetchData(
-                                        entityClass,
-                                        selection.getRowIds(),
-                                        selection.getFieldNames());
+                        // A selection with relation fields (items.productName) also loads its child rows;
+                        // a flat selection is exactly the plain fetch.
+                        List<Map<String, Object>> rows = RelationRegistry.hasRelationFields(selection.getFieldNames())
+                                        ? dataFetcherService.fetchWithRelations(selection.getTableName(), entityClass,
+                                                        selection.getRowIds(), selection.getFieldNames())
+                                        : dataFetcherService.fetchData(
+                                                        entityClass,
+                                                        selection.getRowIds(),
+                                                        selection.getFieldNames());
                         tables.add(new TableData(selection.getTableName(), rows));
                         log.info(" TableData for {}: {} rows", selection.getTableName(), rows.size());
                 }

@@ -90,6 +90,7 @@ public class DocumentSelectionService
         // Authorize every table and bound every selection before anything is deleted or saved.
         requests.forEach(req -> {
             validateTableName(req.tableName());
+            requireRelationAuthorities(req.tableName(), req.fieldNames());
             dataFetcherService.requireWithinRowLimit(req.rowIds() == null ? 0 : req.rowIds().size(),
                     req.tableName());
         });
@@ -163,6 +164,16 @@ public class DocumentSelectionService
         }
     }
 
+    /**
+     * A selection that reads related rows ({@code items.productName}) needs the read authority of each related table
+     * too, not only the parent's: the child data is exactly as sensitive as selecting it directly.
+     */
+    private void requireRelationAuthorities(String tableName, List<String> fieldNames) {
+        for (String relatedTable : dataFetcherService.relationTables(tableName, fieldNames)) {
+            requireReadAuthority(relatedTable);
+        }
+    }
+
     private void validateSelectionRequest(DocumentSelectionRequest request) {
         if (request.rowIds().isEmpty()) {
             throw new IllegalArgumentException("Row IDs cannot be empty");
@@ -171,6 +182,11 @@ public class DocumentSelectionService
             throw new IllegalArgumentException("Field names cannot be empty");
         }
         validateTableName(request.tableName());
+        try {
+            requireRelationAuthorities(request.tableName(), request.fieldNames());
+        } catch (IllegalArgumentException e) {
+            throw new InvalidFilterException(e.getMessage());
+        }
         dataFetcherService.requireWithinRowLimit(request.rowIds().size(), request.tableName());
 
         try {

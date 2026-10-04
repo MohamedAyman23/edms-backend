@@ -15,12 +15,18 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.document.engine.dto.ChildRows;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
+import com.almanara.edms.document.engine.relation.RelationDefinition;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
+import com.almanara.edms.document.engine.token.TokenReference;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Selection;
@@ -45,6 +51,23 @@ public class DataFetcherService {
          */
         @Value("${app.document.max-selected-rows:5000}")
         private int maxSelectedRows = DEFAULT_MAX_SELECTED_ROWS;
+
+        /** Default for {@code app.document.max-child-rows}. */
+        public static final int DEFAULT_MAX_CHILD_ROWS = 5000;
+
+        /** Default for {@code app.document.max-expanded-rows}. */
+        public static final int DEFAULT_MAX_EXPANDED_ROWS = 10000;
+
+        /** Most child rows one relation may load for a selection (duplicated parents count each time). */
+        @Value("${app.document.max-child-rows:5000}")
+        private int maxChildRows = DEFAULT_MAX_CHILD_ROWS;
+
+        /** Most rows (parents plus children) one selection may expand a document into. */
+        @Value("${app.document.max-expanded-rows:10000}")
+        private int maxExpandedRows = DEFAULT_MAX_EXPANDED_ROWS;
+
+        /** The relations templates may use (allowlist); tests may replace it. */
+        private RelationRegistry relationRegistry = RelationRegistry.standard();
 
         /**
          * Rejects a selection with more rows than the configured maximum. Duplicated ids count, because each
@@ -138,6 +161,130 @@ public class DataFetcherService {
         }
 
         /**
+         * Fetches the rows of a selection together with the child rows of every relation it names
+         * ({@code items.productName} in {@code fieldNames}).
+         * <p>
+         * The parent rows are exactly those of {@link #fetchData}; each also carries a {@link ChildRows} under its
+         * relation key, holding the active children of that parent in the relation's order. All children of a relation
+         * are loaded with one query for every parent id (no per-parent queries). A selection without relation fields
+         * is simply {@code fetchData}.
+         *
+         * @throws TemplateResourceLimitException when the children (or parents plus children) exceed the configured
+         *                                        limits: a permanent failure, never worth retrying
+         */
+        public List<Map<String, Object>> fetchWithRelations(
+                        String tableName,
+                        Class<?> entityClass,
+                        List<UUID> rowIds,
+                        List<String> fieldNames) {
+
+                if (!RelationRegistry.hasRelationFields(fieldNames)) {
+                        return fetchData(entityClass, rowIds, fieldNames);
+                }
+                if (rowIds == null || rowIds.isEmpty()) {
+                        return List.of();
+                }
+
+                List<String> basicNames = new ArrayList<>();
+                Map<RelationDefinition, Set<String>> childFields = new LinkedHashMap<>();
+                for (String name : fieldNames) {
+                        if (name != null && name.contains(".")) {
+                                RelationField relationField = parseRelationField(tableName, name);
+                                childFields.computeIfAbsent(relationField.relation(), k -> new LinkedHashSet<>())
+                                                .add(relationField.childField());
+                        } else {
+                                basicNames.add(name);
+                        }
+                }
+
+                // Parent rows. Without a basic column, "id" is fetched only to keep the existence, order and
+                // duplicate semantics of fetchData, and removed again.
+                boolean idOnly = basicNames.isEmpty();
+                List<Map<String, Object>> parents = fetchData(entityClass, rowIds, idOnly ? List.of("id") : basicNames);
+                if (idOnly) {
+                        parents.forEach(row -> row.remove("id"));
+                }
+
+                Set<UUID> distinctParentIds = new LinkedHashSet<>(rowIds);
+                long expanded = parents.size();
+                for (Map.Entry<RelationDefinition, Set<String>> entry : childFields.entrySet()) {
+                        RelationDefinition relation = entry.getKey();
+                        Map<UUID, List<Map<String, Object>>> byParent = fetchChildren(relation,
+                                        distinctParentIds, new ArrayList<>(entry.getValue()));
+                        long children = 0;
+                        for (int i = 0; i < parents.size(); i++) {
+                                List<Map<String, Object>> rows = byParent.getOrDefault(rowIds.get(i), List.of());
+                                parents.get(i).put(ChildRows.keyFor(relation.name()), new ChildRows(rows));
+                                children += rows.size();
+                        }
+                        if (children > maxChildRows) {
+                                throw new TemplateResourceLimitException("Too many " + relation.name() + " rows for "
+                                                + tableName + ": " + children + " (maximum " + maxChildRows + ").");
+                        }
+                        expanded += children;
+                }
+                if (expanded > maxExpandedRows) {
+                        throw new TemplateResourceLimitException("The selection for " + tableName
+                                        + " expands to too many rows: " + expanded + " (maximum " + maxExpandedRows
+                                        + ").");
+                }
+                log.info("fetchWithRelations: {} returned {} rows with {} relation(s)", tableName, parents.size(),
+                                childFields.size());
+                return parents;
+        }
+
+        /** One query for the active children of all {@code parentIds}, grouped by parent id, in the relation's order. */
+        private Map<UUID, List<Map<String, Object>>> fetchChildren(
+                        RelationDefinition relation,
+                        Set<UUID> parentIds,
+                        List<String> childFieldNames) {
+
+                Class<?> childClass = resolveEntityClass(relation.childTable());
+                if (childClass == null) {
+                        throw new IllegalArgumentException("Table not registered: " + relation.childTable());
+                }
+                validateBasicFields(childClass, childFieldNames);
+
+                CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+                CriteriaQuery<Object[]> query = cb.createQuery(Object[].class);
+                Root<?> child = query.from(childClass);
+
+                Path<Object> parentId = child.get(relation.childToParentAttribute()).get("id");
+                List<Path<?>> paths = new ArrayList<>();
+                paths.add(parentId);
+                for (String field : childFieldNames) {
+                        paths.add(child.get(field));
+                }
+                query.select(cb.array(paths.toArray(Selection[]::new)));
+                query.where(cb.and(parentId.in(parentIds), cb.isTrue(child.get("active"))));
+
+                List<Order> order = new ArrayList<>();
+                for (RelationDefinition.OrderBy by : relation.orderBy()) {
+                        order.add(by.ascending() ? cb.asc(child.get(by.attribute())) : cb.desc(child.get(by.attribute())));
+                }
+                order.add(cb.asc(child.get("id")));
+                query.orderBy(order);
+
+                // One row more than the limit is enough to know it is exceeded, without loading the rest.
+                List<Object[]> result = entityManager.createQuery(query).setMaxResults(maxChildRows + 1)
+                                .getResultList();
+                if (result.size() > maxChildRows) {
+                        throw new TemplateResourceLimitException("Too many " + relation.name() + " rows (maximum "
+                                        + maxChildRows + ").");
+                }
+
+                Map<UUID, List<Map<String, Object>>> byParent = new HashMap<>();
+                for (Object[] values : result) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        for (int i = 0; i < childFieldNames.size(); i++) {
+                                row.put(childFieldNames.get(i), values[i + 1]);
+                        }
+                        byParent.computeIfAbsent((UUID) values[0], k -> new ArrayList<>()).add(row);
+                }
+                return byParent;
+        }
+
+        /**
          * Counts the distinct requested ids that have no active row (used by generation-time validation).
          */
         public int countMissingRows(Class<?> entityClass, List<UUID> rowIds) {
@@ -180,9 +327,77 @@ public class DataFetcherService {
                                                         + tableName);
                 }
 
+                // "items.productName" is a field of a related table; every other name is a column of this one.
+                List<String> basicNames = new ArrayList<>();
+                for (String name : fieldNames) {
+                        if (name != null && name.contains(".")) {
+                                validateRelationField(tableName, entityClass, name);
+                        } else {
+                                basicNames.add(name);
+                        }
+                }
+
                 validateBasicFields(
                                 entityClass,
-                                fieldNames);
+                                basicNames);
+        }
+
+        /** A relation field of a selection, resolved against the allowlist. */
+        public record RelationField(RelationDefinition relation, String childField) {
+        }
+
+        /**
+         * Resolves a dotted selection field name ({@code items.productName}) on {@code tableName}.
+         *
+         * @throws IllegalArgumentException when it is malformed, deeper than supported, or not an allowlisted relation
+         */
+        public RelationField parseRelationField(String tableName, String fieldName) {
+                TokenReference reference = TokenReference.ofSelectionField(tableName, fieldName)
+                                .orElseThrow(() -> new IllegalArgumentException(
+                                                "Invalid field name '" + fieldName + "' for " + tableName));
+                if (reference.isFlat()) {
+                        throw new IllegalArgumentException("Invalid field name '" + fieldName + "' for " + tableName);
+                }
+                if (reference.relationPath().size() > RelationRegistry.MAX_DEPTH) {
+                        throw new IllegalArgumentException("Relation path too deep in '" + fieldName + "' for "
+                                        + tableName + " (maximum " + RelationRegistry.MAX_DEPTH + ").");
+                }
+                RelationDefinition relation = relationRegistry.resolve(reference)
+                                .orElseThrow(() -> new IllegalArgumentException(
+                                                "Unknown relation '" + reference.relationName() + "' on " + tableName));
+                return new RelationField(relation, reference.field());
+        }
+
+        private void validateRelationField(String tableName, Class<?> parentClass, String fieldName) {
+                RelationField relationField = parseRelationField(tableName, fieldName);
+                RelationDefinition relation = relationField.relation();
+                if (getBasicFields(parentClass).contains(relation.name())) {
+                        throw new IllegalArgumentException("Relation '" + relation.name() + "' on " + tableName
+                                        + " is ambiguous: a column has the same name.");
+                }
+                Class<?> childClass = resolveEntityClass(relation.childTable());
+                if (childClass == null) {
+                        throw new IllegalArgumentException("Table not registered: " + relation.childTable());
+                }
+                validateBasicFields(childClass, List.of(relationField.childField()));
+        }
+
+        /**
+         * The related tables a selection reads through its relation fields (empty for a flat selection). A selection
+         * needs the read authority of each of them as well as the parent's.
+         *
+         * @throws IllegalArgumentException when a relation field is invalid
+         */
+        public Set<String> relationTables(String tableName, List<String> fieldNames) {
+                Set<String> tables = new LinkedHashSet<>();
+                if (fieldNames != null) {
+                        for (String name : fieldNames) {
+                                if (name != null && name.contains(".")) {
+                                        tables.add(parseRelationField(tableName, name).relation().childTable());
+                                }
+                        }
+                }
+                return tables;
         }
 
         /**
