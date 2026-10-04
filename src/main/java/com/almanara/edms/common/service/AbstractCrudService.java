@@ -106,6 +106,14 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
         return mapper().toResponse(entity);
     }
 
+    /**
+     * An extra restriction on what {@link #findAll} and {@link #findAllDeleted} list, e.g. to the records the caller
+     * may read; null (the default) for none.
+     */
+    protected Specification<T> listRestriction() {
+        return null;
+    }
+
     @Transactional(readOnly = true)
     public PageResponse<RES> findAll(List<String> filters, String search, Pageable pageable) {
         validateSort(pageable.getSort());
@@ -116,6 +124,10 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
                 .withFilters(safeFilters)
                 .build(search)
                 .and((root, query, cb) -> cb.isTrue(root.get("active")));
+        Specification<T> restriction = listRestriction();
+        if (restriction != null) {
+            spec = spec.and(restriction);
+        }
 
         Page<T> page = repository().findAll(spec, pageable);
         List<RES> enriched = enrich(page.getContent());
@@ -144,6 +156,10 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
                 .withFilters(safeFilters)
                 .build(search)
                 .and((root, query, cb) -> cb.isFalse(root.get("active")));
+        Specification<T> restriction = listRestriction();
+        if (restriction != null) {
+            spec = spec.and(restriction);
+        }
 
         Page<T> page = repository().findAll(spec, pageable);
         List<RES> enriched = enrich(page.getContent());

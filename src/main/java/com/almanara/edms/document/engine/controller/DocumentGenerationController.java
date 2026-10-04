@@ -24,6 +24,7 @@ import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.selection.DocumentDataAccess;
 import com.almanara.edms.document.selection.DocumentSelectionService;
 import com.almanara.edms.document.signature.service.SignatureService;
 
@@ -41,6 +42,7 @@ public class DocumentGenerationController {
         private final ApplicationEventPublisher eventPublisher;
         private final DocumentEngineService documentEngineService;
         private final SignatureService signatureService;
+        private final DocumentDataAccess documentDataAccess;
 
                 @PostMapping("/generate")
         @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
@@ -109,6 +111,8 @@ public class DocumentGenerationController {
                         @RequestBody(required = false) RequeueGenerationRequest request) {
 
                 String userId = SecurityContextHolder.getContext().getAuthentication().getName();
+                // Generating again reads the document's selected data, as the original requester did.
+                documentDataAccess.requireDocumentDataReadable(id);
                 boolean wantsPdf = request != null && request.wantsPdf();
                 UUID signatureId = request == null ? null : request.signatureId();
 

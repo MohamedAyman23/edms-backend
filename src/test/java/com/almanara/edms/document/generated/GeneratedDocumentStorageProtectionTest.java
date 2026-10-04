@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -13,18 +16,28 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mapstruct.factory.Mappers;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.selection.DocumentDataAccess;
+import com.almanara.edms.document.selection.DocumentSelectionRepository;
+import com.almanara.edms.document.selection.entity.DocumentSelection;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.template.repository.TemplateVersionRepository;
 import com.almanara.edms.document.type.DocumentTypeRepository;
@@ -158,7 +171,68 @@ class GeneratedDocumentStorageProtectionTest {
         when(docs.findById(any(UUID.class))).thenReturn(new GeneratedDocumentResponse(UUID.randomUUID(), "DOC-1",
                 typeId, "INV", "Invoice", UUID.randomUUID(), "COMPLETED", "a.pdf", key, 10L, "application/pdf",
                 "V1.0", true, null, null, null, null));
-        return new GeneratedDocumentController(docs, storage);
+        lastDocs = docs;
+        return new GeneratedDocumentController(docs, storage, new DocumentDataAccess(new DataFetcherService(),
+                selections));
+    }
+
+    // ------------------------------------------------------------ DE-01: the file's selected data
+
+    private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
+    private GeneratedDocumentService lastDocs;
+
+    @AfterEach
+    void clearLogin() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void downloadPresignAndRegenerateOfDataTheCallerCannotReadAre403WithoutStorageCalls() throws Exception {
+        GeneratedDocumentController controller = controllerFor("generated/pdf/Payslip_PS-1.pdf");
+        UUID id = UUID.randomUUID();
+        givenEmployeeSelection(id);
+        loginWith("DOCUMENT_DOWNLOAD", "DOCUMENT_GENERATE"); // no EMPLOYEE_READ
+
+        assertThatThrownBy(() -> controller.download(id)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> controller.getPresignedUrl(id, 300)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> controller.regenerate(id, pdfUpload())).isInstanceOf(AccessDeniedException.class);
+
+        verifyNoInteractions(storage);
+        verify(lastDocs, never()).regenerate(any(), any(), any(), any());
+    }
+
+    @Test
+    void downloadPresignAndRegenerateOfDataTheCallerCanReadWork() throws Exception {
+        String key = "generated/pdf/Payslip_PS-1.pdf";
+        GeneratedDocumentController controller = controllerFor(key);
+        UUID id = UUID.randomUUID();
+        givenEmployeeSelection(id);
+        loginWith("DOCUMENT_DOWNLOAD", "DOCUMENT_GENERATE", "EMPLOYEE_READ");
+        when(storage.downloadFile(key)).thenReturn(new FileDownloadResponse(new byte[] { 1 }, "a.pdf",
+                "application/pdf", 1L));
+        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+
+        assertThat(controller.download(id).getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(controller.getPresignedUrl(id, 300).getBody()).isEqualTo("https://signed");
+        controller.regenerate(id, pdfUpload());
+
+        verify(lastDocs).regenerate(eq(id), any(), any(), any());
+    }
+
+    private void givenEmployeeSelection(UUID documentId) {
+        DocumentSelection selection = new DocumentSelection();
+        selection.setTableName("employees");
+        selection.setFieldNames(java.util.List.of("firstName"));
+        when(selections.findByGeneratedDocumentId(documentId)).thenReturn(java.util.List.of(selection));
+    }
+
+    private static MockMultipartFile pdfUpload() {
+        return new MockMultipartFile("file", "a.pdf", "application/pdf", "%PDF-1.4".getBytes());
+    }
+
+    private static void loginWith(String... authorities) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("alice", null,
+                java.util.Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
     }
 
     private GeneratedDocument existing() {

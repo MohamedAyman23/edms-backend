@@ -25,6 +25,7 @@ import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
+import com.almanara.edms.document.selection.DocumentDataAccess;
 import com.almanara.edms.document.selection.DocumentSelectionService;
 import com.almanara.edms.document.signature.entity.Signature;
 import com.almanara.edms.document.signature.service.SignatureService;
@@ -37,7 +38,8 @@ class DocumentGenerationControllerSignatureTest {
     private final OutboxMessagePublisher outbox = mock(OutboxMessagePublisher.class);
     private final SignatureService signatures = mock(SignatureService.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents, selections,
-            outbox, mock(ApplicationEventPublisher.class), mock(DocumentEngineService.class), signatures);
+            outbox, mock(ApplicationEventPublisher.class), mock(DocumentEngineService.class), signatures,
+            mock(DocumentDataAccess.class));
     private final UUID signatureId = UUID.randomUUID();
 
     @BeforeEach

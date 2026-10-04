@@ -4,6 +4,7 @@ import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.web.AbstractCrudController;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
+import com.almanara.edms.document.selection.DocumentDataAccess;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.service.FileStorageService;
 import jakarta.validation.Valid;
@@ -32,6 +33,7 @@ public class GeneratedDocumentController
 
     private final GeneratedDocumentService service;
     private final FileStorageService fileStorageService;
+    private final DocumentDataAccess dataAccess;
 
     @Override
     protected GeneratedDocumentService service() {
@@ -81,6 +83,7 @@ public class GeneratedDocumentController
     @PreAuthorize("hasAuthority('DOCUMENT_DOWNLOAD')")
     public ResponseEntity<Resource> download(@PathVariable UUID id) {
         GeneratedDocumentResponse docResponse = service().findById(id);
+        dataAccess.requireDocumentDataReadable(id); // the file is derived from its selected data
         requireFileGenerated(docResponse);
         FileDownloadResponse file = fileStorageService.downloadFile(GeneratedDocumentStorageKeys.require(docResponse.storageKey()));
         ByteArrayResource resource = new ByteArrayResource(file.content());
@@ -97,6 +100,7 @@ public class GeneratedDocumentController
     public ResponseEntity<String> getPresignedUrl(@PathVariable UUID id,
             @RequestParam(defaultValue = "300") long expirySeconds) {
         GeneratedDocumentResponse docResponse = service().findById(id);
+        dataAccess.requireDocumentDataReadable(id);
         requireFileGenerated(docResponse);
         String url = fileStorageService.generatePresignedUrl(GeneratedDocumentStorageKeys.require(docResponse.storageKey()),
                 Duration.ofSeconds(expirySeconds));
@@ -113,6 +117,7 @@ public class GeneratedDocumentController
     @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
     public ResponseEntity<GeneratedDocumentResponse> regenerate(@PathVariable UUID id,
             @RequestParam("file") MultipartFile file) throws IOException {
+        dataAccess.requireDocumentDataReadable(id); // replacing content needs reading what it is derived from
         return ResponseEntity
                 .ok(service.regenerate(id, file.getBytes(), file.getOriginalFilename(), file.getContentType()));
     }

@@ -38,7 +38,7 @@ class DocumentSelectionAuthorizationTest {
     private final GeneratedDocumentRepository documents = mock(GeneratedDocumentRepository.class);
     private final DataFetcherService fetcher = spy(new DataFetcherService());
     private final DocumentSelectionService service = new DocumentSelectionService(repository, mapper, documents,
-            fetcher);
+            fetcher, new DocumentDataAccess(fetcher, repository));
     private final UUID docId = UUID.randomUUID();
 
     @BeforeEach
@@ -171,5 +171,81 @@ class DocumentSelectionAuthorizationTest {
         assertThatThrownBy(() -> service.create(request("customers"))).isInstanceOf(AccessDeniedException.class);
 
         verifyNoInteractions(repository);
+    }
+
+    // ------------------------------------------------------------ DE-01: reading selections (their row ids)
+
+    private DocumentSelection storedEmployeeSelection() {
+        DocumentSelection selection = new DocumentSelection();
+        selection.setTableName("employees");
+        selection.setFieldNames(List.of("firstName"));
+        UUID id = UUID.randomUUID();
+        selection.setId(id);
+        when(repository.findById(id)).thenReturn(Optional.of(selection));
+        when(repository.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
+        return selection;
+    }
+
+    @Test
+    void readingASelectionOfATableTheCallerCannotReadIs403() {
+        DocumentSelection selection = storedEmployeeSelection();
+        loginWith("DOCUMENT_READ");
+
+        assertThatThrownBy(() -> service.findById(selection.getId())).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> service.getSelectionsByDocumentId(docId)).isInstanceOf(AccessDeniedException.class);
+        verify(mapper, never()).toResponse(any());
+    }
+
+    @Test
+    void readingASelectionOfATableTheCallerCanReadWorks() {
+        DocumentSelection selection = storedEmployeeSelection();
+        loginWith("DOCUMENT_READ", "EMPLOYEE_READ");
+
+        service.findById(selection.getId());
+        assertThat(service.getSelectionsByDocumentId(docId).documentId()).isEqualTo(docId);
+        verify(mapper, org.mockito.Mockito.times(2)).toResponse(selection);
+    }
+
+    @Test
+    void listingsAreRestrictedToTheTablesTheCallerCanRead() {
+        loginWith("DOCUMENT_READ", "CUSTOMER_READ");
+        @SuppressWarnings("unchecked")
+        jakarta.persistence.criteria.Root<DocumentSelection> root = mock(jakarta.persistence.criteria.Root.class);
+        @SuppressWarnings("unchecked")
+        jakarta.persistence.criteria.Path<Object> tableName = mock(jakarta.persistence.criteria.Path.class);
+        when(root.get("tableName")).thenReturn(tableName);
+
+        service.listRestriction().toPredicate(root, null, mock(jakarta.persistence.criteria.CriteriaBuilder.class));
+
+        @SuppressWarnings({ "unchecked", "rawtypes" })
+        org.mockito.ArgumentCaptor<java.util.Collection<?>> tables = (org.mockito.ArgumentCaptor) org.mockito.ArgumentCaptor
+                .forClass(java.util.Collection.class);
+        verify(tableName).in(tables.capture());
+        assertThat(new java.util.ArrayList<Object>(tables.getValue())).contains("customers")
+                .doesNotContain("employees");
+    }
+
+    @Test
+    void aCallerWhoCanReadNoTableListsNothing() {
+        loginWith("DOCUMENT_READ");
+        jakarta.persistence.criteria.CriteriaBuilder cb = mock(jakarta.persistence.criteria.CriteriaBuilder.class);
+
+        service.listRestriction().toPredicate(mock(jakarta.persistence.criteria.Root.class), null, cb);
+
+        verify(cb).disjunction();
+    }
+
+    @Test
+    void bothListingsApplyTheRestriction() {
+        loginWith("DOCUMENT_READ", "CUSTOMER_READ");
+        DocumentSelectionService spied = org.mockito.Mockito.spy(service);
+        when(repository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+
+        spied.findAll(List.of(), null, org.springframework.data.domain.PageRequest.of(0, 20));
+        spied.findAllDeleted(List.of(), null, org.springframework.data.domain.PageRequest.of(0, 20));
+
+        verify(spied, org.mockito.Mockito.times(2)).listRestriction();
     }
 }

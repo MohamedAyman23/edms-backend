@@ -20,8 +20,12 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.selection.DocumentDataAccess;
+import com.almanara.edms.document.selection.DocumentSelectionRepository;
+import com.almanara.edms.document.selection.entity.DocumentSelection;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.service.GraphEmailService;
 
@@ -31,7 +35,9 @@ class EmailSendControllerAuthorizationTest {
     private final GraphEmailService email = mock(GraphEmailService.class);
     private final RabbitTemplate rabbit = mock(RabbitTemplate.class);
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
-    private final EmailSendController controller = new EmailSendController(email, rabbit, documents);
+    private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
+    private final EmailSendController controller = new EmailSendController(email, rabbit, documents,
+            new DocumentDataAccess(new DataFetcherService(), selections));
     private final UUID docId = UUID.randomUUID();
 
     @AfterEach
@@ -133,5 +139,40 @@ class EmailSendControllerAuthorizationTest {
         assertThatThrownBy(() -> controller.sendSync(request(docId))).isInstanceOf(AccessDeniedException.class);
 
         verifyNoInteractions(documents);
+    }
+
+    // ------------------------------------------------------------ DE-01: the attachment's selected data
+
+    @Test
+    void attachingADocumentOfDataTheCallerCannotReadIs403AndSendsOrQueuesNothing() {
+        givenDocument(10L);
+        givenEmployeeSelection();
+        loginWith("EMAIL_SEND", "DOCUMENT_DOWNLOAD"); // no EMPLOYEE_READ
+
+        assertThatThrownBy(() -> controller.sendSync(request(docId))).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> controller.sendAsync(request(docId))).isInstanceOf(AccessDeniedException.class);
+
+        verifyNoInteractions(email, rabbit);
+    }
+
+    @Test
+    void attachingADocumentOfDataTheCallerCanReadIsSentAndQueued() {
+        givenDocument(10L);
+        givenEmployeeSelection();
+        loginWith("EMAIL_SEND", "DOCUMENT_DOWNLOAD", "EMPLOYEE_READ");
+        SendEmailRequest request = request(docId);
+
+        controller.sendSync(request);
+        controller.sendAsync(request);
+
+        verify(email).sendEmailFromTemplate(request);
+        verify(rabbit).convertAndSend(anyString(), anyString(), any(SendEmailRequest.class));
+    }
+
+    private void givenEmployeeSelection() {
+        DocumentSelection selection = new DocumentSelection();
+        selection.setTableName("employees");
+        selection.setFieldNames(java.util.List.of("firstName"));
+        when(selections.findByGeneratedDocumentId(docId)).thenReturn(java.util.List.of(selection));
     }
 }

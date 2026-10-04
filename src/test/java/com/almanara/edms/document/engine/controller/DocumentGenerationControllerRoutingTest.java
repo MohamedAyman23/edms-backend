@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.document.selection.DocumentDataAccess;
 import com.almanara.edms.document.selection.DocumentSelectionService;
 import com.almanara.edms.document.signature.service.SignatureService;
 
@@ -29,7 +30,8 @@ class DocumentGenerationControllerRoutingTest {
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents,
             mock(DocumentSelectionService.class), mock(OutboxMessagePublisher.class),
-            mock(ApplicationEventPublisher.class), engine, mock(SignatureService.class));
+            mock(ApplicationEventPublisher.class), engine, mock(SignatureService.class),
+            mock(DocumentDataAccess.class));
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
 
     @Test

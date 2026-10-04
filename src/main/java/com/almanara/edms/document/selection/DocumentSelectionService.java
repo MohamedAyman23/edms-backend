@@ -5,9 +5,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +35,7 @@ public class DocumentSelectionService
     private final DocumentSelectionMapper mapper;
     private final GeneratedDocumentRepository generatedDocumentRepository;
     private final DataFetcherService dataFetcherService;
+    private final DocumentDataAccess dataAccess;
 
     // ==================== BASE CLASS OVERRIDES ====================
 
@@ -169,21 +168,7 @@ public class DocumentSelectionService
         if (!dataFetcherService.isTableRegistered(tableName)) {
             throw new InvalidFilterException("Table not registered for document selection: " + tableName);
         }
-        requireReadAuthority(tableName);
-    }
-
-    /**
-     * Selecting rows of a table needs the same entity-level READ authority as reading that entity through
-     * its own API (e.g. EMPLOYEE_READ for employees, SETTINGS_READ for system_settings).
-     */
-    private void requireReadAuthority(String tableName) {
-        String required = dataFetcherService.requiredReadAuthority(tableName);
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        boolean allowed = required != null && auth != null && auth.isAuthenticated()
-                && auth.getAuthorities().stream().anyMatch(a -> required.equals(a.getAuthority()));
-        if (!allowed) {
-            throw new AccessDeniedException("Missing authority " + required + " for table " + tableName);
-        }
+        dataAccess.requireTableReadable(tableName);
     }
 
     /**
@@ -191,9 +176,7 @@ public class DocumentSelectionService
      * too, not only the parent's: the child data is exactly as sensitive as selecting it directly.
      */
     private void requireRelationAuthorities(String tableName, List<String> fieldNames) {
-        for (String relatedTable : dataFetcherService.relationTables(tableName, fieldNames)) {
-            requireReadAuthority(relatedTable);
-        }
+        dataAccess.requireRelationsReadable(tableName, fieldNames);
     }
 
     private void validateSelectionRequest(DocumentSelectionRequest request) {
@@ -278,12 +261,29 @@ public class DocumentSelectionService
 
     // ==================== QUERY METHODS ====================
 
+    /** A selection's row ids are selected data: reading it needs the authorities of everything it reads. */
+    @Override
+    @Transactional(readOnly = true)
+    public DocumentSelectionResponse findById(UUID id) {
+        DocumentSelection selection = getOrThrow(id);
+        dataAccess.requireSelectionReadable(selection);
+        return enrichOne(selection);
+    }
+
+    /** Listings show only selections of tables the caller can read. */
+    @Override
+    protected Specification<DocumentSelection> listRestriction() {
+        Set<String> readable = dataAccess.readableTables();
+        return (root, query, cb) -> readable.isEmpty() ? cb.disjunction() : root.get("tableName").in(readable);
+    }
+
     @Transactional(readOnly = true)
     public DocumentSelectionsByDocumentResponse getSelectionsByDocumentId(UUID documentId) {
         if (!generatedDocumentRepository.existsById(documentId)) {
             throw new ResourceNotFoundException("GeneratedDocument not found: " + documentId);
         }
         List<DocumentSelection> selections = repository.findByGeneratedDocumentId(documentId);
+        selections.forEach(dataAccess::requireSelectionReadable); // the selected row ids are the selected data
         List<DocumentSelectionResponse> responses = selections.stream()
                 .map(mapper::toResponse)
                 .collect(Collectors.toList());

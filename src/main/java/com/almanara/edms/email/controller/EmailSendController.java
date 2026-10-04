@@ -3,6 +3,7 @@ package com.almanara.edms.email.controller;
 import com.almanara.edms.common.config.RabbitMQConfig;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.selection.DocumentDataAccess;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.dto.SendEmailResponse;
 import com.almanara.edms.email.service.GraphEmailService;
@@ -29,6 +30,7 @@ public class EmailSendController {
     private final GraphEmailService graphEmailService;
     private final RabbitTemplate rabbitTemplate;
     private final GeneratedDocumentService generatedDocumentService;
+    private final DocumentDataAccess documentDataAccess;
 
     @PostMapping("/sync")
     @PreAuthorize("hasAuthority('EMAIL_SEND')")
@@ -69,6 +71,8 @@ public class EmailSendController {
             throw new AccessDeniedException("Attaching a document requires DOCUMENT_DOWNLOAD");
         }
         GeneratedDocument document = generatedDocumentService.getEntityOrThrow(request.documentId());
+        // the attached file is derived from the document's selected data; the async worker has no user to check
+        documentDataAccess.requireDocumentDataReadable(request.documentId());
         if (document.getFileSize() == null) {
             throw new IllegalStateException("Document has not been generated yet: " + request.documentId());
         }

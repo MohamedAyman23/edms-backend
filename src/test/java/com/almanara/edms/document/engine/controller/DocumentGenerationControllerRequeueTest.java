@@ -23,7 +23,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,7 +38,11 @@ import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.engine.service.DataFetcherService;
+import com.almanara.edms.document.selection.DocumentDataAccess;
+import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.selection.DocumentSelectionService;
+import com.almanara.edms.document.selection.entity.DocumentSelection;
 import com.almanara.edms.document.signature.entity.Signature;
 import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.template.entity.TemplateVersion;
@@ -48,8 +54,10 @@ class DocumentGenerationControllerRequeueTest {
     private final OutboxMessagePublisher outbox = mock(OutboxMessagePublisher.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final SignatureService signatures = mock(SignatureService.class);
+    private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents,
-            mock(DocumentSelectionService.class), outbox, events, mock(DocumentEngineService.class), signatures);
+            mock(DocumentSelectionService.class), outbox, events, mock(DocumentEngineService.class), signatures,
+            new DocumentDataAccess(new DataFetcherService(), selections));
 
     private final UUID docId = UUID.randomUUID();
     private final UUID signatureId = UUID.randomUUID();
@@ -142,6 +150,40 @@ class DocumentGenerationControllerRequeueTest {
         assertThat(method.getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAuthority('DOCUMENT_GENERATE')");
         // the status change and the outbox row commit or roll back together
         assertThat(method.isAnnotationPresent(Transactional.class)).isTrue();
+    }
+
+    // ------------------------------------------------------------ DE-01: generating again reads the selected data
+
+    @Test
+    void requeueingADocumentOfDataTheCallerCannotReadIs403AndChangesNothing() {
+        givenEmployeeSelection();
+        loginWith("DOCUMENT_GENERATE"); // no EMPLOYEE_READ
+
+        assertThatThrownBy(() -> controller.requeue(docId, null)).isInstanceOf(AccessDeniedException.class);
+
+        verifyNoInteractions(documents, outbox, events);
+    }
+
+    @Test
+    void requeueingADocumentOfDataTheCallerCanReadIsQueued() {
+        givenEmployeeSelection();
+        loginWith("DOCUMENT_GENERATE", "EMPLOYEE_READ");
+
+        controller.requeue(docId, null);
+
+        verify(outbox).saveOutboxMessage(eq(docId), eq("DOCUMENT_GENERATION"), any());
+    }
+
+    private void givenEmployeeSelection() {
+        DocumentSelection selection = new DocumentSelection();
+        selection.setTableName("employees");
+        selection.setFieldNames(List.of("firstName"));
+        when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
+    }
+
+    private static void loginWith(String... authorities) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("alice", null,
+                java.util.Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
     }
 
     // ------------------------------------------------------------ rejected requeue / publish failure

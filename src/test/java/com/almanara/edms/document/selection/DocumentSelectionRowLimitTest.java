@@ -37,7 +37,7 @@ class DocumentSelectionRowLimitTest {
     private final GeneratedDocumentRepository documents = mock(GeneratedDocumentRepository.class);
     private final DataFetcherService fetcher = spy(new DataFetcherService());
     private final DocumentSelectionService service = new DocumentSelectionService(repository, mapper, documents,
-            fetcher);
+            fetcher, new DocumentDataAccess(fetcher, repository));
     private final UUID docId = UUID.randomUUID();
     private final UUID row = UUID.randomUUID();
 
