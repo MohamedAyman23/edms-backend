@@ -79,6 +79,11 @@ public class ExcelTemplateRenderer {
     private static final Pattern RUNTIME_TOKEN_PATTERN = Pattern.compile(
             "\\{\\{runtime:([a-zA-Z_][a-zA-Z0-9_]*)(?:\\|([^}]*))?\\}\\}");
 
+    /** Every replaceable token kind, as alternatives: sum (1-2), collection (3-5), runtime (6-7), scalar (8-9). */
+    private static final Pattern ANY_TOKEN_PATTERN = Pattern.compile(String.join("|",
+            SUM_TOKEN_PATTERN.pattern(), COLLECTION_TOKEN_PATTERN.pattern(), RUNTIME_TOKEN_PATTERN.pattern(),
+            TOKEN_PATTERN.pattern()));
+
     private static final int MAX_TEMPLATE_SIZE = 50 * 1024 * 1024; // 50 MB
 
     private final FileStorageService fileStorageService;
@@ -405,77 +410,33 @@ public class ExcelTemplateRenderer {
             return text;
         }
 
-        // ============================================================
-        // 1. Replace SUM tokens: {{sum:table.field}}
-        // ============================================================
-        Matcher sumMatcher = SUM_TOKEN_PATTERN.matcher(text);
+        // One pass over every token kind: a replacement is final and never rescanned, so a data value or a runtime
+        // value that happens to contain "{{...}}" stays literal text instead of being evaluated by a later pass.
+        Matcher matcher = ANY_TOKEN_PATTERN.matcher(text);
         StringBuffer sb = new StringBuffer();
-        while (sumMatcher.find()) {
-            BigDecimal sum = sumOfField(sumMatcher.group(1), sumMatcher.group(2), tables);
-            String replacement = sum.toPlainString();
-            sumMatcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
-        }
-        sumMatcher.appendTail(sb);
-        text = sb.toString();
-
-        // ============================================================
-        // 2. Replace COLLECTION tokens: {{collection:table.field|delimiter}}
-        // ============================================================
-        Matcher collMatcher = COLLECTION_TOKEN_PATTERN.matcher(text);
-        sb = new StringBuffer();
-        while (collMatcher.find()) {
-            String tableName = collMatcher.group(1);
-            String fieldName = collMatcher.group(2);
-            String delimiter = unescapeSpecialChars(collMatcher.group(3));
-            if (delimiter == null) {
-                delimiter = ", ";
-            }
-            TableData table = tables.get(normalize(tableName));
-            String result = "";
-            if (table != null && table.rows() != null && !table.rows().isEmpty()) {
-                result = table.rows().stream()
-                        .map(row -> row.get(fieldName))
-                        .filter(Objects::nonNull)
-                        .map(String::valueOf)
-                        .collect(Collectors.joining(delimiter));
-            }
-            collMatcher.appendReplacement(sb, Matcher.quoteReplacement(result));
-        }
-        collMatcher.appendTail(sb);
-        text = sb.toString();
-
-        // ============================================================
-        // 2.5 Replace RUNTIME tokens: {{runtime:key|default}}
-        // ============================================================
-        Matcher runtimeMatcher = RUNTIME_TOKEN_PATTERN.matcher(text);
-        sb = new StringBuffer();
-        while (runtimeMatcher.find()) {
-            String key = runtimeMatcher.group(1);
-            String defaultValue = unescapeSpecialChars(runtimeMatcher.group(2));
-
-            Map<String, String> runtimeValues = context.runtimeValues();
-            String provided = runtimeValues != null ? runtimeValues.get(key) : null;
-            String resolved = (provided != null && !provided.isBlank()) ? provided : defaultValue;
-
-            log.debug("RUNTIME token: key={}, hasUserValue={}", key, provided != null && !provided.isBlank());
-            runtimeMatcher.appendReplacement(sb, Matcher.quoteReplacement(resolved == null ? "" : resolved));
-        }
-        runtimeMatcher.appendTail(sb);
-        text = sb.toString();
-
-        // ============================================================
-        // 3. Replace SCALAR tokens: {{table.field}}
-        // ============================================================
-        Matcher matcher = TOKEN_PATTERN.matcher(text);
-        sb = new StringBuffer();
         while (matcher.find()) {
-            String namespace = matcher.group(1);
-            String field = matcher.group(2);
             String value;
-            if ("document".equalsIgnoreCase(namespace)) {
-                value = resolveDocumentField(field, context);
+            if (matcher.group(1) != null) {
+                // {{sum:table.field}}
+                value = sumOfField(matcher.group(1), matcher.group(2), tables).toPlainString();
+            } else if (matcher.group(3) != null) {
+                // {{collection:table.field|delimiter}}
+                value = collectionValue(matcher.group(3), matcher.group(4), matcher.group(5), tables);
+            } else if (matcher.group(6) != null) {
+                // {{runtime:key|default}}
+                String key = matcher.group(6);
+                String defaultValue = unescapeSpecialChars(matcher.group(7));
+                Map<String, String> runtimeValues = context.runtimeValues();
+                String provided = runtimeValues != null ? runtimeValues.get(key) : null;
+                value = (provided != null && !provided.isBlank()) ? provided : defaultValue;
+                log.debug("RUNTIME token: key={}, hasUserValue={}", key, provided != null && !provided.isBlank());
             } else {
-                value = resolveTableField(namespace, field, sheetName, rowIndex, tables, blocks);
+                // {{table.field}} / {{document.field}}
+                String namespace = matcher.group(8);
+                String field = matcher.group(9);
+                value = "document".equalsIgnoreCase(namespace)
+                        ? resolveDocumentField(field, context)
+                        : resolveTableField(namespace, field, sheetName, rowIndex, tables, blocks);
             }
             matcher.appendReplacement(sb, Matcher.quoteReplacement(value == null ? "" : value));
         }
@@ -483,6 +444,24 @@ public class ExcelTemplateRenderer {
         text = sb.toString();
 
         return text;
+    }
+
+    /** The values of a field over every row of the table, joined by the delimiter (default ", "). */
+    private String collectionValue(String tableName, String fieldName, String rawDelimiter,
+            Map<String, TableData> tables) {
+        String delimiter = unescapeSpecialChars(rawDelimiter);
+        if (delimiter == null) {
+            delimiter = ", ";
+        }
+        TableData table = tables.get(normalize(tableName));
+        if (table == null || table.rows() == null || table.rows().isEmpty()) {
+            return "";
+        }
+        return table.rows().stream()
+                .map(row -> row.get(fieldName))
+                .filter(Objects::nonNull)
+                .map(String::valueOf)
+                .collect(Collectors.joining(delimiter));
     }
 
     /**
