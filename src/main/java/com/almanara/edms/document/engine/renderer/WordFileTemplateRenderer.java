@@ -10,10 +10,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
-import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
+import org.apache.xmlbeans.XmlCursor;
+import org.apache.xmlbeans.XmlObject;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTBookmark;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTMarkupRange;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
@@ -57,13 +60,15 @@ import java.util.regex.Pattern;
  * <b>KNOWN LIMITATIONS</b> (spot-check unusual templates via the preview
  * endpoint before publishing):
  * <ul>
- * <li>Only tables returned by {@code XWPFDocument.getTables()} are scanned —
- * a table nested inside a cell (e.g. inside a repeating row) is not
- * expanded per-clone.</li>
- * <li>Row cloning copies each cell's paragraphs/runs and their basic
- * character formatting (bold, italic, font family, size, color) and
- * paragraph alignment — it does not preserve exotic run properties
- * (shading, character spacing, borders) or merged-cell regions.</li>
+ * <li>Only tables returned by {@code XWPFDocument.getTables()} are scanned for
+ * repeating blocks. A table nested inside a cell of a repeating row is cloned with
+ * the row and its tokens are filled for that row's record, but a nested table
+ * cannot hold a repeating block of its own (that would need child records per
+ * parent record, which the document context does not model).</li>
+ * <li>A repeating row is cloned from its own XML, so cell, row, paragraph and
+ * run formatting, merged cells, pictures, hyperlinks and nested tables are all
+ * kept for every record. A vertical merge that extends beyond the repeating
+ * rows is not repeated, since only the block rows are cloned.</li>
  * <li>A row may bind to only one repeating table, same rule as Excel; rows
  * mixing tokens from two different tables are treated as "no block" and
  * left as literal, unresolved text outside a detected block (their
@@ -80,6 +85,9 @@ public class WordFileTemplateRenderer {
 
     private final FileStorageService fileStorageService;
 
+    private static final String WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    private static final String DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+
     private static final Pattern TOKEN_PATTERN = Pattern
             .compile("\\{\\{([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
 
@@ -92,6 +100,9 @@ public class WordFileTemplateRenderer {
      */
     public byte[] render(String storageKey, DocumentContext context) {
         FileDownloadResponse template = fileStorageService.downloadFile(storageKey);
+        if (template == null || template.content() == null) {
+            throw new IllegalArgumentException("Word template not found: " + storageKey);
+        }
         return renderBytes(template.content(), context);
     }
 
@@ -103,6 +114,12 @@ public class WordFileTemplateRenderer {
      * @throws IOException If there is an error reading the Word file.
      */
     public byte[] renderBytes(byte[] templateBytes, DocumentContext context) {
+        if (templateBytes == null || templateBytes.length == 0) {
+            throw new IllegalArgumentException("Word template is empty.");
+        }
+        if (context == null) {
+            throw new IllegalArgumentException("Document context cannot be null.");
+        }
         try {
             return renderDocument(templateBytes, context);
         } catch (StackOverflowError | OutOfMemoryError e) {
@@ -112,47 +129,82 @@ public class WordFileTemplateRenderer {
     }
 
     private byte[] renderDocument(byte[] templateBytes, DocumentContext context) {
-        try (ByteArrayInputStream bais = new ByteArrayInputStream(templateBytes);
-                XWPFDocument doc = new XWPFDocument(bais);
-                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-
-            Map<String, TableData> tableMap = new HashMap<>();
-            for (TableData t : context.tables()) {
-                if (t != null) {
-                    tableMap.put(t.tableName().toLowerCase(), t);
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(templateBytes));
+            try {
+                Map<String, TableData> tableMap = new HashMap<>();
+                if (context.tables() != null) {
+                    for (TableData t : context.tables()) {
+                        if (t != null && t.tableName() != null && !t.tableName().isBlank()) {
+                            tableMap.put(t.tableName().toLowerCase(), t);
+                        }
+                    }
                 }
-            }
 
-            // 1) Expand repeating table blocks BEFORE filling values — row
-            // counts change row indices, same two-pass approach as
-            // ExcelTemplateRenderer.
-            Map<XWPFTable, List<RenderedBlock>> renderedBlocks = new IdentityHashMap<>();
-            for (XWPFTable table : doc.getTables()) {
-                renderedBlocks.put(table, expandRepeatingBlocks(table, tableMap));
-            }
-
-            // 2) Fill body-level paragraphs (outside any table) — single
-            // value, always row 0.
-            for (IBodyElement element : doc.getBodyElements()) {
-                if (element instanceof XWPFParagraph paragraph) {
-                    fillParagraph(paragraph, context, tableMap, null);
+                // 1) Expand repeating table blocks BEFORE filling values — row
+                // counts change row indices, same two-pass approach as
+                // ExcelTemplateRenderer. The blocks are kept per top-level table, by index.
+                List<List<RenderedBlock>> blocksByTable = new ArrayList<>();
+                for (XWPFTable table : doc.getTables()) {
+                    blocksByTable.add(expandRepeatingBlocks(table, tableMap));
                 }
-            }
+                boolean cloned = blocksByTable.stream().flatMap(List::stream)
+                        .anyMatch(block -> block.endRow() - block.startRow() + 1 > block.height());
+                if (cloned) {
+                    // A cloned row is a copy of the template row's XML; POI's wrapper for it does not know its
+                    // cells yet. Writing and reopening rebuilds every wrapper from the XML before values are filled.
+                    doc = reopen(doc);
+                    ensureUniqueIds(doc);
+                }
 
-            // 3) Fill table cells using the final block coordinates recorded
-            // in step 1 to know which data record each physical row holds.
-            for (XWPFTable table : doc.getTables()) {
-                fillTable(table, context, tableMap, renderedBlocks.getOrDefault(table, List.of()));
-            }
+                // Every paragraph filled by steps 2 and 3, so step 4 fills only the places they do not reach.
+                Set<XWPFParagraph> filled = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 
-            doc.write(out);
-            return out.toByteArray();
+                // 2) Fill body-level paragraphs (outside any table) — single
+                // value, always row 0.
+                for (IBodyElement element : doc.getBodyElements()) {
+                    if (element instanceof XWPFParagraph paragraph) {
+                        fillParagraph(paragraph, context, tableMap, null);
+                        filled.add(paragraph);
+                    }
+                }
+
+                // 3) Fill table cells using the final block coordinates recorded
+                // in step 1 to know which data record each physical row holds.
+                List<XWPFTable> tables = doc.getTables();
+                for (int i = 0; i < tables.size(); i++) {
+                    fillTable(tables.get(i), context, tableMap, blocksByTable.get(i), filled);
+                }
+
+                // 4) Everything else a token can live in: nested tables outside repeating rows, headers and
+                // footers, text boxes and block content controls. No repeating blocks there, so single value,
+                // row 0 semantics.
+                WordParagraphs.forEach(doc, paragraph -> {
+                    if (!filled.contains(paragraph)) {
+                        fillParagraph(paragraph, context, tableMap, null);
+                    }
+                });
+
+                doc.write(out);
+                return out.toByteArray();
+            } finally {
+                doc.close();
+            }
         } catch (IOException e) {
             if (PoiResourceLimits.isLimitViolation(e)) {
                 throw new TemplateResourceLimitException("Word template exceeds the allowed size limits.", e);
             }
             throw new RuntimeException("Failed to render Word template", e);
         }
+    }
+
+    /** The same document, read back from its own written form (the argument is closed). */
+    private XWPFDocument reopen(XWPFDocument doc) throws IOException {
+        ByteArrayOutputStream written = new ByteArrayOutputStream();
+        doc.write(written);
+        XWPFDocument reopened = new XWPFDocument(new ByteArrayInputStream(written.toByteArray()));
+        doc.close();
+        return reopened;
     }
 
     // ---------- Block expansion (repeating rows) ----------
@@ -180,7 +232,7 @@ public class WordFileTemplateRenderer {
             }
 
             TableData data = tableMap.get(tableName.toLowerCase());
-            int rowCount = (data == null) ? 0 : data.rows().size();
+            int rowCount = (data == null || data.rows() == null) ? 0 : data.rows().size();
             int height = endRow - startRow + 1;
 
             if (rowCount == 0) {
@@ -255,20 +307,32 @@ public class WordFileTemplateRenderer {
     private String soleDataTableNameInRow(XWPFTableRow row) {
         Set<String> names = new LinkedHashSet<>();
         for (XWPFTableCell cell : row.getTableCells()) {
-            for (XWPFParagraph p : cell.getParagraphs()) {
-                String text = p.getText();
-                if (text == null) {
-                    continue;
-                }
-                Matcher m = TOKEN_PATTERN.matcher(text);
-                while (m.find()) {
-                    if (!"document".equals(m.group(1))) {
-                        names.add(m.group(1));
-                    }
+            collectDataTableNames(cell, names);
+        }
+        return names.size() == 1 ? names.iterator().next() : null;
+    }
+
+    /** The non-"document" table names in a cell's paragraphs and in every table nested in the cell. */
+    private void collectDataTableNames(XWPFTableCell cell, Set<String> names) {
+        for (XWPFParagraph p : cell.getParagraphs()) {
+            String text = p.getText();
+            if (text == null) {
+                continue;
+            }
+            Matcher m = TOKEN_PATTERN.matcher(text);
+            while (m.find()) {
+                if (!"document".equals(m.group(1))) {
+                    names.add(m.group(1));
                 }
             }
         }
-        return names.size() == 1 ? names.iterator().next() : null;
+        for (XWPFTable nested : cell.getTables()) {
+            for (XWPFTableRow nestedRow : nested.getRows()) {
+                for (XWPFTableCell nestedCell : nestedRow.getTableCells()) {
+                    collectDataTableNames(nestedCell, names);
+                }
+            }
+        }
     }
 
     /**
@@ -281,70 +345,109 @@ public class WordFileTemplateRenderer {
     private void blankBlockCells(XWPFTable table, int startRow, int endRow) {
         for (int r = startRow; r <= endRow; r++) {
             for (XWPFTableCell cell : table.getRow(r).getTableCells()) {
-                for (XWPFParagraph p : cell.getParagraphs()) {
-                    WordRunTextUtil.replaceAllTokens(p, TOKEN_PATTERN, matcher -> "");
+                blankCell(cell);
+            }
+        }
+    }
+
+    /** Blanks the tokens of a cell and of every table nested in it. */
+    private void blankCell(XWPFTableCell cell) {
+        for (XWPFParagraph p : cell.getParagraphs()) {
+            WordRunTextUtil.replaceAllTokens(p, TOKEN_PATTERN, matcher -> "");
+        }
+        for (XWPFTable nested : cell.getTables()) {
+            for (XWPFTableRow nestedRow : nested.getRows()) {
+                for (XWPFTableCell nestedCell : nestedRow.getTableCells()) {
+                    blankCell(nestedCell);
                 }
             }
         }
     }
 
     /**
-     * Clones the row at {@code sourceIndex} into a new row inserted at
-     * {@code insertPos}. Uses {@code XWPFTable.insertNewTableRow}, the
-     * public POI API that keeps both the underlying XML and XWPFTable's own
-     * row list in sync (unlike hand-editing the CTTbl XML tree directly,
-     * which desyncs POI's higher-level row accessors), then copies the
-     * source row's cell content across — see the class-level "KNOWN
-     * LIMITATIONS" note on what formatting does and doesn't survive.
+     * Clones the row at {@code sourceIndex} into a new row inserted at {@code insertPos}, from the source row's own
+     * XML: everything the template designer put in the row (cell and row properties, merges, paragraphs, runs,
+     * pictures, hyperlinks, nested tables) is kept exactly. {@code insertNewTableRow} keeps POI's row list in step
+     * with the XML; the new row's wrapper does not know the copied cells, which is why the caller reopens the
+     * document before filling.
      * @param table The Word table containing the row to clone.
      * @param sourceIndex The index of the row to clone.
      * @param insertPos The index at which to insert the cloned row.
-     * @throws IllegalArgumentException If the table is null or the row indices are invalid.
      */
     private void cloneRow(XWPFTable table, int sourceIndex, int insertPos) {
         XWPFTableRow sourceRow = table.getRow(sourceIndex);
-        XWPFTableRow newRow = table.insertNewTableRow(insertPos);
-
-        List<XWPFTableCell> sourceCells = sourceRow.getTableCells();
-        for (int c = 0; c < sourceCells.size(); c++) {
-            XWPFTableCell targetCell = (c < newRow.getTableCells().size())
-                    ? newRow.getCell(c)
-                    : newRow.createCell();
-            copyCellContent(sourceCells.get(c), targetCell);
-        }
+        XWPFTableRow shell = table.insertNewTableRow(insertPos);
+        shell.getCtRow().set(sourceRow.getCtRow());
     }
 
     /**
-     * Copies the content and basic formatting of the source cell into the target cell.
-     * @param source The source cell to copy from.
-     * @param target The target cell to copy to.
-     * @throws IllegalArgumentException If either cell is null.
+     * After rows were cloned, makes the ids that must be unique in a document unique again: drawing ids
+     * ({@code wp:docPr}) and bookmark ids (a copied bookmark also gets its own name). The first occurrence keeps its id.
      */
-    private void copyCellContent(XWPFTableCell source, XWPFTableCell target) {
-        while (!target.getParagraphs().isEmpty()) {
-            target.removeParagraph(0);
+    private void ensureUniqueIds(XWPFDocument doc) {
+        XmlObject body = doc.getDocument().getBody();
+
+        long nextDrawingId = 1;
+        List<XmlObject> drawings = new ArrayList<>();
+        for (XmlObject docPr : body.selectPath("declare namespace wp='" + DRAWING_NS + "' .//wp:docPr")) {
+            drawings.add(docPr);
+            nextDrawingId = Math.max(nextDrawingId, attributeAsLong(docPr, "id") + 1);
         }
-        for (XWPFParagraph sourcePara : source.getParagraphs()) {
-            XWPFParagraph targetPara = target.addParagraph();
-            targetPara.setAlignment(sourcePara.getAlignment());
-            for (XWPFRun sourceRun : sourcePara.getRuns()) {
-                XWPFRun targetRun = targetPara.createRun();
-                String text = sourceRun.getText(0);
-                targetRun.setText(text == null ? "" : text, 0);
-                targetRun.setBold(sourceRun.isBold());
-                targetRun.setItalic(sourceRun.isItalic());
-                if (sourceRun.getFontFamily() != null) {
-                    targetRun.setFontFamily(sourceRun.getFontFamily());
-                }
-                // null when the size is inherited from a style — must not be unboxed
-                Double fontSize = sourceRun.getFontSizeAsDouble();
-                if (fontSize != null && fontSize > 0) {
-                    targetRun.setFontSize(fontSize); // accepts double
-                }
-                if (sourceRun.getColor() != null) {
-                    targetRun.setColor(sourceRun.getColor());
+        Set<Long> usedDrawingIds = new HashSet<>();
+        for (XmlObject docPr : drawings) {
+            long id = attributeAsLong(docPr, "id");
+            if (!usedDrawingIds.add(id)) {
+                id = nextDrawingId++;
+                usedDrawingIds.add(id);
+                try (XmlCursor cursor = docPr.newCursor()) {
+                    cursor.setAttributeText(new javax.xml.namespace.QName("id"), Long.toString(id));
                 }
             }
+        }
+
+        Set<java.math.BigInteger> usedBookmarkIds = new HashSet<>();
+        Set<String> usedBookmarkNames = new HashSet<>();
+        java.math.BigInteger nextBookmarkId = java.math.BigInteger.ONE;
+        List<CTBookmark> starts = new ArrayList<>();
+        for (XmlObject start : body.selectPath("declare namespace w='" + WORD_NS + "' .//w:bookmarkStart")) {
+            starts.add((CTBookmark) start);
+            nextBookmarkId = nextBookmarkId.max(((CTBookmark) start).getId().add(java.math.BigInteger.ONE));
+        }
+        // a copy's end must follow its copy's start: pair them in document order per original id
+        Map<java.math.BigInteger, java.util.ArrayDeque<java.math.BigInteger>> newIdsByOriginal = new HashMap<>();
+        for (CTBookmark start : starts) {
+            java.math.BigInteger original = start.getId();
+            java.math.BigInteger id = original;
+            if (!usedBookmarkIds.add(id)) {
+                id = nextBookmarkId;
+                nextBookmarkId = nextBookmarkId.add(java.math.BigInteger.ONE);
+                usedBookmarkIds.add(id);
+                start.setId(id);
+            }
+            if (!usedBookmarkNames.add(start.getName())) {
+                String name = start.getName() + "_" + id;
+                while (!usedBookmarkNames.add(name)) {
+                    name = name + "_";
+                }
+                start.setName(name);
+            }
+            newIdsByOriginal.computeIfAbsent(original, k -> new java.util.ArrayDeque<>()).add(id);
+        }
+        for (XmlObject end : body.selectPath("declare namespace w='" + WORD_NS + "' .//w:bookmarkEnd")) {
+            CTMarkupRange range = (CTMarkupRange) end;
+            java.util.ArrayDeque<java.math.BigInteger> ids = newIdsByOriginal.get(range.getId());
+            if (ids != null && !ids.isEmpty()) {
+                range.setId(ids.poll());
+            }
+        }
+    }
+
+    private long attributeAsLong(XmlObject element, String attribute) {
+        try (XmlCursor cursor = element.newCursor()) {
+            String value = cursor.getAttributeText(new javax.xml.namespace.QName(attribute));
+            return value == null ? 0 : Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 
@@ -358,7 +461,7 @@ public class WordFileTemplateRenderer {
      * @throws IllegalArgumentException If any of the parameters are null or invalid.
      */
     private void fillTable(XWPFTable table, DocumentContext context, Map<String, TableData> tableMap,
-            List<RenderedBlock> blocks) {
+            List<RenderedBlock> blocks, Set<XWPFParagraph> filled) {
         List<XWPFTableRow> rows = table.getRows();
 
         for (RenderedBlock block : blocks) {
@@ -366,9 +469,7 @@ public class WordFileTemplateRenderer {
                 // every record occupies `height` consecutive physical rows
                 int dataRowIndex = (r - block.startRow()) / block.height();
                 for (XWPFTableCell cell : rows.get(r).getTableCells()) {
-                    for (XWPFParagraph p : cell.getParagraphs()) {
-                        fillParagraph(p, context, tableMap, dataRowIndex);
-                    }
+                    fillCell(cell, context, tableMap, dataRowIndex, filled);
                 }
             }
         }
@@ -388,6 +489,23 @@ public class WordFileTemplateRenderer {
             for (XWPFTableCell cell : rows.get(r).getTableCells()) {
                 for (XWPFParagraph p : cell.getParagraphs()) {
                     fillParagraph(p, context, tableMap, null);
+                    filled.add(p);
+                }
+            }
+        }
+    }
+
+    /** Fills a block row's cell, and every table nested in it, for the record the row holds. */
+    private void fillCell(XWPFTableCell cell, DocumentContext context, Map<String, TableData> tableMap,
+            int dataRowIndex, Set<XWPFParagraph> filled) {
+        for (XWPFParagraph p : cell.getParagraphs()) {
+            fillParagraph(p, context, tableMap, dataRowIndex);
+            filled.add(p);
+        }
+        for (XWPFTable nested : cell.getTables()) {
+            for (XWPFTableRow nestedRow : nested.getRows()) {
+                for (XWPFTableCell nestedCell : nestedRow.getTableCells()) {
+                    fillCell(nestedCell, context, tableMap, dataRowIndex, filled);
                 }
             }
         }
@@ -415,7 +533,7 @@ public class WordFileTemplateRenderer {
                 return resolveDocumentField(fieldName, context);
             }
             TableData data = tableMap.get(tableName.toLowerCase());
-            if (data == null || data.rows().isEmpty()) {
+            if (data == null || data.rows() == null || data.rows().isEmpty()) {
                 return "";
             }
             int idx = (dataRowIndex == null) ? 0 : Math.min(dataRowIndex, data.rows().size() - 1);
