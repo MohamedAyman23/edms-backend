@@ -2,7 +2,6 @@ package com.almanara.edms.document.engine.messaging;
 
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -30,7 +29,7 @@ import org.springframework.aop.framework.ProxyFactory;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
 import com.almanara.edms.document.engine.exception.MissingTemplateDataException;
-import com.almanara.edms.document.engine.exception.PermanentFailureException;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
@@ -124,78 +123,136 @@ class DocumentGenerationRetryFlowTest {
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.PROCESSING);
     }
 
-    // ------------------------------------------------------------ permanent failures keep their behaviour
+    // ------------------------------------------------------------ DE-12: permanent failures run once
+    //
+    // The document is marked FAILED with its reason and the message is acknowledged: the listener returns normally,
+    // so the retry interceptor neither runs it again nor hands it to the recoverer (no dead letter).
+
+    /** Exactly one delivery, which failed the document with {@code reason} and dead-lettered nothing. */
+    private void assertFailedOnceWithoutRetryOrRecoverer(String reason) {
+        verify(documents, times(1)).getEntityOrThrow(docId); // no second delivery
+        verify(engine, times(1)).validateBeforeGeneration(eq(docId), anyString());
+        verify(documents, times(1)).markGenerationFailed(docId, 0, reason);
+        verify(documents, never()).updateStatus(any(), any(), any());
+        verify(deadLetter, never()).recover(any(), any());
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        assertThat(doc.getGenerationError()).isEqualTo(reason);
+    }
 
     @Test
-    void aValidationFailureEndsFailedWithoutRetryLoopOrRecoverer() {
+    void aValidationFailureEndsFailedWithoutRetryOrRecoverer() {
         doThrow(new IllegalArgumentException("No selections found")).when(engine).validateBeforeGeneration(eq(docId),
                 anyString());
 
         listener.onMessage(null, amqp);
 
-        // first delivery -> FAILED (with its reason) + PermanentFailureException; the retry sees FAILED and ends
-        verify(documents, times(1)).markGenerationFailed(docId, 0, "No selections found");
+        assertFailedOnceWithoutRetryOrRecoverer("No selections found");
         verify(engine, never()).generateDocument(any(), anyString(), any(), anyString(), anyInt());
-        verify(documents, never()).updateStatus(any(), any(), any());
-        verify(deadLetter, never()).recover(any(), any());
-        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
     }
 
     @Test
-    void missingRowsAtFetchTimeEndFailedOnceWithoutRetryLoopOrRecoverer() {
+    void aForeignSignatureEndsFailedWithoutRetryOrRecoverer() {
+        doThrow(new IllegalArgumentException("Signature not found or not owned")).when(engine)
+                .validateSignatureAccess(eq(docId), any(), any());
+
+        listener.onMessage(null, amqp);
+
+        assertFailedOnceWithoutRetryOrRecoverer("Signature not found or not owned");
+        verify(engine, never()).generateDocument(any(), anyString(), any(), anyString(), anyInt());
+    }
+
+    @Test
+    void missingRowsAtFetchTimeEndFailedOnceWithoutRetryOrRecoverer() {
         doThrow(new MissingSelectedRowsException("Selected rows are missing or inactive for Employee: 1")).when(engine)
                 .generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
 
         listener.onMessage(null, amqp);
 
-        verify(documents, times(1)).markGenerationFailed(docId, 0,
-                "Selected rows are missing or inactive for Employee: 1");
+        assertFailedOnceWithoutRetryOrRecoverer("Selected rows are missing or inactive for Employee: 1");
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
-        verify(documents, never()).updateStatus(any(), any(), any());
-        verify(deadLetter, never()).recover(any(), any());
     }
 
     // DE-03: a template reading data the selection does not include fails the same way on every attempt
     @Test
-    void unselectedTemplateDataEndsFailedOnceWithoutRetryLoopOrRecoverer() {
-        doThrow(new MissingTemplateDataException("Template token {{orders.notes}} at S!A1 reads field 'notes' of"
-                + " orders, which the document's selection does not include; add it to the selection."))
+    void unselectedTemplateDataEndsFailedOnceWithoutRetryOrRecoverer() {
+        String reason = "Template token {{orders.notes}} at S!A1 reads field 'notes' of orders, which the document's"
+                + " selection does not include; add it to the selection.";
+        doThrow(new MissingTemplateDataException(reason)).when(engine)
+                .generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
+
+        listener.onMessage(null, amqp);
+
+        assertFailedOnceWithoutRetryOrRecoverer(reason);
+        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
+    }
+
+    @Test
+    void aTemplateOverAResourceLimitEndsFailedOnceWithoutRetryOrRecoverer() {
+        doThrow(new TemplateResourceLimitException("Formula at S!B1 is nested deeper than 64 levels.")).when(engine)
+                .generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
+
+        listener.onMessage(null, amqp);
+
+        assertFailedOnceWithoutRetryOrRecoverer("Formula at S!B1 is nested deeper than 64 levels.");
+        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
+    }
+
+    @Test
+    void anInvalidStoredSignatureImageEndsFailedOnceWithoutRetryOrRecoverer() {
+        doThrow(new InvalidSignatureImageException("Signature image dimensions 60000x60000 are not allowed"))
                 .when(engine).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
 
         listener.onMessage(null, amqp);
 
-        verify(documents, times(1)).markGenerationFailed(docId, 0, "Template token {{orders.notes}} at S!A1 reads field"
-                + " 'notes' of orders, which the document's selection does not include; add it to the selection.");
-        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt()); // never rendered again
-        // the retry delivered once more, saw FAILED instead of PROCESSING and ended before validating or generating
-        verify(documents, times(2)).getEntityOrThrow(docId);
-        verify(engine, times(1)).validateBeforeGeneration(eq(docId), anyString());
-        verify(documents, never()).updateStatus(any(), any(), any());
-        verify(deadLetter, never()).recover(any(), any());
-        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        assertFailedOnceWithoutRetryOrRecoverer("Signature image dimensions 60000x60000 are not allowed");
+        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
     }
 
-    // DE-07: attempt 1 fails permanently and the user requeues (attempt 2) before attempt 1's retry is delivered
     @Test
-    void aLateRetryOfAnEarlierAttemptLeavesTheRequeuedAttemptAloneWhichThenCompletes() {
+    void aPermanentFailureReturnsNormallyOnTheFirstDelivery() {
+        doThrow(new IllegalArgumentException("No selections found")).when(engine).validateBeforeGeneration(eq(docId),
+                anyString());
+
+        consumer.process(new DocumentGenerationMessage(UUID.randomUUID(), null, docId, "EXCEL", "alice", false, null,
+                0)); // no exception: the container acknowledges the message
+
+        verify(documents).markGenerationFailed(docId, 0, "No selections found");
+    }
+
+    @Test
+    void aFailureToMarkTheDocumentFailedStillPropagatesAndIsRetried() {
+        doThrow(new IllegalArgumentException("No selections found")).when(engine).validateBeforeGeneration(eq(docId),
+                anyString());
+        doThrow(new IllegalStateException("database unavailable")).doReturn(true).when(documents)
+                .markGenerationFailed(eq(docId), anyInt(), anyString());
+
+        listener.onMessage(null, amqp); // first marking fails and propagates; the retry marks it
+
+        verify(documents, times(2)).markGenerationFailed(docId, 0, "No selections found");
+        verify(deadLetter, never()).recover(any(), any());
+    }
+
+    // ------------------------------------------------------------ DE-07: stale deliveries stay inert
+
+    // attempt 1 fails permanently, the user requeues (attempt 2), then a duplicate of attempt 1's message arrives
+    @Test
+    void aDuplicateOfAnEarlierAttemptLeavesTheRequeuedAttemptAloneWhichThenCompletes() {
         doc.setGenerationAttempts(1);
         deliveredAttempt = 1;
         doThrow(new MissingSelectedRowsException("Selected rows are missing or inactive for Employee: 1")).when(engine)
                 .generateDocument(eq(docId), anyString(), any(), anyString(), eq(1));
-        doAnswer(inv -> {
-            boolean marked = doc.getStatus() == DocumentStatus.PROCESSING && doc.getGenerationAttempts() == 1;
-            if (marked) { // attempt 1 is FAILED; the requeue lands before its retry: PROCESSING again, attempt 2
-                doc.setGenerationAttempts(2);
-                doc.setGenerationError(null);
-            }
-            return marked;
-        }).when(documents).markGenerationFailed(eq(docId), anyInt(), anyString());
 
-        listener.onMessage(null, amqp); // attempt 1: fails, then its retry arrives during attempt 2
+        listener.onMessage(null, amqp); // attempt 1: FAILED, acknowledged
+
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        doc.setStatus(DocumentStatus.PROCESSING); // the requeue: attempt 2
+        doc.setGenerationAttempts(2);
+        doc.setGenerationError(null);
+
+        listener.onMessage(null, amqp); // a duplicate publish of attempt 1's message
 
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), eq(1)); // not again
-        verify(documents, times(2)).getEntityOrThrow(docId); // the retry was delivered ...
-        verify(engine, times(1)).validateBeforeGeneration(eq(docId), anyString()); // ... and ended before validating
+        verify(engine, times(1)).validateBeforeGeneration(eq(docId), anyString()); // the duplicate validated nothing
         verify(documents, times(1)).markGenerationFailed(eq(docId), anyInt(), anyString()); // attempt 2 never failed
         verify(deadLetter, never()).recover(any(), any());
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.PROCESSING);
@@ -207,31 +264,6 @@ class DocumentGenerationRetryFlowTest {
 
         verify(engine).generateDocument(eq(docId), anyString(), any(), anyString(), eq(2));
         verify(deadLetter, never()).recover(any(), any());
-    }
-
-    @Test
-    void anInvalidStoredSignatureImageEndsFailedOnceWithoutRetryLoopOrRecoverer() {
-        doThrow(new InvalidSignatureImageException("Signature image dimensions 60000x60000 are not allowed"))
-                .when(engine).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
-
-        listener.onMessage(null, amqp);
-
-        // first delivery -> FAILED + PermanentFailureException; the redelivery sees FAILED and ends without generating
-        verify(documents, times(1)).markGenerationFailed(docId, 0,
-                "Signature image dimensions 60000x60000 are not allowed");
-        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
-        verify(documents, never()).updateStatus(any(), any(), any());
-        verify(deadLetter, never()).recover(any(), any());
-        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
-    }
-
-    @Test
-    void theConsumerStillThrowsPermanentFailureOnTheFirstDelivery() {
-        doThrow(new IllegalArgumentException("No selections found")).when(engine).validateBeforeGeneration(eq(docId),
-                anyString());
-
-        assertThatThrownBy(() -> consumer.process(new DocumentGenerationMessage(UUID.randomUUID(), null, docId,
-                "EXCEL", "alice", false, null, 0))).isInstanceOf(PermanentFailureException.class);
     }
 
     @Test

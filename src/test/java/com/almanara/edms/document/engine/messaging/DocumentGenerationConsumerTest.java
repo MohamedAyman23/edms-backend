@@ -83,15 +83,14 @@ class DocumentGenerationConsumerTest {
         verify(documents, never()).updateStatus(any(), any(), any());
     }
 
-    // H1: a foreign signature is a permanent failure — FAILED, no retry (PermanentFailureException), no generation
+    // H1: a foreign signature is a permanent failure — FAILED, acknowledged without retry, no generation
     @Test
     void foreignSignatureFailsPermanentlyWithoutGenerating() {
         givenProcessingDocument();
         org.mockito.Mockito.doThrow(new IllegalArgumentException("Signature not found or not owned"))
                 .when(engine).validateSignatureAccess(docId, signatureId, "user");
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, signatureId)))
-                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+        consumer.process(message("EXCEL", false, signatureId)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0, "Signature not found or not owned");
         verify(documents, never()).updateStatus(any(), any(), any());
@@ -105,8 +104,7 @@ class DocumentGenerationConsumerTest {
         org.mockito.Mockito.doThrow(new IllegalArgumentException("Selected rows are missing or inactive for table employees: 1"))
                 .when(engine).validateBeforeGeneration(docId, "EXCEL");
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
-                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+        consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0,
                 "Selected rows are missing or inactive for table employees: 1");
@@ -122,8 +120,7 @@ class DocumentGenerationConsumerTest {
                 "Selected rows are missing or inactive for Employee: 1"))
                 .when(engine).generateDocument(docId, "EXCEL", null, "user", 0);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
-                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+        consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0, "Selected rows are missing or inactive for Employee: 1");
         verify(documents, never()).updateStatus(any(), any(), any());
@@ -137,9 +134,7 @@ class DocumentGenerationConsumerTest {
                 "Formula at S!B1 is nested deeper than 64 levels."))
                 .when(engine).generateDocument(docId, "EXCEL", null, "user", 0);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
-                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class)
-                .hasMessageContaining("nested deeper");
+        consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0, "Formula at S!B1 is nested deeper than 64 levels.");
         verify(documents, never()).updateStatus(any(), any(), any());
@@ -154,9 +149,7 @@ class DocumentGenerationConsumerTest {
                         + " selection does not include; add it to the selection."))
                 .when(engine).generateDocument(docId, "EXCEL", null, "user", 0);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
-                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class)
-                .hasMessageContaining("reads field 'notes' of orders");
+        consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0, "Template token {{orders.notes}} at S!A1 reads field 'notes' of"
                 + " orders, which the document's selection does not include; add it to the selection.");
@@ -188,8 +181,7 @@ class DocumentGenerationConsumerTest {
                 "WORD was requested but template version T1 is not an uploaded Word template."))
                 .when(engine).validateBeforeGeneration(docId, "WORD");
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("WORD", false, null)))
-                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+        consumer.process(message("WORD", false, null)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0,
                 "WORD was requested but template version T1 is not an uploaded Word template.");
@@ -228,9 +220,9 @@ class DocumentGenerationConsumerTest {
         org.mockito.Mockito.doThrow(new com.almanara.edms.document.engine.exception.MissingSelectedRowsException(
                 "gone")).when(engine).generateDocument(docId, "EXCEL", null, "user", 3);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(new DocumentGenerationMessage(
-                UUID.randomUUID(), UUID.randomUUID(), docId, "EXCEL", "user", false, null, 3)))
-                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+        // returns normally: FAILED and acknowledged, no retry
+        consumer.process(new DocumentGenerationMessage(
+                UUID.randomUUID(), UUID.randomUUID(), docId, "EXCEL", "user", false, null, 3));
 
         verify(documents).markGenerationFailed(docId, 3, "gone");
     }

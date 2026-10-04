@@ -11,7 +11,6 @@ import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
 import com.almanara.edms.document.engine.exception.MissingTemplateDataException;
-import com.almanara.edms.document.engine.exception.PermanentFailureException;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
@@ -64,14 +63,16 @@ public class DocumentGenerationConsumer {
             return;
         }
 
-        // Permanent failure detection – mark document as FAILED before throwing
+        // Permanent failure detection – mark the document FAILED and acknowledge the message. Not thrown: the
+        // listener's retry would only run again to find it FAILED, and a retry policy that excluded it would still
+        // hand it to the recoverer, which dead-letters it. A failure to mark FAILED propagates and is retried.
         try {
             documentEngineService.validateBeforeGeneration(docId, format);
             documentEngineService.validateSignatureAccess(docId, message.signatureId(), message.userId());
         } catch (IllegalArgumentException e) {
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
             generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
-            throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
+            return;
         }
 
         // Generate – if this fails with a non-permanent exception, it will be retried
@@ -86,7 +87,7 @@ public class DocumentGenerationConsumer {
             // retrying cannot help.
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
             generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
-            throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
+            return; // acknowledged: FAILED, no retry, no dead letter
         } catch (GenerationSupersededException e) {
             // Cancelled or deleted while rendering: the document stays as the user left it, nothing to retry.
             log.warn("Generation for {} discarded: {}", docId, e.getMessage());
