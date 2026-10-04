@@ -25,6 +25,8 @@ import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 import org.springframework.stereotype.Service;
 
+import com.almanara.edms.document.signature.service.SignatureImageValidator;
+
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -60,6 +62,8 @@ public class SignatureStamper {
      *         or {@code excelBytes} unchanged if no token was present
      */
     public byte[] stampExcel(byte[] excelBytes, byte[] signatureImage) throws IOException {
+        // Stored signatures may predate upload validation: never hand an unchecked image to POI/LibreOffice.
+        SignatureImageValidator.validate(signatureImage);
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(excelBytes));
             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 
@@ -123,6 +127,7 @@ public class SignatureStamper {
     // ==================== Word ====================
 
     public byte[] stampWord(byte[] docxBytes, byte[] signatureImage) throws IOException {
+        SignatureImageValidator.validate(signatureImage);
         try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(docxBytes));
             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 

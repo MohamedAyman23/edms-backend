@@ -111,6 +111,14 @@ public class SignatureService
                 || !(mime.equalsIgnoreCase("image/png") || mime.equalsIgnoreCase("image/jpeg"))) {
             throw new IllegalArgumentException("Signature must be a PNG or JPEG image.");
         }
+        // The declared type is only a claim: the bytes must be a PNG/JPEG of that type and of a sane size.
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("Signature image could not be read.");
+        }
+        SignatureImageValidator.validate(content, mime);
 
         // FileStorageService.uploadFile(MultipartFile, pathPrefix) handles file-size
         // validation, sanitized UUID-suffixed naming, and the actual R2 upload.
