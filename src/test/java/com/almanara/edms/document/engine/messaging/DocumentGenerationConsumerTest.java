@@ -144,6 +144,24 @@ class DocumentGenerationConsumerTest {
         verify(documents, never()).updateStatus(any(), any(), any());
     }
 
+    // DE-03: a template reading data the selection does not include reads the same selection on every retry
+    @Test
+    void aTemplateReadingUnselectedDataFailsPermanently() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new com.almanara.edms.document.engine.exception.MissingTemplateDataException(
+                "Template token {{orders.notes}} at S!A1 reads field 'notes' of orders, which the document's"
+                        + " selection does not include; add it to the selection."))
+                .when(engine).generateDocument(docId, "EXCEL", null, "user");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class)
+                .hasMessageContaining("reads field 'notes' of orders");
+
+        verify(documents).markGenerationFailed(docId, "Template token {{orders.notes}} at S!A1 reads field 'notes' of"
+                + " orders, which the document's selection does not include; add it to the selection.");
+        verify(documents, never()).updateStatus(any(), any(), any());
+    }
+
     // Transient / unrelated failures keep their retry behaviour: they propagate and nothing is marked FAILED
     @Test
     void otherGenerationFailuresStillPropagateAndAreNotMarkedFailed() {

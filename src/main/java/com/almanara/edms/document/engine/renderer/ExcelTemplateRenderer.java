@@ -46,10 +46,12 @@ import org.springframework.stereotype.Service;
 
 import com.almanara.edms.document.engine.dto.DocumentContext;
 import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.exception.MissingTemplateDataException;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.service.ExcelTemplateMetadataService;
 import com.almanara.edms.document.engine.service.ExcelWorkbookService;
+import com.almanara.edms.document.engine.token.SelectedDataGuard;
 import com.almanara.edms.document.engine.token.TokenReference;
 import com.almanara.edms.document.engine.token.TokenResolver;
 import com.almanara.edms.document.engine.token.TokenResolver.Scope;
@@ -83,7 +85,7 @@ public class ExcelTemplateRenderer {
 
     /** Most rows the repeating blocks of one workbook may expand into (shared limit with Word). */
     @Value("${app.document.max-rendered-rows:50000}")
-    private int maxRenderedRows = RenderedRowBudget.DEFAULT_MAX_RENDERED_ROWS;
+    private final int maxRenderedRows = RenderedRowBudget.DEFAULT_MAX_RENDERED_ROWS;
 
     /** Replaces the relation allowlist (tests). */
     void useRelationRegistry(RelationRegistry registry) {
@@ -114,20 +116,32 @@ public class ExcelTemplateRenderer {
         if (file == null || file.content() == null) {
             throw new IllegalArgumentException("Excel template not found: " + storageKey);
         }
-        return renderBytes(file.content(), context);
+        return renderBytes(file.content(), context, true);
     }
 
+    /**
+     * Renders template bytes leniently (previews, tests): a token reading data its selection does not include renders
+     * blank. Document generation goes through {@link #render(String, DocumentContext)}, which refuses that instead.
+     */
     public byte[] renderBytes(byte[] templateBytes, DocumentContext context) {
+        return renderBytes(templateBytes, context, false);
+    }
+
+    /**
+     * @param strict generation: a token of a selected table must read a field or relation its selection includes
+     *               ({@link SelectedDataGuard}), else {@link MissingTemplateDataException}
+     */
+    private byte[] renderBytes(byte[] templateBytes, DocumentContext context, boolean strict) {
         validateArguments(templateBytes, context);
         try {
-            return renderWorkbook(templateBytes, context);
+            return renderWorkbook(templateBytes, context, strict);
         } catch (StackOverflowError | OutOfMemoryError e) {
             // A template that is too deeply nested or too large for this JVM fails the same way every time.
             throw new TemplateResourceLimitException("Excel template is too large or too complex to render.", e);
         }
     }
 
-    private byte[] renderWorkbook(byte[] templateBytes, DocumentContext context) {
+    private byte[] renderWorkbook(byte[] templateBytes, DocumentContext context, boolean strict) {
         try (Workbook workbook = workbookService.open(templateBytes);
                 ByteArrayOutputStream out = new ByteArrayOutputStream(
                         Math.max(templateBytes.length, 8192))) {
@@ -144,9 +158,10 @@ public class ExcelTemplateRenderer {
             Map<String, TableData> tables = buildTableIndex(context);
             // Token values (scalar, sum, collection; flat or one relation deep) come from the shared resolver, over
             // the same normalized table names Excel has always looked tables up by.
-            TokenResolver resolver = new TokenResolver(tables.entrySet().stream()
-                    .map(entry -> new TableData(entry.getKey(), entry.getValue().rows())).toList(),
-                    relationRegistry);
+            List<TableData> normalizedTables = tables.entrySet().stream()
+                    .map(entry -> new TableData(entry.getKey(), entry.getValue().rows())).toList();
+            TokenResolver resolver = new TokenResolver(normalizedTables, relationRegistry);
+            SelectedDataGuard guard = strict ? new SelectedDataGuard(normalizedTables) : null;
             // One formula-parsing view of the workbook for the whole render. It reads sheets and names from the
             // workbook as they are; its only cache (the workbook's Excel tables by name) cannot go stale, because
             // rendering never adds or removes a table.
@@ -205,7 +220,7 @@ public class ExcelTemplateRenderer {
             }
 
             applyFormulaTokens(workbook, renderedBlocks, formulaFields, parsingWorkbook);
-            fillTokens(workbook, new FillState(context, tables, resolver, renderedBlocks));
+            fillTokens(workbook, new FillState(context, tables, resolver, renderedBlocks, guard));
             recalculateFormulas(workbook);
 
             // The metadata sheet only drives rendering: it must not ship in the generated file.
@@ -454,8 +469,13 @@ public class ExcelTemplateRenderer {
                         targetCell = sheet.getRow(anchor.getRow()).createCell(anchor.getColumn());
                     }
 
-                    CompiledCell compiled = state.compiled.computeIfAbsent(original,
-                            text -> CompiledCell.compile(text, state.resolver::supports));
+                    CompiledCell compiled = state.compiled.get(original);
+                    if (compiled == null) {
+                        compiled = CompiledCell.compile(original, state.resolver::supports);
+                        state.compiled.put(original, compiled);
+                        // once per distinct text: copies of a row repeat its texts and read the same selection
+                        state.requireSelected(compiled, sheet.getSheetName() + "!" + cell.getAddress());
+                    }
                     if (compiled.sole() != null && state.isLiteral(compiled.sole())) {
                         continue; // not a registered relation: the token stays as written
                     }
@@ -1366,13 +1386,38 @@ public class ExcelTemplateRenderer {
         final Map<String, CompiledCell> compiled = new HashMap<>();
         final Map<AggregateKey, BigDecimal> sums = new HashMap<>();
         final Map<AggregateKey, String> collections = new HashMap<>();
+        /** Generation only (null when rendering leniently). */
+        final SelectedDataGuard guard;
 
         FillState(DocumentContext context, Map<String, TableData> tables, TokenResolver resolver,
-                List<RenderedBlock> blocks) {
+                List<RenderedBlock> blocks, SelectedDataGuard guard) {
             this.context = context;
             this.tables = tables;
             this.resolver = resolver;
             this.blocks = new BlockIndex(blocks);
+            this.guard = guard;
+        }
+
+        /** Generation: every table/relation token of the cell must read data its selection includes. */
+        void requireSelected(CompiledCell compiled, String location) {
+            if (guard == null) {
+                return;
+            }
+            if (compiled.sole() != null) {
+                requireSelected(compiled.sole(), location);
+            }
+            for (Object part : compiled.parts()) {
+                if (part instanceof Token token) {
+                    requireSelected(token, location);
+                }
+            }
+        }
+
+        private void requireSelected(Token token, String location) {
+            // runtime and document tokens read no selection; a path that is not a registered relation stays literal
+            if (token.kind() != TokenKind.RUNTIME && token.supported() && !"document".equals(token.reference().root())) {
+                guard.require(token.reference(), token.raw(), location);
+            }
         }
 
         /** The token's reference when the resolver can read it, or null (the token then resolves to nothing). */

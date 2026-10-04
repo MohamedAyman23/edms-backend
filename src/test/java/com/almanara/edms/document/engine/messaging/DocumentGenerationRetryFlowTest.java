@@ -28,6 +28,7 @@ import org.springframework.aop.framework.ProxyFactory;
 
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
+import com.almanara.edms.document.engine.exception.MissingTemplateDataException;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
@@ -147,6 +148,26 @@ class DocumentGenerationRetryFlowTest {
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString());
         verify(documents, never()).updateStatus(any(), any(), any());
         verify(deadLetter, never()).recover(any(), any());
+    }
+
+    // DE-03: a template reading data the selection does not include fails the same way on every attempt
+    @Test
+    void unselectedTemplateDataEndsFailedOnceWithoutRetryLoopOrRecoverer() {
+        doThrow(new MissingTemplateDataException("Template token {{orders.notes}} at S!A1 reads field 'notes' of"
+                + " orders, which the document's selection does not include; add it to the selection."))
+                .when(engine).generateDocument(eq(docId), anyString(), any(), anyString());
+
+        listener.onMessage(null, amqp);
+
+        verify(documents, times(1)).markGenerationFailed(docId, "Template token {{orders.notes}} at S!A1 reads field"
+                + " 'notes' of orders, which the document's selection does not include; add it to the selection.");
+        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString()); // never rendered again
+        // the retry delivered once more, saw FAILED instead of PROCESSING and ended before validating or generating
+        verify(documents, times(2)).getEntityOrThrow(docId);
+        verify(engine, times(1)).validateBeforeGeneration(eq(docId), anyString());
+        verify(documents, never()).updateStatus(any(), any(), any());
+        verify(deadLetter, never()).recover(any(), any());
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
     }
 
     @Test

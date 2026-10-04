@@ -3,9 +3,11 @@ package com.almanara.edms.document.engine.renderer;
 import com.almanara.edms.document.engine.dto.ChildRows;
 import com.almanara.edms.document.engine.dto.DocumentContext;
 import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.exception.MissingTemplateDataException;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.token.TokenReference;
+import com.almanara.edms.document.engine.token.SelectedDataGuard;
 import com.almanara.edms.document.engine.token.TokenResolver;
 import com.almanara.edms.document.engine.token.TokenResolver.Scope;
 import com.almanara.edms.file.dto.FileDownloadResponse;
@@ -139,7 +141,7 @@ public class WordFileTemplateRenderer {
         if (template == null || template.content() == null) {
             throw new IllegalArgumentException("Word template not found: " + storageKey);
         }
-        return renderBytes(template.content(), context);
+        return renderBytes(template.content(), context, true);
     }
 
     /** Renders directly from bytes — used for real generation and for preview. */
@@ -150,6 +152,14 @@ public class WordFileTemplateRenderer {
      * @throws IOException If there is an error reading the Word file.
      */
     public byte[] renderBytes(byte[] templateBytes, DocumentContext context) {
+        return renderBytes(templateBytes, context, false);
+    }
+
+    /**
+     * @param strict generation: a token of a selected table must read a field or relation its selection includes
+     *               ({@link SelectedDataGuard}), else {@link MissingTemplateDataException}; previews render leniently
+     */
+    private byte[] renderBytes(byte[] templateBytes, DocumentContext context, boolean strict) {
         if (templateBytes == null || templateBytes.length == 0) {
             throw new IllegalArgumentException("Word template is empty.");
         }
@@ -157,14 +167,14 @@ public class WordFileTemplateRenderer {
             throw new IllegalArgumentException("Document context cannot be null.");
         }
         try {
-            return renderDocument(templateBytes, context);
+            return renderDocument(templateBytes, context, strict);
         } catch (StackOverflowError | OutOfMemoryError e) {
             // A template that is too deeply nested or too large for this JVM fails the same way every time.
             throw new TemplateResourceLimitException("Word template is too large or too complex to render.", e);
         }
     }
 
-    private byte[] renderDocument(byte[] templateBytes, DocumentContext context) {
+    private byte[] renderDocument(byte[] templateBytes, DocumentContext context, boolean strict) {
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(templateBytes));
             try {
@@ -178,6 +188,9 @@ public class WordFileTemplateRenderer {
                 }
 
                 TokenResolver resolver = new TokenResolver(context.tables(), relationRegistry);
+                if (strict) {
+                    requireSelectedData(doc, context, resolver);
+                }
 
                 // 1) Expand repeating table blocks BEFORE filling values — row
                 // counts change row indices, same two-pass approach as
@@ -1016,6 +1029,33 @@ public class WordFileTemplateRenderer {
             }
             Object value = resolver.value(parsed, scope);
             return value == null ? "" : String.valueOf(value);
+        });
+    }
+
+    /**
+     * Generation: every token of a selected table in the template, wherever it is, must read a field or relation its
+     * selection includes. Checked on the template before any row is expanded (copies repeat the same tokens); the
+     * tokens and the registered-relation test are those of {@link #fillParagraph}.
+     */
+    private void requireSelectedData(XWPFDocument doc, DocumentContext context, TokenResolver resolver) {
+        SelectedDataGuard guard = new SelectedDataGuard(context.tables());
+        WordParagraphs.forEach(doc, paragraph -> {
+            String text = paragraph.getText();
+            if (text == null || !text.contains("{{")) {
+                return;
+            }
+            Matcher m = tokenPattern.matcher(text);
+            while (m.find()) {
+                if ("document".equals(m.group(1))) {
+                    continue;
+                }
+                String reference = m.group(2) == null ? m.group(1) + "." + m.group(3)
+                        : m.group(1) + "." + m.group(2) + "." + m.group(3);
+                TokenReference parsed = TokenReference.parse(reference).orElse(null);
+                if (parsed != null && resolver.supports(parsed)) {
+                    guard.require(parsed, m.group(), "the Word template");
+                }
+            }
         });
     }
 
