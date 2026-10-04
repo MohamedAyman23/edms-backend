@@ -128,16 +128,40 @@ class ExcelTemplateAnalyzerTest {
     }
 
     @Test
-    void aNestedRelationPathIsRefusedInPhaseOne() throws Exception {
+    void aNestedTemplateOfOrderItemAndLineRowsIsValid() throws Exception {
         analyzer.useRelationRegistry(new RelationRegistry(List.of(
                 new RelationDefinition("orders", "items", "order_items", "order", List.of()),
                 new RelationDefinition("order_items", "lines", "item_lines", "item", List.of()))));
+        blocks(new ExcelTemplateBlock(S, 0, 2, "orders"));
+
+        AnalyzedTemplate analyzed = analyze(s -> {
+            text(s, 0, 0, "{{orders.orderNumber}}");
+            text(s, 1, 0, "{{orders.items.productName}} {{sum:orders.items.lines.qty}}");
+            text(s, 2, 0, "{{orders.items.productName}} {{orders.items.lines.text}}");
+        });
+
+        assertThat(analyzed.validation().valid()).isTrue();
+        assertThat(analyzed.tokens()).extracting(TemplateCellToken::fieldName)
+                .contains("items.lines.qty", "items.lines.text");
+    }
+
+    @Test
+    void aRowNamingTwoBranchesIsRefusedWithTheRenderersMessage() throws Exception {
+        analyzer.useRelationRegistry(new RelationRegistry(List.of(
+                new RelationDefinition("orders", "items", "order_items", "order", List.of()),
+                new RelationDefinition("order_items", "lines", "item_lines", "item", List.of()),
+                new RelationDefinition("order_items", "notes", "item_notes", "item", List.of()))));
         blocks(new ExcelTemplateBlock(S, 0, 0, "orders"));
 
-        AnalyzedTemplate analyzed = analyze(s -> text(s, 0, 0, "{{orders.items.lines.text}}"));
+        AnalyzedTemplate analyzed = analyze(s -> {
+            text(s, 0, 0, "{{orders.items.productName}} {{orders.items.lines.text}}");
+            text(s, 0, 1, "{{orders.items.notes.text}}");
+        });
 
-        assertThat(invalidMessages(analyzed)).singleElement().asString()
-                .startsWith("Nested detail rows are not supported in Excel templates yet");
+        // the same text ExcelNestedMasterDetailTest#aRowNamingTwoBranchesBelowTheSameItemIsRefused pins for rendering
+        assertThat(invalidMessages(analyzed)).containsExactly("Row S!1 of the repeating block of table 'orders'"
+                + " names more than one relation [items, items.lines, items.notes]; a detail row repeats for exactly"
+                + " one relation path.");
     }
 
     @Test

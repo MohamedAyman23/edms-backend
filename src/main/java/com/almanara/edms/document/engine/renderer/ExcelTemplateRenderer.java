@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -186,9 +187,9 @@ public class ExcelTemplateRenderer {
                 int shift = shiftBySheet.getOrDefault(block.sheet(), 0);
                 int startRow = block.startRow() + shift;
                 int endRow = block.endRow() + shift;
-                String[] detailRelations = layout.detailRelations(block);
-                if (detailRelations != null && rowCount > 0) {
-                    RenderedBlock rendered = expandDetailBlock(sheet, block, startRow, endRow, detailRelations,
+                ExcelBlockPlanner.Detail detail = layout.detail(block);
+                if (detail != null && rowCount > 0) {
+                    RenderedBlock rendered = expandDetailBlock(sheet, block, startRow, endRow, detail,
                             table.rows(), budget, parsingWorkbook);
                     renderedBlocks.add(rendered);
                     shiftBySheet.put(block.sheet(), shift + rendered.rows() - (endRow - startRow + 1));
@@ -341,19 +342,19 @@ public class ExcelTemplateRenderer {
     }
 
     /**
-     * Expands a block with detail rows from its plan: every master row once per record, every detail run once per
-     * child of its record (see {@link ExcelBlockPlanner}). The row count is checked against the sheet's row limit and
+     * Expands a block with detail rows from its plan: every master row once per record, every run once per child of
+     * the row above it, at every level (see {@link ExcelBlockPlanner}). The row count is checked against the sheet's row limit and
      * the rendered-row budget before the plan is built and before any row is moved. Rows below are shifted once; the
      * template rows are snapshotted and every planned row is written from its template row, re-anchoring formulas.
      */
     private RenderedBlock expandDetailBlock(Sheet sheet, ExcelTemplateMetadataService.ExcelTemplateBlock block,
-            int startRow, int endRow, String[] detailRelations, List<Map<String, Object>> records,
+            int startRow, int endRow, ExcelBlockPlanner.Detail detail, List<Map<String, Object>> records,
             RenderedRowBudget budget, FormulaParsingWorkbook parsingWorkbook) {
         if (startRow < 0 || endRow < startRow) {
             throw new IllegalArgumentException("Invalid repeating block.");
         }
         int height = endRow - startRow + 1;
-        long total = ExcelBlockPlanner.countRows(detailRelations, records);
+        long total = ExcelBlockPlanner.countRows(detail, records);
         long maxRowIndex = sheet.getWorkbook().getSpreadsheetVersion().getLastRowIndex();
         if (Math.max((long) sheet.getLastRowNum(), (long) endRow) + (total - height) > maxRowIndex) {
             throw new IllegalArgumentException("Sheet '" + sheet.getSheetName() + "' would exceed the Excel limit of "
@@ -361,7 +362,7 @@ public class ExcelTemplateRenderer {
                     + block.table() + "' expand to " + total + " rows.");
         }
         budget.reserve(total); // every planned row, a blank detail row for a record without children included
-        ExcelBlockPlanner.Plan plan = ExcelBlockPlanner.plan(detailRelations, records, (int) total);
+        ExcelBlockPlanner.Plan plan = ExcelBlockPlanner.plan(detail, records, (int) total);
         RenderedBlock rendered = new RenderedBlock(block.sheet(), startRow, startRow + plan.size() - 1, height,
                 block.table(), plan);
         if (plan.isTemplate()) {
@@ -384,7 +385,7 @@ public class ExcelTemplateRenderer {
             sourceRows.add(snapshotRow(sheet.getRow(r)));
         }
         for (int i = 0; i < plan.size(); i++) {
-            int source = plan.sources()[i];
+            int source = plan.source(i);
             if (i < height && source == i) {
                 continue; // a template row that keeps its place
             }
@@ -400,7 +401,7 @@ public class ExcelTemplateRenderer {
         // A merge lies within master rows or within one detail run (checked by the layout), so it is one rectangle
         // per planned occurrence of its first row.
         for (int i = 0; i < plan.size(); i++) {
-            int source = plan.sources()[i];
+            int source = plan.source(i);
             for (CellRangeAddress merge : blockMerges) {
                 if (merge.getFirstRow() - startRow == source) {
                     sheet.addMergedRegion(new CellRangeAddress(startRow + i,
@@ -453,7 +454,8 @@ public class ExcelTemplateRenderer {
                         targetCell = sheet.getRow(anchor.getRow()).createCell(anchor.getColumn());
                     }
 
-                    CompiledCell compiled = state.compiled.computeIfAbsent(original, CompiledCell::compile);
+                    CompiledCell compiled = state.compiled.computeIfAbsent(original,
+                            text -> CompiledCell.compile(text, state.resolver::supports));
                     if (compiled.sole() != null && state.isLiteral(compiled.sole())) {
                         continue; // not a registered relation: the token stays as written
                     }
@@ -1130,7 +1132,7 @@ public class ExcelTemplateRenderer {
 
         /** The record a row of the block shows. */
         int recordAt(int row) {
-            return plan == null ? (row - startRow) / height : plan.parents()[row - startRow];
+            return plan == null ? (row - startRow) / height : plan.parent(row - startRow);
         }
 
         /** What a row of the block shows: its record, and in a detail row the child. */
@@ -1147,7 +1149,7 @@ public class ExcelTemplateRenderer {
                 }
             } else {
                 for (int i = 0; i < plan.size(); i++) {
-                    if (plan.sources()[i] == offset) {
+                    if (plan.source(i) == offset) {
                         rows.add(startRow + i);
                     }
                 }
@@ -1276,15 +1278,18 @@ public class ExcelTemplateRenderer {
      * written.
      */
     private record Token(TokenKind kind, String table, String field, TokenReference reference, String argument,
-            String raw) {
+            String raw, boolean supported) {
 
-        static Token of(TokenKind kind, String raw, String dotted, String argument) {
+        /** {@code supports}: whether this render's resolver reads a reference (decided once per token). */
+        static Token of(TokenKind kind, String raw, String dotted, String argument,
+                Predicate<TokenReference> supports) {
             if (kind == TokenKind.RUNTIME) {
-                return new Token(kind, null, dotted, null, argument, raw);
+                return new Token(kind, null, dotted, null, argument, raw, false);
             }
+            TokenReference reference = TokenReference.parse(dotted).orElse(null);
             return new Token(kind, dotted.substring(0, dotted.indexOf('.')),
-                    dotted.substring(dotted.lastIndexOf('.') + 1), TokenReference.parse(dotted).orElse(null),
-                    argument, raw);
+                    dotted.substring(dotted.lastIndexOf('.') + 1), reference, argument, raw,
+                    reference != null && supports.test(reference));
         }
     }
 
@@ -1299,18 +1304,21 @@ public class ExcelTemplateRenderer {
             SOLE_SUM, SOLE_FIELD, TEXT
         }
 
-        /** Classifies and parses a cell text with the shared {@link ExcelTokenGrammar}. */
-        static CompiledCell compile(String text) {
+        /**
+         * Classifies and parses a cell text with the shared {@link ExcelTokenGrammar}; {@code supports} decides, once
+         * per token, whether this render's resolver reads its reference.
+         */
+        static CompiledCell compile(String text, Predicate<TokenReference> supports) {
             String trimmed = text.trim();
             Matcher soleSum = ExcelTokenGrammar.SUM.matcher(trimmed);
             if (soleSum.matches()) {
                 return new CompiledCell(Kind.SOLE_SUM,
-                        Token.of(TokenKind.SUM, soleSum.group(), soleSum.group(1), null), List.of());
+                        Token.of(TokenKind.SUM, soleSum.group(), soleSum.group(1), null, supports), List.of());
             }
             Matcher soleField = ExcelTokenGrammar.SCALAR.matcher(trimmed);
             if (soleField.matches()) {
                 return new CompiledCell(Kind.SOLE_FIELD,
-                        Token.of(TokenKind.FIELD, soleField.group(), soleField.group(1), null), List.of());
+                        Token.of(TokenKind.FIELD, soleField.group(), soleField.group(1), null, supports), List.of());
             }
             List<Object> parts = new ArrayList<>();
             int last = 0;
@@ -1319,12 +1327,12 @@ public class ExcelTemplateRenderer {
                     parts.add(text.substring(last, found.start()));
                 }
                 parts.add(switch (found.kind()) {
-                    case SUM -> Token.of(TokenKind.SUM, found.raw(), found.reference(), null);
+                    case SUM -> Token.of(TokenKind.SUM, found.raw(), found.reference(), null, supports);
                     case COLLECTION -> Token.of(TokenKind.COLLECTION, found.raw(), found.reference(),
-                            unescapeSpecialChars(found.argument()));
+                            unescapeSpecialChars(found.argument()), supports);
                     case RUNTIME -> Token.of(TokenKind.RUNTIME, found.raw(), found.reference(),
-                            unescapeSpecialChars(found.argument()));
-                    case SCALAR -> Token.of(TokenKind.FIELD, found.raw(), found.reference(), null);
+                            unescapeSpecialChars(found.argument()), supports);
+                    case SCALAR -> Token.of(TokenKind.FIELD, found.raw(), found.reference(), null, supports);
                 });
                 last = found.end();
             }
@@ -1369,7 +1377,7 @@ public class ExcelTemplateRenderer {
 
         /** The token's reference when the resolver can read it, or null (the token then resolves to nothing). */
         TokenReference supported(Token token) {
-            return token.reference() != null && resolver.supports(token.reference()) ? token.reference() : null;
+            return token.supported() ? token.reference() : null;
         }
 
         /**
@@ -1379,7 +1387,7 @@ public class ExcelTemplateRenderer {
         boolean isLiteral(Token token) {
             TokenReference reference = token.reference();
             return reference != null && !reference.isFlat()
-                    && ("document".equals(reference.root()) || !resolver.supports(reference));
+                    && ("document".equals(reference.root()) || !token.supported());
         }
 
         /**

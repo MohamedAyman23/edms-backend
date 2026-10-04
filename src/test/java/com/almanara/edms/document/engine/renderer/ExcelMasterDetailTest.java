@@ -273,17 +273,17 @@ class ExcelMasterDetailTest {
                         + " block of table 'orders'.");
     }
 
+    // Phase 2: a registered nested path is no longer refused; it repeats per grandchild (ExcelNestedMasterDetailTest).
     @Test
-    void aNestedRelationPathIsRefusedUntilPhaseTwo() throws Exception {
+    void aNestedRelationPathExpandsSinceNestedDetailRowsAreSupported() throws Exception {
         renderer.useRelationRegistry(registry(relation("orders", "items", "order_items"),
                 relation("order_items", "lines", "item_lines")));
         byte[] template = workbook(s -> text(s, 0, 0, "{{orders.items.lines.text}}"));
         blocks(new ExcelTemplateBlock(S, 0, 0, "orders"));
+        Map<String, Object> item = item("A1", 1);
+        item.put(ChildRows.keyFor("lines"), new ChildRows(List.of(Map.of("text", "x"), Map.of("text", "y"))));
 
-        assertThatThrownBy(() -> render(template, orders(order("O1", 1))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Nested detail rows are not supported in Excel templates yet")
-                .hasMessageContaining("'items.lines'");
+        assertThat(render(template, orders(order("O1", 1, item)))).containsExactly("x", "y");
     }
 
     @Test
