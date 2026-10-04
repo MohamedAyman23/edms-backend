@@ -41,6 +41,7 @@ class GraphEmailServiceAttachmentTest {
         GeneratedDocument doc = new GeneratedDocument();
         doc.setFileName("a.pdf");
         doc.setStorageKey(key);
+        doc.setFileSize(1L); // a generated file
         when(documents.findById(docId)).thenReturn(Optional.of(doc));
         ReflectionTestUtils.setField(service, "defaultSenderEmail", "sender@example.com");
         ReflectionTestUtils.setField(service, "defaultBounceEmail", "bounce@example.com");
@@ -77,5 +78,16 @@ class GraphEmailServiceAttachmentTest {
         service.sendEmailFromTemplate(request());
 
         verify(storage).downloadFile("generated/pdf/Invoice_INV-1.pdf");
+    }
+
+    /** DE-02: a queued email whose document lost its file (selections changed) never attaches the stale object. */
+    @Test
+    void doesNotAttachADocumentWhoseFileWasInvalidated() {
+        givenDocumentWithKey("generated/pdf/Invoice_INV-1.pdf");
+        documents.findById(docId).orElseThrow().setFileSize(null);
+
+        service.sendEmailFromTemplate(request());
+
+        verifyNoInteractions(storage);
     }
 }

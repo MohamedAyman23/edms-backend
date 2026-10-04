@@ -85,6 +85,10 @@ public class GraphEmailService {
                 try {
                     GeneratedDocument doc = generatedDocumentRepository.findById(request.documentId())
                             .orElseThrow(() -> new RuntimeException("Document not found: " + request.documentId()));
+                    // Its file may have been invalidated (selections changed) after the request was authorized.
+                    if (doc.getFileSize() == null) {
+                        throw new IllegalStateException("Document has no generated file: " + request.documentId());
+                    }
 
                     FileDownloadResponse file = fileStorageService.downloadFile(GeneratedDocumentStorageKeys.require(doc.getStorageKey()));
 

@@ -85,8 +85,6 @@ public class DocumentSelectionService
 
     @Transactional
     public List<DocumentSelection> saveSelectionsFromRequests(UUID documentId, List<SelectionRequest> requests) {
-        GeneratedDocument doc = generatedDocumentRepository.findById(documentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
         // Authorize every table and bound every selection before anything is deleted or saved.
         requests.forEach(req -> {
             validateTableName(req.tableName());
@@ -94,6 +92,7 @@ public class DocumentSelectionService
             dataFetcherService.requireWithinRowLimit(req.rowIds() == null ? 0 : req.rowIds().size(),
                     req.tableName());
         });
+        GeneratedDocument doc = documentForSelectionChange(documentId);
         repository.deleteByGeneratedDocumentId(documentId);
 
         List<DocumentSelection> selections = requests.stream().map(req -> {
@@ -113,15 +112,13 @@ public class DocumentSelectionService
 
     @Transactional
     public List<DocumentSelectionResponse> saveSelections(UUID documentId, List<DocumentSelectionRequest> requests) {
-        GeneratedDocument document = generatedDocumentRepository.findById(documentId)
-                .orElseThrow(() -> new ResourceNotFoundException("GeneratedDocument not found: " + documentId));
-
         for (DocumentSelectionRequest req : requests) {
             validateSelectionRequest(req);
             if (!req.generatedDocumentId().equals(documentId)) {
                 throw new IllegalArgumentException("All selections must belong to the same document");
             }
         }
+        GeneratedDocument document = documentForSelectionChange(documentId);
 
         repository.deleteByGeneratedDocumentId(documentId);
 
@@ -142,6 +139,31 @@ public class DocumentSelectionService
     }
 
     // ==================== VALIDATION ====================
+
+    /** The document states whose selections may still change: no generation is running or done for them. */
+    private static final Set<GeneratedDocument.DocumentStatus> SELECTION_MUTABLE_STATUSES = java.util.EnumSet.of(
+            GeneratedDocument.DocumentStatus.DRAFT, GeneratedDocument.DocumentStatus.FAILED);
+
+    /**
+     * The document whose selections are about to change. Selections are what a generated file was built from, so
+     * they change only while the document is DRAFT or FAILED; a file it still has no longer matches them and stops
+     * counting as generated ({@code fileSize} cleared, as a requeue does), in the caller's transaction, so it rolls
+     * back with a failed change. A concurrent status change of a document with a file conflicts on its version.
+     *
+     * @throws IllegalStateException when the document is in any other state
+     */
+    private GeneratedDocument documentForSelectionChange(UUID documentId) {
+        GeneratedDocument document = generatedDocumentRepository.findById(documentId)
+                .orElseThrow(() -> new ResourceNotFoundException("GeneratedDocument not found: " + documentId));
+        if (!SELECTION_MUTABLE_STATUSES.contains(document.getStatus())) {
+            throw new IllegalStateException("Selections of a " + document.getStatus()
+                    + " document cannot be changed: " + documentId);
+        }
+        if (document.getFileSize() != null) {
+            document.setFileSize(null);
+        }
+        return document;
+    }
 
     private void validateTableName(String tableName) {
         if (!dataFetcherService.isTableRegistered(tableName)) {
@@ -202,9 +224,7 @@ public class DocumentSelectionService
         log.debug("Creating document selection");
         validateSelectionRequest(request);
 
-        if (!generatedDocumentRepository.existsById(request.generatedDocumentId())) {
-            throw new ResourceNotFoundException("Generated document not found: " + request.generatedDocumentId());
-        }
+        documentForSelectionChange(request.generatedDocumentId());
 
         DocumentSelection entity = mapper.toEntity(request);
 
@@ -228,8 +248,11 @@ public class DocumentSelectionService
 
         DocumentSelection existing = getOrThrow(id);
 
-        if (!generatedDocumentRepository.existsById(request.generatedDocumentId())) {
-            throw new ResourceNotFoundException("Generated document not found: " + request.generatedDocumentId());
+        // both the document it leaves and the one it joins (usually the same) change selections
+        UUID currentDocumentId = existing.getGeneratedDocument().getId();
+        documentForSelectionChange(currentDocumentId);
+        if (!currentDocumentId.equals(request.generatedDocumentId())) {
+            documentForSelectionChange(request.generatedDocumentId());
         }
 
         mapper.updateEntityFromRequest(request, existing);
@@ -248,6 +271,7 @@ public class DocumentSelectionService
     @Transactional
     public void delete(UUID id) {
         log.debug("Soft-deleting document selection: {}", id);
+        documentForSelectionChange(getOrThrow(id).getGeneratedDocument().getId());
         super.delete(id);
         log.info("Document selection soft-deleted successfully: {}", id);
     }
@@ -268,6 +292,7 @@ public class DocumentSelectionService
 
     @Transactional
     public void deleteSelectionsByDocumentId(UUID documentId) {
+        documentForSelectionChange(documentId);
         repository.deleteByGeneratedDocumentId(documentId);
         // Audit is handled by AuditAspect
     }
