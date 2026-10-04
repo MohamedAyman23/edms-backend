@@ -136,4 +136,65 @@ class ExcelTemplateRendererTokenTest {
 
         assertThat(out.get(0)).isEqualTo("{{unknown}} a {{sum:items}}");
     }
+
+    // ------------------------------------------------------------ DE-16A: resolution behaviour (characterization)
+
+    private DocumentContext contextWithTable(String tableName, List<Map<String, Object>> rows) {
+        return new DocumentContext("N1", "INV", "Invoice", "DRAFT", "V1.0", Instant.now(), Map.of(),
+                List.of(new TableData(tableName, rows)), Map.of());
+    }
+
+    @Test
+    void anUnknownTableOrFieldRendersBlank() throws Exception {
+        List<String> out = render(context(rows("a"), Map.of()), "[{{nosuch.name}}]", "[{{items.nosuch}}]");
+
+        assertThat(out).containsExactly("[]", "[]");
+    }
+
+    @Test
+    void theTableNameOfATokenIsCaseInsensitive() throws Exception {
+        List<String> out = render(context(rows("a", "b"), Map.of()), "[{{Items.name}}]",
+                "[{{collection:ITEMS.name}}]", "[{{sum:Items.qty}}]");
+
+        assertThat(out).containsExactly("[a]", "[a, b]", "[3]");
+    }
+
+    @Test
+    void aContextTableNameWithSurroundingSpacesStillResolves() throws Exception {
+        List<String> out = render(contextWithTable(" items ", rows("a", "b")), "[{{items.name}}]",
+                "[{{collection:items.name}}]", "[{{sum:items.qty}}]");
+
+        assertThat(out).containsExactly("[a]", "[a, b]", "[3]");
+    }
+
+    @Test
+    void aCollectionUsesCommaSpaceByDefaultAndTheEscapedDelimitersVerbatim() throws Exception {
+        List<String> out = render(context(rows("a", "b", "c"), Map.of()), "{{collection:items.name}}",
+                "{{collection:items.name|; }}", "{{collection:items.name|\\n}}",
+                "{{collection:items.name|\\t}}", "{{collection:items.name|\\|}}");
+
+        assertThat(out).containsExactly("a, b, c", "a; b; c", "a\nb\nc", "a\tb\tc", "a|b|c");
+    }
+
+    @Test
+    void aCollectionSkipsNullValues() throws Exception {
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (String name : new String[] { "a", null, "c" }) {
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("name", name);
+            rows.add(row);
+        }
+
+        List<String> out = render(contextWithTable("items", rows), "[{{collection:items.name}}]");
+
+        assertThat(out).containsExactly("[a, c]");
+    }
+
+    @Test
+    void aCollectionOfAnEmptyOrMissingTableIsEmptyText() throws Exception {
+        List<String> out = render(contextWithTable("items", List.of()), "[{{collection:items.name}}]",
+                "[{{collection:nosuch.name}}]");
+
+        assertThat(out).containsExactly("[]", "[]");
+    }
 }

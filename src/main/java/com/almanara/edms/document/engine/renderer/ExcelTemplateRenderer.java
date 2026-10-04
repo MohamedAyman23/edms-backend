@@ -2,7 +2,6 @@ package com.almanara.edms.document.engine.renderer;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -10,11 +9,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 import org.apache.poi.common.usermodel.HyperlinkType;
 import org.apache.poi.hssf.usermodel.HSSFEvaluationWorkbook;
@@ -47,8 +44,12 @@ import org.springframework.stereotype.Service;
 import com.almanara.edms.document.engine.dto.DocumentContext;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.service.ExcelTemplateMetadataService;
 import com.almanara.edms.document.engine.service.ExcelWorkbookService;
+import com.almanara.edms.document.engine.token.TokenReference;
+import com.almanara.edms.document.engine.token.TokenResolver;
+import com.almanara.edms.document.engine.token.TokenResolver.Scope;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.service.FileStorageService;
 
@@ -135,6 +136,11 @@ public class ExcelTemplateRenderer {
 
             ExcelTemplateMetadataService.ExcelTemplateMetadata metadata = metadataService.readMetadata(workbook);
             Map<String, TableData> tables = buildTableIndex(context);
+            // Flat-token values (scalar, sum, collection) come from the shared resolver, over the same normalized
+            // table names Excel has always looked tables up by.
+            TokenResolver resolver = new TokenResolver(tables.entrySet().stream()
+                    .map(entry -> new TableData(entry.getKey(), entry.getValue().rows())).toList(),
+                    RelationRegistry.standard());
 
             // Expand blocks top-to-bottom per sheet. Rows inserted for one block
             // push every later block on that sheet down by the same amount
@@ -176,7 +182,7 @@ public class ExcelTemplateRenderer {
             }
 
             applyFormulaTokens(workbook, renderedBlocks, formulaFields);
-            fillTokens(workbook, context, tables, renderedBlocks);
+            fillTokens(workbook, context, tables, resolver, renderedBlocks);
             recalculateFormulas(workbook);
 
             // The metadata sheet only drives rendering: it must not ship in the generated file.
@@ -314,7 +320,7 @@ public class ExcelTemplateRenderer {
 
     // write to the merged anchor cell, not the clicked cell
     private void fillTokens(Workbook workbook, DocumentContext context,
-            Map<String, TableData> tables,
+            Map<String, TableData> tables, TokenResolver resolver,
             List<RenderedBlock> blocks) {
 
         // Scoped locally per render call — style indices are only meaningful within
@@ -342,7 +348,7 @@ public class ExcelTemplateRenderer {
                     // A cell that is exactly one {{sum:table.field}} token becomes a numeric total.
                     Matcher soleSum = SUM_TOKEN_PATTERN.matcher(original.trim());
                     if (soleSum.matches()) {
-                        setSoleTokenValue(targetCell, original, sumOfField(soleSum.group(1), soleSum.group(2), tables),
+                        setSoleTokenValue(targetCell, original, sumOfField(soleSum.group(1), soleSum.group(2), resolver),
                                 wrapStyleCache);
                         continue;
                     }
@@ -351,13 +357,13 @@ public class ExcelTemplateRenderer {
                     // numeric cell, text (identifiers, codes, phone numbers...) is never parsed into a number.
                     if (SOLE_TOKEN_PATTERN.matcher(original.trim()).matches()) {
                         Object typed = resolveSoleTokenValue(original.trim(), sheet.getSheetName(), row.getRowNum(),
-                                context, tables, blocks);
+                                context, tables, resolver, blocks);
                         setSoleTokenValue(targetCell, original, typed, wrapStyleCache);
                         continue;
                     }
 
                     String replaced = replaceTokens(original, sheet.getSheetName(), row.getRowNum(),
-                            context, tables, blocks);
+                            context, tables, resolver, blocks);
 
                     if (!original.equals(replaced)) {
                         log.debug("Cell {} (anchor {}) : '{}' -> '{}'",
@@ -398,7 +404,7 @@ public class ExcelTemplateRenderer {
     }
 
     private Object resolveSoleTokenValue(String token, String sheetName, int rowIndex, DocumentContext context,
-            Map<String, TableData> tables, List<RenderedBlock> blocks) {
+            Map<String, TableData> tables, TokenResolver resolver, List<RenderedBlock> blocks) {
         Matcher matcher = TOKEN_PATTERN.matcher(token);
         if (!matcher.find()) {
             return "";
@@ -408,7 +414,7 @@ public class ExcelTemplateRenderer {
         if ("document".equalsIgnoreCase(namespace)) {
             return resolveDocumentField(field, context);
         }
-        return resolveTableFieldValue(namespace, field, sheetName, rowIndex, tables, blocks);
+        return resolveTableFieldValue(namespace, field, sheetName, rowIndex, tables, resolver, blocks);
     }
 
     private void setSmartValue(Cell cell, String original, String value, Map<Integer, CellStyle> wrapStyleCache) {
@@ -428,7 +434,7 @@ public class ExcelTemplateRenderer {
 
     private String replaceTokens(String text, String sheetName, int rowIndex,
             DocumentContext context,
-            Map<String, TableData> tables,
+            Map<String, TableData> tables, TokenResolver resolver,
             List<RenderedBlock> blocks) {
 
         if (text == null || !text.contains("{{")) {
@@ -443,10 +449,10 @@ public class ExcelTemplateRenderer {
             String value;
             if (matcher.group(1) != null) {
                 // {{sum:table.field}}
-                value = sumOfField(matcher.group(1), matcher.group(2), tables).toPlainString();
+                value = sumOfField(matcher.group(1), matcher.group(2), resolver).toPlainString();
             } else if (matcher.group(3) != null) {
                 // {{collection:table.field|delimiter}}
-                value = collectionValue(matcher.group(3), matcher.group(4), matcher.group(5), tables);
+                value = collectionValue(matcher.group(3), matcher.group(4), matcher.group(5), resolver);
             } else if (matcher.group(6) != null) {
                 // {{runtime:key|default}}
                 String key = matcher.group(6);
@@ -461,7 +467,7 @@ public class ExcelTemplateRenderer {
                 String field = matcher.group(9);
                 value = "document".equalsIgnoreCase(namespace)
                         ? resolveDocumentField(field, context)
-                        : resolveTableField(namespace, field, sheetName, rowIndex, tables, blocks);
+                        : resolveTableField(namespace, field, sheetName, rowIndex, tables, resolver, blocks);
             }
             matcher.appendReplacement(sb, Matcher.quoteReplacement(value == null ? "" : value));
         }
@@ -473,20 +479,11 @@ public class ExcelTemplateRenderer {
 
     /** The values of a field over every row of the table, joined by the delimiter (default ", "). */
     private String collectionValue(String tableName, String fieldName, String rawDelimiter,
-            Map<String, TableData> tables) {
-        String delimiter = unescapeSpecialChars(rawDelimiter);
-        if (delimiter == null) {
-            delimiter = ", ";
-        }
-        TableData table = tables.get(normalize(tableName));
-        if (table == null || table.rows() == null || table.rows().isEmpty()) {
-            return "";
-        }
-        return table.rows().stream()
-                .map(row -> row.get(fieldName))
-                .filter(Objects::nonNull)
-                .map(String::valueOf)
-                .collect(Collectors.joining(delimiter));
+            TokenResolver resolver) {
+        TokenReference reference = flatReference(tableName, fieldName, resolver);
+        // the resolver joins with ", " when the (unescaped) delimiter is null
+        return reference == null ? ""
+                : resolver.collection(reference, unescapeSpecialChars(rawDelimiter), Scope.DOCUMENT);
     }
 
     /**
@@ -494,55 +491,17 @@ public class ExcelTemplateRenderer {
      * binary double), numeric strings are parsed as decimals, and null, missing, non-numeric and non-finite
      * values are ignored.
      */
-    private BigDecimal sumOfField(String tableName, String fieldName, Map<String, TableData> tables) {
-        TableData table = tables.get(normalize(tableName));
-        BigDecimal sum = BigDecimal.ZERO;
+    private BigDecimal sumOfField(String tableName, String fieldName, TokenResolver resolver) {
         log.debug("SUM token: table={}, field={}", tableName, fieldName);
-        if (table == null || table.rows() == null) {
-            log.debug("Table or rows is null for table: {}", tableName);
-            return sum;
-        }
-        for (Map<String, Object> row : table.rows()) {
-            BigDecimal value = toDecimal(row.get(fieldName));
-            if (value != null) {
-                sum = sum.add(value);
-            }
-        }
+        TokenReference reference = flatReference(tableName, fieldName, resolver);
+        BigDecimal sum = reference == null ? BigDecimal.ZERO : resolver.sum(reference, Scope.DOCUMENT);
         log.debug("SUM result: {}", sum);
         return sum;
     }
 
-    private static BigDecimal toDecimal(Object value) {
-        switch (value) {
-            case null -> {
-                return null;
-            }
-            case BigDecimal decimal -> {
-                return decimal;
-            }
-            case BigInteger integer -> {
-                return new BigDecimal(integer);
-            }
-            case Double d -> {
-                return Double.isFinite(d) ? BigDecimal.valueOf(d) : null; // decimal text of the double, not its bits
-            }
-            case Float f -> {
-                return Float.isFinite(f) ? new BigDecimal(f.toString()) : null;
-            }
-            case Number n -> {
-                return BigDecimal.valueOf(n.longValue()); // Long, Integer, Short, Byte
-            }
-            case String text -> {
-                try {
-                    return new BigDecimal(text.trim());
-                } catch (NumberFormatException ignored) {
-                    return null;
-                }
-            }
-            default -> {
-                return null;
-            }
-        }
+    /** {@code table.field} as a reference the resolver can read, or null (the token then resolves to nothing). */
+    private static TokenReference flatReference(String tableName, String fieldName, TokenResolver resolver) {
+        return TokenReference.parse(tableName + "." + fieldName).filter(resolver::supports).orElse(null);
     }
 
     private String resolveDocumentField(String field, DocumentContext context) {
@@ -557,16 +516,16 @@ public class ExcelTemplateRenderer {
 
     private String resolveTableField(String tableName, String fieldName,
             String sheetName, int rowIndex,
-            Map<String, TableData> tables,
+            Map<String, TableData> tables, TokenResolver resolver,
             List<RenderedBlock> blocks) {
-        Object value = resolveTableFieldValue(tableName, fieldName, sheetName, rowIndex, tables, blocks);
+        Object value = resolveTableFieldValue(tableName, fieldName, sheetName, rowIndex, tables, resolver, blocks);
         return value == null ? "" : String.valueOf(value);
     }
 
     /** The raw (typed) value of a table field for the record at the given row, or null when there is none. */
     private Object resolveTableFieldValue(String tableName, String fieldName,
             String sheetName, int rowIndex,
-            Map<String, TableData> tables,
+            Map<String, TableData> tables, TokenResolver resolver,
             List<RenderedBlock> blocks) {
 
         TableData table = tables.get(normalize(tableName));
@@ -595,7 +554,8 @@ public class ExcelTemplateRenderer {
             return null;
         }
 
-        return table.rows().get(dataRowIndex).get(fieldName);
+        TokenReference reference = flatReference(tableName, fieldName, resolver);
+        return reference == null ? null : resolver.value(reference, Scope.parent(dataRowIndex));
     }
 
     /*
