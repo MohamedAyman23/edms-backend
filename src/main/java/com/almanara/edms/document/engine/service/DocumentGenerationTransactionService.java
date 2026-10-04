@@ -21,6 +21,7 @@ import com.almanara.edms.document.generated.GeneratedDocumentMapper;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.generated.entity.GenerationStatus;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.selection.entity.DocumentSelection;
 import com.almanara.edms.file.dto.FileUploadResponse;
@@ -162,6 +163,8 @@ public class DocumentGenerationTransactionService {
                 document.setMimeType(mimeType);
                 document.bumpMinorVersion();
                 document.setStatus(GeneratedDocument.DocumentStatus.COMPLETED);
+                document.setGenerationStatus(GenerationStatus.COMPLETED);
+                document.setGenerationError(null);
 
                 // Flushed now so a concurrent change (a cancel) fails the optimistic lock here, before the financial
                 // record below commits in its own transaction.

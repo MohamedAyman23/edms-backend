@@ -34,7 +34,6 @@ import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.generated.entity.GeneratedDocument.DocumentStatus;
 import com.almanara.edms.document.signature.service.InvalidSignatureImageException;
-import com.almanara.edms.file.service.FileStorageService;
 
 /**
  * E4 end to end through a real retry interceptor (same builder and policy shape as the document container factory,
@@ -51,8 +50,7 @@ class DocumentGenerationRetryFlowTest {
     private final DocumentEngineService engine = mock(DocumentEngineService.class);
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
     private final MessageRecoverer deadLetter = mock(MessageRecoverer.class);
-    private final DocumentGenerationConsumer consumer = new DocumentGenerationConsumer(engine, documents,
-            mock(FileStorageService.class));
+    private final DocumentGenerationConsumer consumer = new DocumentGenerationConsumer(engine, documents);
     private final DocumentGenerationFailureRecoverer recoverer = new DocumentGenerationFailureRecoverer(deadLetter,
             documents);
 
@@ -129,10 +127,10 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        // first delivery -> FAILED + PermanentFailureException; the retry sees FAILED and finishes normally
-        verify(documents, times(1)).updateStatus(docId, DocumentStatus.FAILED, "system");
+        // first delivery -> FAILED (with its reason) + PermanentFailureException; the retry sees FAILED and ends
+        verify(documents, times(1)).markGenerationFailed(docId, "No selections found");
         verify(engine, never()).generateDocument(any(), anyString(), any(), anyString());
-        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(documents, never()).updateStatus(any(), any(), any());
         verify(deadLetter, never()).recover(any(), any());
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
     }
@@ -144,9 +142,10 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        verify(documents, times(1)).updateStatus(docId, DocumentStatus.FAILED, "system");
+        verify(documents, times(1)).markGenerationFailed(docId,
+                "Selected rows are missing or inactive for Employee: 1");
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString());
-        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(documents, never()).updateStatus(any(), any(), any());
         verify(deadLetter, never()).recover(any(), any());
     }
 
@@ -158,9 +157,10 @@ class DocumentGenerationRetryFlowTest {
         listener.onMessage(null, amqp);
 
         // first delivery -> FAILED + PermanentFailureException; the redelivery sees FAILED and ends without generating
-        verify(documents, times(1)).updateStatus(docId, DocumentStatus.FAILED, "system");
+        verify(documents, times(1)).markGenerationFailed(docId,
+                "Signature image dimensions 60000x60000 are not allowed");
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString());
-        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(documents, never()).updateStatus(any(), any(), any());
         verify(deadLetter, never()).recover(any(), any());
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
     }

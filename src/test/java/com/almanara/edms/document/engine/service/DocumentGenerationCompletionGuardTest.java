@@ -82,6 +82,8 @@ class DocumentGenerationCompletionGuardTest {
     @Test
     void aProcessingDocumentIsCompletedAndRecordedAsBefore() {
         GeneratedDocument doc = storedDocument(DocumentStatus.PROCESSING, true);
+        doc.setGenerationStatus(com.almanara.edms.document.generated.entity.GenerationStatus.QUEUED);
+        doc.setGenerationError("an earlier attempt failed");
         when(repository.saveAndFlush(doc)).thenReturn(doc);
 
         tx.persistGeneratedFile(docId, upload, "application/pdf");
@@ -90,6 +92,10 @@ class DocumentGenerationCompletionGuardTest {
         assertThat(doc.getStorageKey()).isEqualTo(NEW_KEY);
         assertThat(doc.getFileSize()).isEqualTo(7L);
         assertThat(doc.getDocumentVersion()).isEqualTo("V1.1");
+        // DE-10: the generation status follows the document
+        assertThat(doc.getGenerationStatus())
+                .isEqualTo(com.almanara.edms.document.generated.entity.GenerationStatus.COMPLETED);
+        assertThat(doc.getGenerationError()).isNull();
         verify(repository).saveAndFlush(doc);
         verify(finance).recordFromGeneratedDocument(docId);
     }
@@ -269,8 +275,7 @@ class DocumentGenerationCompletionGuardTest {
         when(workerDocuments.getEntityOrThrow(docId)).thenReturn(doc);
         org.mockito.Mockito.doThrow(new GenerationSupersededException("no longer generating"))
                 .when(workerEngine).generateDocument(docId, "EXCEL", null, "user");
-        DocumentGenerationConsumer consumer = new DocumentGenerationConsumer(workerEngine, workerDocuments,
-                mock(FileStorageService.class));
+        DocumentGenerationConsumer consumer = new DocumentGenerationConsumer(workerEngine, workerDocuments);
 
         consumer.process(new DocumentGenerationMessage(UUID.randomUUID(), UUID.randomUUID(), docId, "EXCEL", "user",
                 false, null)); // returns normally: acknowledged, no retry, no DLQ

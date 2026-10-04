@@ -15,15 +15,12 @@ import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
-import com.almanara.edms.file.service.FileStorageService;
 
 class DocumentGenerationConsumerTest {
 
     private final DocumentEngineService engine = mock(DocumentEngineService.class);
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
-    private final FileStorageService storage = mock(FileStorageService.class);
-    private final DocumentGenerationConsumer consumer =
-            new DocumentGenerationConsumer(engine, documents, storage);
+    private final DocumentGenerationConsumer consumer = new DocumentGenerationConsumer(engine, documents);
 
     private final UUID docId = UUID.randomUUID();
     private final UUID signatureId = UUID.randomUUID();
@@ -48,16 +45,15 @@ class DocumentGenerationConsumerTest {
         verify(engine).generateDocument(docId, "WORD", null, "user");
     }
 
-    // C2: the existing-file shortcut only trusts server-generated keys with recorded file metadata
+    // DE-15: there is no existing-file shortcut: whatever file the document points at, it is generated normally
     @Test
-    void doesNotShortcutForNonGeneratedKey() {
+    void aNonGeneratedKeyIsGeneratedNormally() {
         GeneratedDocument doc = givenProcessingDocument();
         doc.setStorageKey("templates/originals/secret.xlsx");
         doc.setFileSize(10L);
 
         consumer.process(message("EXCEL", false, null));
 
-        verify(storage, never()).fileExists(anyString());
         verify(documents, never()).updateStatus(any(), any(), any());
         verify(engine).generateDocument(docId, "EXCEL", null, "user");
     }
@@ -74,16 +70,16 @@ class DocumentGenerationConsumerTest {
     }
 
     @Test
-    void keepsShortcutForExistingGeneratedFile() {
+    void aStaleGeneratedFileNeverCompletesTheDocumentWithoutGenerating() {
         GeneratedDocument doc = givenProcessingDocument();
-        doc.setStorageKey("generated/pdf/Invoice_INV-1.pdf");
+        doc.setStorageKey("generated/pdf/Invoice_INV-1.pdf"); // a generated file exists in storage
         doc.setFileSize(10L);
-        when(storage.fileExists("generated/pdf/Invoice_INV-1.pdf")).thenReturn(true);
 
         consumer.process(message("PDF", false, null));
 
-        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.COMPLETED, "system");
-        verify(engine, never()).generateDocument(any(), anyString(), any(), any());
+        // the normal path runs (G1 guard, finance record, status) instead of a direct COMPLETED
+        verify(engine).generateDocument(docId, "PDF", null, "user");
+        verify(documents, never()).updateStatus(any(), any(), any());
     }
 
     // H1: a foreign signature is a permanent failure — FAILED, no retry (PermanentFailureException), no generation
@@ -96,7 +92,8 @@ class DocumentGenerationConsumerTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, signatureId)))
                 .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
 
-        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+        verify(documents).markGenerationFailed(docId, "Signature not found or not owned");
+        verify(documents, never()).updateStatus(any(), any(), any());
         verify(engine, never()).generateDocument(any(), anyString(), any(), any());
     }
 
@@ -110,7 +107,9 @@ class DocumentGenerationConsumerTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
                 .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
 
-        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+        verify(documents).markGenerationFailed(docId,
+                "Selected rows are missing or inactive for table employees: 1");
+        verify(documents, never()).updateStatus(any(), any(), any());
         verify(engine, never()).generateDocument(any(), anyString(), any(), any());
     }
 
@@ -125,7 +124,8 @@ class DocumentGenerationConsumerTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
                 .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
 
-        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+        verify(documents).markGenerationFailed(docId, "Selected rows are missing or inactive for Employee: 1");
+        verify(documents, never()).updateStatus(any(), any(), any());
     }
 
     // E8a: a template over a resource limit (unsafe ZIP, over-long/deep formula, too large to render) never succeeds
@@ -140,7 +140,8 @@ class DocumentGenerationConsumerTest {
                 .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class)
                 .hasMessageContaining("nested deeper");
 
-        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+        verify(documents).markGenerationFailed(docId, "Formula at S!B1 is nested deeper than 64 levels.");
+        verify(documents, never()).updateStatus(any(), any(), any());
     }
 
     // Transient / unrelated failures keep their retry behaviour: they propagate and nothing is marked FAILED
@@ -157,6 +158,23 @@ class DocumentGenerationConsumerTest {
                 .isSameAs(generic);
 
         verify(documents, never()).updateStatus(any(), any(), any());
+        verify(documents, never()).markGenerationFailed(any(), any());
+    }
+
+    // DE-13: a requested format the template cannot produce fails permanently before anything is generated
+    @Test
+    void aFormatMismatchFailsPermanentlyWithItsReasonWithoutGenerating() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new IllegalArgumentException(
+                "WORD was requested but template version T1 is not an uploaded Word template."))
+                .when(engine).validateBeforeGeneration(docId, "WORD");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("WORD", false, null)))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class);
+
+        verify(documents).markGenerationFailed(docId,
+                "WORD was requested but template version T1 is not an uploaded Word template.");
+        verify(engine, never()).generateDocument(any(), anyString(), any(), any());
     }
 
     private GeneratedDocument givenProcessingDocument() {

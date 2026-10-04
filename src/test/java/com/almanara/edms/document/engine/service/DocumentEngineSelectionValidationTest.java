@@ -112,4 +112,40 @@ class DocumentEngineSelectionValidationTest {
 
         assertThatCode(() -> engine.validateBeforeGeneration(docId, "EXCEL")).doesNotThrowAnyException();
     }
+
+    // ------------------------------------------------------------ DE-13: format against the uploaded template type
+
+    private void givenTemplate(TemplateVersion.SourceType sourceType) {
+        documents.getEntityOrThrow(docId).getTemplateVersion().setSourceType(sourceType);
+        when(fetcher.countMissingRows(any(), any())).thenReturn(0);
+    }
+
+    @Test
+    void excelRequestedFromAnUploadedWordTemplateIsRejectedBeforeAnyDataIsRead() {
+        givenTemplate(TemplateVersion.SourceType.UPLOADED_WORD);
+
+        assertThatThrownBy(() -> engine.validateBeforeGeneration(docId, "EXCEL"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("EXCEL was requested");
+        org.mockito.Mockito.verifyNoInteractions(selections, fetcher);
+    }
+
+    @Test
+    void wordRequestedFromAnUploadedExcelTemplateIsRejectedBeforeAnyDataIsRead() {
+        givenTemplate(TemplateVersion.SourceType.UPLOADED_EXCEL);
+
+        assertThatThrownBy(() -> engine.validateBeforeGeneration(docId, "WORD"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("WORD was requested");
+        org.mockito.Mockito.verifyNoInteractions(selections, fetcher);
+    }
+
+    @Test
+    void pdfAndTheMatchingNativeFormatAreAcceptedForBothTemplateTypes() {
+        givenTemplate(TemplateVersion.SourceType.UPLOADED_EXCEL);
+        assertThatCode(() -> engine.validateBeforeGeneration(docId, "PDF")).doesNotThrowAnyException();
+        assertThatCode(() -> engine.validateBeforeGeneration(docId, "EXCEL")).doesNotThrowAnyException();
+
+        givenTemplate(TemplateVersion.SourceType.UPLOADED_WORD);
+        assertThatCode(() -> engine.validateBeforeGeneration(docId, "PDF")).doesNotThrowAnyException();
+        assertThatCode(() -> engine.validateBeforeGeneration(docId, "WORD")).doesNotThrowAnyException();
+    }
 }

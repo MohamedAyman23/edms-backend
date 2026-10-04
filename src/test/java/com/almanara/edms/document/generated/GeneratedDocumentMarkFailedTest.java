@@ -97,4 +97,18 @@ class GeneratedDocumentMarkFailedTest {
         assertThatThrownBy(() -> service.markGenerationFailed(other, "boom"))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
+
+    // DE-10: queueing a generation records it and clears an earlier error
+    @Test
+    void markingAGenerationQueuedRecordsItAndClearsAnEarlierError() {
+        doc.setGenerationStatus(com.almanara.edms.document.generated.entity.GenerationStatus.FAILED);
+        doc.setGenerationError("an earlier attempt failed");
+
+        service.markGenerationQueued(id);
+
+        assertThat(doc.getGenerationStatus())
+                .isEqualTo(com.almanara.edms.document.generated.entity.GenerationStatus.QUEUED);
+        assertThat(doc.getGenerationError()).isNull();
+        org.mockito.Mockito.verify(repository).save(doc);
+    }
 }

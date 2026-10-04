@@ -464,6 +464,15 @@ public class GeneratedDocumentService
         return saved;
     }
 
+    /** Records that the generation of a document has been queued (its outbox message is being written). */
+    @Transactional
+    public void markGenerationQueued(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        doc.setGenerationStatus(GenerationStatus.QUEUED);
+        doc.setGenerationError(null);
+        repository.save(doc);
+    }
+
     /**
      * Marks a document whose generation exhausted its retries as FAILED, keeping the error for diagnosis.
      * Only a PROCESSING document is touched, so a retried or duplicated call cannot produce a second transition.

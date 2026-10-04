@@ -87,4 +87,22 @@ class DocumentGenerationControllerSignatureTest {
         assertThat(controller.generateUnified(request(null)).getStatusCode().value()).isEqualTo(202);
         verifyNoInteractions(signatures);
     }
+
+    // DE-10: the generation status says queued as the document moves to PROCESSING and its message is written
+    @Test
+    void aNewGenerationIsMarkedQueuedWithItsMoveToProcessing() {
+        UUID docId = UUID.randomUUID();
+        when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
+                docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, "DRAFT", "a", "k", null, null,
+                "V1.0", true, null, null, null, null));
+
+        controller.generateUnified(request(null));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(documents, outbox);
+        order.verify(documents).updateStatus(docId, com.almanara.edms.document.generated.entity.GeneratedDocument
+                .DocumentStatus.PROCESSING, "alice");
+        order.verify(documents).markGenerationQueued(docId);
+        order.verify(outbox).saveOutboxMessage(org.mockito.ArgumentMatchers.eq(docId),
+                org.mockito.ArgumentMatchers.eq("DOCUMENT_GENERATION"), any());
+    }
 }

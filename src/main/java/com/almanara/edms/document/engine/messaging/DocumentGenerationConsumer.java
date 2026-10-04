@@ -14,10 +14,8 @@ import com.almanara.edms.document.engine.exception.PermanentFailureException;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
-import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.signature.service.InvalidSignatureImageException;
-import com.almanara.edms.file.service.FileStorageService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,7 +27,6 @@ public class DocumentGenerationConsumer {
 
     private final DocumentEngineService documentEngineService;
     private final GeneratedDocumentService generatedDocumentService;
-    private final FileStorageService fileStorageService;
 
     /**
      * Processes a document generation message.
@@ -53,15 +50,6 @@ public class DocumentGenerationConsumer {
             return;
         }
 
-        if (doc.getStatus() == GeneratedDocument.DocumentStatus.PROCESSING
-                && doc.getFileSize() != null
-                && GeneratedDocumentStorageKeys.isGenerated(doc.getStorageKey())
-                && fileStorageService.fileExists(doc.getStorageKey())) {
-            log.warn("Document {} is PROCESSING but file exists in R2. Fixing DB.", docId);
-            generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.COMPLETED, "system");
-            return;
-        }
-
         if (doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
             log.warn("Document {} status is {}, not PROCESSING. Ignoring.", docId, doc.getStatus());
             return;
@@ -73,7 +61,7 @@ public class DocumentGenerationConsumer {
             documentEngineService.validateSignatureAccess(docId, message.signatureId(), message.userId());
         } catch (IllegalArgumentException e) {
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
-            generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+            generatedDocumentService.markGenerationFailed(docId, e.getMessage()); // FAILED, with the reason
             throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
         }
 
@@ -85,7 +73,7 @@ public class DocumentGenerationConsumer {
             // A selected row was deleted/deactivated after validation, the template exceeds a resource limit,
             // or the stored signature image is unusable: retrying cannot help.
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
-            generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+            generatedDocumentService.markGenerationFailed(docId, e.getMessage()); // FAILED, with the reason
             throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
         } catch (GenerationSupersededException e) {
             // Cancelled or deleted while rendering: the document stays as the user left it, nothing to retry.

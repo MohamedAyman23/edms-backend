@@ -412,7 +412,17 @@ public class DocumentEngineService {
 
                 TemplateStorageKeys.require(templateVersion.getStorageKey());
 
-                DocumentFormat.fromString(format);
+                // A native format must match the uploaded template type (PDF is derived from either): known before
+                // anything is loaded or rendered, so it fails permanently here instead of after rendering.
+                DocumentFormat requested = DocumentFormat.fromString(format);
+                if (requested == DocumentFormat.EXCEL && sourceType != TemplateVersion.SourceType.UPLOADED_EXCEL) {
+                        throw new IllegalArgumentException("EXCEL was requested but template version "
+                                        + templateVersion.getId() + " is not an uploaded Excel template.");
+                }
+                if (requested == DocumentFormat.WORD && sourceType != TemplateVersion.SourceType.UPLOADED_WORD) {
+                        throw new IllegalArgumentException("WORD was requested but template version "
+                                        + templateVersion.getId() + " is not an uploaded Word template.");
+                }
 
                 boolean hasSelections = documentSelectionRepository.existsByGeneratedDocumentId(documentId);
                 if (!hasSelections) {

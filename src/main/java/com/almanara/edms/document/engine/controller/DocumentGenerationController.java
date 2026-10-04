@@ -78,6 +78,7 @@ public class DocumentGenerationController {
 
                 // 3. Update status to PROCESSING
                 documentService.updateStatus(docId, GeneratedDocument.DocumentStatus.PROCESSING, userId);
+                documentService.markGenerationQueued(docId);
 
                 // 4. Queue async generation
                 UUID messageId = UUID.randomUUID();
