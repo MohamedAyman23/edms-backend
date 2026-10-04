@@ -22,6 +22,12 @@ import org.apache.xmlbeans.XmlCursor;
 import org.apache.xmlbeans.XmlObject;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTBookmark;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTMarkupRange;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTDecimalNumber;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRow;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTc;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTVMerge;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STMerge;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
@@ -76,6 +82,10 @@ import java.util.regex.Pattern;
  * run formatting, merged cells, pictures, hyperlinks and nested tables are all
  * kept for every record. A vertical merge that extends beyond the repeating
  * rows is not repeated, since only the block rows are cloned.</li>
+ * <li>A row of a repeating block whose own paragraphs name a relation of the block's table
+ * ({@code {{orders.items.productName}}}), and no other relation, is a detail row: each contiguous run of detail
+ * rows of one relation repeats once per child of the record it belongs to ({@code max(children, 1)}), the block's
+ * other rows once per record. A table nested in a detail row is filled for that child but not expanded.</li>
  * <li>A row may bind to only one repeating table, same rule as Excel; rows
  * mixing tokens from two different tables are treated as "no block" and
  * left as literal, unresolved text outside a detected block (their
@@ -100,6 +110,13 @@ public class WordFileTemplateRenderer {
 
     /** {@code {{table.field}}} and {@code {{table.relation.field}}} for a registered relation (groups 1, 2, 3). */
     private final Pattern tokenPattern = relationRegistry.tokenPattern();
+
+    /** Default for {@code app.document.max-rendered-rows}. */
+    public static final int DEFAULT_MAX_RENDERED_ROWS = 50000;
+
+    /** Most table rows the master/detail blocks of one document may expand into. */
+    @Value("${app.document.max-rendered-rows:50000}")
+    private int maxRenderedRows = DEFAULT_MAX_RENDERED_ROWS;
 
     /**
      * Renders a Word template with the provided document context.
@@ -157,8 +174,9 @@ public class WordFileTemplateRenderer {
                 // counts change row indices, same two-pass approach as
                 // ExcelTemplateRenderer. The blocks are kept per top-level table, by index.
                 List<List<RenderedBlock>> blocksByTable = new ArrayList<>();
+                int[] masterDetailRows = { 0 }; // rows produced by master/detail blocks so far, against the cap
                 for (XWPFTable table : doc.getTables()) {
-                    blocksByTable.add(expandRepeatingBlocks(table, tableMap));
+                    blocksByTable.add(expandRepeatingBlocks(table, tableMap, masterDetailRows));
                 }
                 boolean cloned = blocksByTable.stream().flatMap(List::stream).anyMatch(RenderedBlock::grew);
                 if (cloned) {
@@ -232,12 +250,16 @@ public class WordFileTemplateRenderer {
      * Expands repeating blocks in the given top-level Word table: rows bound to a data table repeat once per row of it.
      * @param table The Word table to expand.
      * @param tableMap The map of table names to their data.
+     * @param masterDetailRows The rows produced by master/detail blocks so far in this document (updated).
      */
-    private List<RenderedBlock> expandRepeatingBlocks(XWPFTable table, Map<String, TableData> tableMap) {
-        return expandBlocks(table, this::soleDataTableNameInRow, name -> {
+    private List<RenderedBlock> expandRepeatingBlocks(XWPFTable table, Map<String, TableData> tableMap,
+            int[] masterDetailRows) {
+        Function<String, List<Map<String, Object>>> rowsOf = name -> {
             TableData data = tableMap.get(name.toLowerCase());
-            return (data == null || data.rows() == null) ? 0 : data.rows().size();
-        }, true);
+            return (data == null || data.rows() == null) ? List.of() : data.rows();
+        };
+        return expandBlocks(table, this::soleDataTableNameInRow, name -> rowsOf.apply(name).size(), true, rowsOf,
+                masterDetailRows);
     }
 
     /**
@@ -248,9 +270,13 @@ public class WordFileTemplateRenderer {
      * @param recordCount    how many records the binding has
      * @param blankWhenEmpty whether a block with no records has its tokens blanked (top-level blocks); a child block
      *                       keeps its tokens and resolves them to empty, so parent fields in its row still show
+     * @param recordRows     the records of a binding, for a top-level table whose blocks may hold detail rows; null for
+     *                       a nested table (child blocks have no detail rows)
+     * @param masterDetailRows the rows produced by master/detail blocks so far (updated); null with {@code recordRows}
      */
     private List<RenderedBlock> expandBlocks(XWPFTable table, Function<XWPFTableRow, String> binding,
-            ToIntFunction<String> recordCount, boolean blankWhenEmpty) {
+            ToIntFunction<String> recordCount, boolean blankWhenEmpty,
+            Function<String, List<Map<String, Object>>> recordRows, int[] masterDetailRows) {
         List<int[]> blocks = detectBlocks(table, binding); // {startRow, endRow}, 0-based inclusive
         blocks.sort((a, b) -> Integer.compare(a[0], b[0]));
 
@@ -267,8 +293,24 @@ public class WordFileTemplateRenderer {
                 continue;
             }
 
-            int rowCount = recordCount.applyAsInt(bound);
             int height = endRow - startRow + 1;
+
+            if (recordRows != null) {
+                List<String> detailRelations = new ArrayList<>(height);
+                for (int r = startRow; r <= endRow; r++) {
+                    detailRelations.add(detailRelationOf(table.getRow(r), bound));
+                }
+                List<Map<String, Object>> records = recordRows.apply(bound);
+                if (!records.isEmpty() && detailRelations.stream().anyMatch(java.util.Objects::nonNull)) {
+                    List<RowSlot> slots = expandMasterDetail(table, startRow, detailRelations, records,
+                            masterDetailRows);
+                    rendered.add(new RenderedBlock(startRow, height, bound, slots));
+                    shift += slots.size() - height;
+                    continue;
+                }
+            }
+
+            int rowCount = recordCount.applyAsInt(bound);
 
             if (rowCount == 0) {
                 if (blankWhenEmpty) {
@@ -286,19 +328,184 @@ public class WordFileTemplateRenderer {
             }
 
             int records = Math.max(rowCount, 1);
-            rendered.add(new RenderedBlock(startRow, startRow + records * height - 1, height, bound));
+            List<RowSlot> slots = new ArrayList<>(records * height);
+            for (int i = 0; i < records * height; i++) {
+                slots.add(new RowSlot(i / height, -1));
+            }
+            rendered.add(new RenderedBlock(startRow, height, bound, slots));
             shift += (records - 1) * height;
         }
         return rendered;
     }
 
     /**
-     * A repeating block after expansion: final row range, the template block height and what it is bound to (the data
-     * table of a top-level block, the relation of a child block).
+     * Expands a top-level block that holds detail rows: for each record, its rows in template order, each run of
+     * contiguous detail rows of one relation repeated {@code max(children of that record, 1)} times. The planned rows
+     * are counted against {@code app.document.max-rendered-rows} before anything is cloned.
+     * <p>
+     * The block is rebuilt from copies of its template rows taken before any change, inserted after the template rows,
+     * which are then removed. A plan equal to the template (one record, at most one child per run) changes nothing.
+     *
+     * @param detailRelations per template row, its detail relation, or null for a master row
+     * @return the final row slots of the block
      */
-    private record RenderedBlock(int startRow, int endRow, int height, String binding) {
+    private List<RowSlot> expandMasterDetail(XWPFTable table, int startRow, List<String> detailRelations,
+            List<Map<String, Object>> records, int[] masterDetailRows) {
+        int height = detailRelations.size();
+        List<Integer> sources = new ArrayList<>(); // template offset of each planned row
+        List<RowSlot> slots = new ArrayList<>();
+        for (int record = 0; record < records.size(); record++) {
+            int offset = 0;
+            while (offset < height) {
+                String relation = detailRelations.get(offset);
+                if (relation == null) {
+                    sources.add(offset);
+                    slots.add(new RowSlot(record, -1));
+                    offset++;
+                    continue;
+                }
+                int runEnd = offset;
+                while (runEnd + 1 < height && relation.equals(detailRelations.get(runEnd + 1))) {
+                    runEnd++;
+                }
+                int children = Math.max(ChildRows.of(records.get(record), relation).size(), 1);
+                for (int child = 0; child < children; child++) {
+                    for (int o = offset; o <= runEnd; o++) {
+                        sources.add(o);
+                        slots.add(new RowSlot(record, child));
+                    }
+                }
+                offset = runEnd + 1;
+            }
+        }
+
+        masterDetailRows[0] += slots.size();
+        if (masterDetailRows[0] > maxRenderedRows) {
+            throw new TemplateResourceLimitException("Word template expands to too many table rows: "
+                    + masterDetailRows[0] + " (maximum " + maxRenderedRows + ").");
+        }
+        if (slots.size() == height) {
+            return slots; // one record, no run repeated: the template rows are the rendered rows
+        }
+
+        CTRow[] templateRows = new CTRow[height];
+        List<Map<Integer, CTTc>> templateCells = new ArrayList<>(height);
+        for (int offset = 0; offset < height; offset++) {
+            templateRows[offset] = (CTRow) table.getRow(startRow + offset).getCtRow().copy();
+            templateCells.add(cellsByGridColumn(templateRows[offset]));
+        }
+        XWPFTableRow next = table.getRow(startRow + height);
+        Map<Integer, CTTc> afterCells = next == null ? Map.of() : cellsByGridColumn(next.getCtRow());
+        for (int i = 0; i < sources.size(); i++) {
+            table.insertNewTableRow(startRow + height + i).getCtRow().set(templateRows[sources.get(i)]);
+        }
+        for (int offset = 0; offset < height; offset++) {
+            table.removeRow(startRow);
+        }
+        repairVerticalMerges(table, startRow, sources, slots, detailRelations, templateCells, afterCells);
+        return slots;
+    }
+
+    /**
+     * Keeps vertical merges consistent where expansion put a row next to one it did not follow in the template (the
+     * first row of a further child's copy of a run, the first row of a further record). Rows that keep their template
+     * neighbour are left as they are, so a merge inside a run or inside the master rows repeats per child or record.
+     * <ul>
+     * <li>A continue cell under a row without a merge in its column would continue nothing: it restarts.</li>
+     * <li>A restart cell in a further child's copy of a run, whose template merge runs through the rest of the run and
+     * past it, continues: the merge spans every child, as it spans the single template run.</li>
+     * </ul>
+     * A merge that starts inside a run after its first row and continues past it still joins the last child only.
+     *
+     * @param templateCells the cells of each template row by grid column
+     * @param afterCells    the cells of the row that followed the block in the template, by grid column
+     */
+    private static void repairVerticalMerges(XWPFTable table, int startRow, List<Integer> sources, List<RowSlot> slots,
+            List<String> detailRelations, List<Map<Integer, CTTc>> templateCells, Map<Integer, CTTc> afterCells) {
+        for (int i = 1; i < sources.size(); i++) {
+            int offset = sources.get(i);
+            if (offset == sources.get(i - 1) + 1) {
+                continue; // the same neighbour as in the template
+            }
+            Map<Integer, CTTc> above = cellsByGridColumn(table.getRow(startRow + i - 1).getCtRow());
+            for (Map.Entry<Integer, CTTc> cell : cellsByGridColumn(table.getRow(startRow + i).getCtRow()).entrySet()) {
+                STMerge.Enum merge = verticalMerge(cell.getValue());
+                if (merge == STMerge.CONTINUE && verticalMerge(above.get(cell.getKey())) == null) {
+                    cell.getValue().getTcPr().getVMerge().setVal(STMerge.RESTART);
+                } else if (merge == STMerge.RESTART && slots.get(i).child() > 0
+                        && mergeContinuesPastRun(offset, cell.getKey(), detailRelations, templateCells, afterCells)) {
+                    cell.getValue().getTcPr().getVMerge().setVal(STMerge.CONTINUE);
+                }
+            }
+        }
+    }
+
+    /** True when every later template row of the run starting at {@code offset}, and the row after it, continue. */
+    private static boolean mergeContinuesPastRun(int offset, int column, List<String> detailRelations,
+            List<Map<Integer, CTTc>> templateCells, Map<Integer, CTTc> afterCells) {
+        String relation = detailRelations.get(offset);
+        int o = offset + 1;
+        while (o < detailRelations.size() && relation.equals(detailRelations.get(o))) {
+            if (verticalMerge(templateCells.get(o).get(column)) != STMerge.CONTINUE) {
+                return false;
+            }
+            o++;
+        }
+        Map<Integer, CTTc> following = o < templateCells.size() ? templateCells.get(o) : afterCells;
+        return verticalMerge(following.get(column)) == STMerge.CONTINUE;
+    }
+
+    /** The cells of a row by the grid column they start at (after any {@code w:gridBefore}, spans counted). */
+    private static Map<Integer, CTTc> cellsByGridColumn(CTRow row) {
+        Map<Integer, CTTc> cells = new HashMap<>();
+        int column = 0;
+        if (row.isSetTrPr()) {
+            for (CTDecimalNumber before : row.getTrPr().getGridBeforeList()) {
+                column += before.getVal().intValue();
+            }
+        }
+        for (CTTc cell : row.getTcList()) {
+            cells.put(column, cell);
+            column += cell.isSetTcPr() && cell.getTcPr().isSetGridSpan()
+                    ? Math.max(cell.getTcPr().getGridSpan().getVal().intValue(), 1) : 1;
+        }
+        return cells;
+    }
+
+    /** RESTART, CONTINUE (also a {@code w:vMerge} without a value), or null when the cell is not merged. */
+    private static STMerge.Enum verticalMerge(CTTc cell) {
+        if (cell == null || !cell.isSetTcPr() || !cell.getTcPr().isSetVMerge()) {
+            return null;
+        }
+        CTVMerge merge = cell.getTcPr().getVMerge();
+        return merge.isSetVal() ? merge.getVal() : STMerge.CONTINUE;
+    }
+
+    /**
+     * The record a physical row of a block shows and, in a detail row of a top-level block, which child of it
+     * ({@code -1} otherwise). In a child block the record is the child.
+     */
+    private record RowSlot(int record, int child) {
+        Scope scope() {
+            return child < 0 ? Scope.parent(record) : Scope.child(record, child);
+        }
+    }
+
+    /**
+     * A repeating block after expansion: final start row, the template block height, what it is bound to (the data
+     * table of a top-level block, the relation of a child block) and one slot per final row.
+     */
+    private record RenderedBlock(int startRow, int height, String binding, List<RowSlot> slots) {
+        int endRow() {
+            return startRow + slots.size() - 1;
+        }
+
         boolean grew() {
-            return endRow - startRow + 1 > height;
+            return slots.size() > height;
+        }
+
+        RowSlot slot(int row) {
+            return slots.get(row - startRow);
         }
     }
 
@@ -322,7 +529,11 @@ public class WordFileTemplateRenderer {
             for (RenderedBlock parentBlock : blocksByTable.get(t)) {
                 TableData parentData = tableMap.get(parentBlock.binding().toLowerCase());
                 for (int r = parentBlock.startRow(); r <= parentBlock.endRow(); r++) {
-                    int parentIndex = (r - parentBlock.startRow()) / parentBlock.height();
+                    RowSlot slot = parentBlock.slot(r);
+                    if (slot.child() >= 0) {
+                        continue; // a table nested in a detail row is filled for that child, never expanded
+                    }
+                    int parentIndex = slot.record();
                     Map<String, Object> parentRow = parentData != null && parentData.rows() != null
                             && parentIndex < parentData.rows().size() ? parentData.rows().get(parentIndex) : null;
                     List<XWPFTableCell> cells = table.getRow(r).getTableCells();
@@ -331,7 +542,7 @@ public class WordFileTemplateRenderer {
                         for (int n = 0; n < nestedTables.size(); n++) {
                             List<RenderedBlock> blocks = expandBlocks(nestedTables.get(n),
                                     row -> soleRelationInRow(row, parentBlock.binding()),
-                                    relation -> ChildRows.of(parentRow, relation).size(), false);
+                                    relation -> ChildRows.of(parentRow, relation).size(), false, null, null);
                             if (!blocks.isEmpty()) {
                                 childBlocks.put(new NestedKey(t, r, c, n), blocks);
                                 cloned |= blocks.stream().anyMatch(RenderedBlock::grew);
@@ -433,21 +644,52 @@ public class WordFileTemplateRenderer {
     private String soleRelationInRow(XWPFTableRow row, String parentTable) {
         Set<String> relations = new LinkedHashSet<>();
         for (XWPFTableCell cell : row.getTableCells()) {
-            for (XWPFParagraph p : cell.getParagraphs()) {
-                String text = p.getText();
-                if (text == null) {
-                    continue;
-                }
-                Matcher m = tokenPattern.matcher(text);
-                while (m.find()) {
-                    if (m.group(2) != null && m.group(1).equalsIgnoreCase(parentTable)
-                            && relationRegistry.find(m.group(1), m.group(2)).isPresent()) {
-                        relations.add(m.group(2));
-                    }
+            collectRelations(cell.getParagraphs(), parentTable, relations);
+        }
+        return relations.size() == 1 ? relations.iterator().next() : null;
+    }
+
+    /**
+     * The relation of {@code table} that makes this row of a top-level block a detail row: its own cell paragraphs name
+     * it, and nothing in the row (nested tables included) names another relation of {@code table}. Null for a master
+     * row, including a row whose relation tokens are only in a nested table (an M1b parent row).
+     */
+    private String detailRelationOf(XWPFTableRow row, String table) {
+        Set<String> direct = new LinkedHashSet<>();
+        Set<String> all = new LinkedHashSet<>();
+        for (XWPFTableCell cell : row.getTableCells()) {
+            collectRelations(cell.getParagraphs(), table, direct);
+            collectAllRelations(cell, table, all);
+        }
+        return !direct.isEmpty() && all.size() == 1 ? direct.iterator().next() : null;
+    }
+
+    private void collectAllRelations(XWPFTableCell cell, String table, Set<String> relations) {
+        collectRelations(cell.getParagraphs(), table, relations);
+        for (XWPFTable nested : cell.getTables()) {
+            for (XWPFTableRow nestedRow : nested.getRows()) {
+                for (XWPFTableCell nestedCell : nestedRow.getTableCells()) {
+                    collectAllRelations(nestedCell, table, relations);
                 }
             }
         }
-        return relations.size() == 1 ? relations.iterator().next() : null;
+    }
+
+    /** The registered relations of {@code table} named in the paragraphs ({@code {{table.relation.field}}}). */
+    private void collectRelations(List<XWPFParagraph> paragraphs, String table, Set<String> relations) {
+        for (XWPFParagraph p : paragraphs) {
+            String text = p.getText();
+            if (text == null) {
+                continue;
+            }
+            Matcher m = tokenPattern.matcher(text);
+            while (m.find()) {
+                if (m.group(2) != null && m.group(1).equalsIgnoreCase(table)
+                        && relationRegistry.find(m.group(1), m.group(2)).isPresent()) {
+                    relations.add(m.group(2));
+                }
+            }
+        }
     }
 
     /**
@@ -583,13 +825,12 @@ public class WordFileTemplateRenderer {
 
         for (RenderedBlock block : blocks) {
             for (int r = block.startRow(); r <= block.endRow(); r++) {
-                // every record occupies `height` consecutive physical rows
-                int dataRowIndex = (r - block.startRow()) / block.height();
+                RowSlot slot = block.slot(r);
                 final int rowIndex = r;
                 List<XWPFTableCell> cells = rows.get(r).getTableCells();
                 for (int c = 0; c < cells.size(); c++) {
                     final int cellIndex = c;
-                    fillBlockCell(cells.get(c), context, resolver, dataRowIndex,
+                    fillBlockCell(cells.get(c), context, resolver, slot,
                             nested -> childBlocks.getOrDefault(new NestedKey(tableIndex, rowIndex, cellIndex, nested),
                                     List.of()),
                             filled);
@@ -621,11 +862,17 @@ public class WordFileTemplateRenderer {
     /**
      * Fills a block row's cell for the parent record the row holds: its paragraphs, and every table nested in it. A
      * nested table's child-block rows are filled for their own child of that parent; its other rows show the parent.
+     * A detail row's cell, nested tables included, is filled for the row's child.
      *
      * @param childBlocksOf the child blocks of the n-th nested table of this cell
      */
-    private void fillBlockCell(XWPFTableCell cell, DocumentContext context, TokenResolver resolver, int parentIndex,
+    private void fillBlockCell(XWPFTableCell cell, DocumentContext context, TokenResolver resolver, RowSlot slot,
             java.util.function.IntFunction<List<RenderedBlock>> childBlocksOf, Set<XWPFParagraph> filled) {
+        if (slot.child() >= 0) {
+            fillCellContents(cell, context, resolver, slot.scope(), filled);
+            return;
+        }
+        int parentIndex = slot.record();
         for (XWPFParagraph p : cell.getParagraphs()) {
             fillParagraph(p, context, resolver, Scope.parent(parentIndex));
             filled.add(p);
@@ -638,7 +885,7 @@ public class WordFileTemplateRenderer {
                 Scope scope = Scope.parent(parentIndex);
                 for (RenderedBlock block : blocks) {
                     if (nr >= block.startRow() && nr <= block.endRow()) {
-                        scope = Scope.child(parentIndex, (nr - block.startRow()) / block.height());
+                        scope = Scope.child(parentIndex, block.slot(nr).record());
                     }
                 }
                 for (XWPFTableCell nestedCell : nestedRows.get(nr).getTableCells()) {
