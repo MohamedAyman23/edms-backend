@@ -135,7 +135,7 @@ public class FinancialDocumentService {
         }
 
         List<DocumentSelection> selections = documentSelectionRepository
-                .findByGeneratedDocumentId(documentId);
+                .findByGeneratedDocumentIdAndActiveTrue(documentId);
 
         FinancialExtraction extracted = extractFinancialData(role, selections);
         if (extracted == null) {

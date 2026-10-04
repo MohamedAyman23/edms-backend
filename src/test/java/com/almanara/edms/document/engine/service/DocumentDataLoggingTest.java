@@ -111,7 +111,7 @@ class DocumentDataLoggingTest {
         selection.setTableName("employees");
         selection.setRowIds(List.of(UUID.randomUUID()));
         selection.setFieldNames(List.of("baseSalary"));
-        when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
+        when(selections.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of(selection));
         when(fetcher.resolveEntityClass("employees")).thenAnswer(inv -> Employee.class);
         when(fetcher.fetchData(any(), any(), any())).thenReturn(List.of(Map.of("baseSalary", SECRET)));
 

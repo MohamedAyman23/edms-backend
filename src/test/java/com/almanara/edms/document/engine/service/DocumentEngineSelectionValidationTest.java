@@ -52,7 +52,7 @@ class DocumentEngineSelectionValidationTest {
         selection.setTableName("employees");
         selection.setRowIds(List.of(rowId, rowId));
         selection.setFieldNames(List.of("firstName"));
-        when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
+        when(selections.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of(selection));
         when(fetcher.resolveEntityClass("employees")).thenAnswer(inv -> Employee.class);
     }
 
@@ -92,6 +92,23 @@ class DocumentEngineSelectionValidationTest {
     @Test
     void activeRowsPassValidationIncludingDuplicates() {
         when(fetcher.countMissingRows(any(), any())).thenReturn(0);
+
+        assertThatCode(() -> engine.validateBeforeGeneration(docId, "EXCEL")).doesNotThrowAnyException();
+    }
+
+    /** NEW-1: a soft-deleted selection is no longer part of the document, so its rows are not checked. */
+    @Test
+    void aSoftDeletedSelectionIsNotValidated() {
+        UUID goneRow = UUID.randomUUID();
+        DocumentSelection deleted = new DocumentSelection();
+        deleted.setTableName("employees");
+        deleted.setRowIds(List.of(goneRow));
+        deleted.setFieldNames(List.of("firstName"));
+        deleted.setActive(false);
+        DocumentSelection active = selections.findByGeneratedDocumentIdAndActiveTrue(docId).get(0);
+        when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(active, deleted));
+        when(fetcher.countMissingRows(Employee.class, List.of(rowId, rowId))).thenReturn(0);
+        when(fetcher.countMissingRows(Employee.class, List.of(goneRow))).thenReturn(1); // its row is gone too
 
         assertThatCode(() -> engine.validateBeforeGeneration(docId, "EXCEL")).doesNotThrowAnyException();
     }

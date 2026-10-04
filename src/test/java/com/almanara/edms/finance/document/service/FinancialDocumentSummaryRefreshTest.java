@@ -143,6 +143,6 @@ class FinancialDocumentSummaryRefreshTest {
         DocumentSelection selection = new DocumentSelection();
         selection.setTableName("orders");
         selection.setRowIds(List.of(UUID.randomUUID()));
-        when(selectionRepository.findByGeneratedDocumentId(documentId)).thenReturn(List.of(selection));
+        when(selectionRepository.findByGeneratedDocumentIdAndActiveTrue(documentId)).thenReturn(List.of(selection));
     }
 }

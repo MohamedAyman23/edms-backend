@@ -421,7 +421,7 @@ public class DocumentEngineService {
                 }
 
                 // Selected rows that no longer exist / are inactive are a permanent failure, never dropped.
-                for (var selection : documentSelectionRepository.findByGeneratedDocumentId(documentId)) {
+                for (var selection : documentSelectionRepository.findByGeneratedDocumentIdAndActiveTrue(documentId)) {
                         Class<?> entityClass = dataFetcherService.resolveEntityClass(selection.getTableName());
                         if (entityClass == null) {
                                 continue; // reported when the data is loaded

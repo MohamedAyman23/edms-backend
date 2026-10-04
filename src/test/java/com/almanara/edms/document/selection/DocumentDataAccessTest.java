@@ -109,6 +109,18 @@ class DocumentDataAccessTest {
         assertThat(access.readableTables()).contains("customers").doesNotContain("employees", "orders");
     }
 
+    /** NEW-1: a file generated before a selection was deleted may still hold its data, so the check still covers it. */
+    @Test
+    void aDeletedSelectionStillCountsForReadingTheDocument() {
+        DocumentSelection deleted = selection("employees", "firstName");
+        deleted.setActive(false);
+        givenSelections(deleted);
+        when(selections.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of());
+        loginWith("DOCUMENT_DOWNLOAD");
+
+        assertThatThrownBy(() -> access.requireDocumentDataReadable(docId)).isInstanceOf(AccessDeniedException.class);
+    }
+
     private DocumentSelection selection(String table, String... fields) {
         DocumentSelection selection = new DocumentSelection();
         selection.setTableName(table);

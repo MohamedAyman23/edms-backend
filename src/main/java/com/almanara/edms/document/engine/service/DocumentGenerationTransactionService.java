@@ -68,7 +68,7 @@ public class DocumentGenerationTransactionService {
                         throw new DocumentGenerationException("Generation only allowed for DRAFT or PROCESSING.");
                 }
 
-                List<DocumentSelection> selections = documentSelectionRepository.findByGeneratedDocumentId(documentId);
+                List<DocumentSelection> selections = documentSelectionRepository.findByGeneratedDocumentIdAndActiveTrue(documentId);
                 log.info(" Found {} selections for document {}", selections.size(), documentId);
 
                 List<TableData> tables = new ArrayList<>();

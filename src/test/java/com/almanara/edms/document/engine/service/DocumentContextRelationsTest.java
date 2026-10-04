@@ -51,7 +51,7 @@ class DocumentContextRelationsTest {
         selection.setTableName("orders");
         selection.setRowIds(List.of(UUID.randomUUID()));
         selection.setFieldNames(fieldNames);
-        when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
+        when(selections.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of(selection));
         when(fetcher.resolveEntityClass("orders")).thenAnswer(inv -> Order.class);
     }
 
@@ -84,5 +84,25 @@ class DocumentContextRelationsTest {
         assertThat(rendered.context().tables().get(0).rows()).containsExactly(
                 Map.of("orderNumber", "O1", "status", "NEW"));
         verify(fetcher, never()).fetchWithRelations(any(), any(), any(), any());
+    }
+
+    /** NEW-1: a soft-deleted selection no longer feeds the document: only the current selections are loaded. */
+    @Test
+    void aSoftDeletedSelectionIsNotLoaded() {
+        givenSelection(List.of("orderNumber"));
+        DocumentSelection deleted = new DocumentSelection();
+        deleted.setTableName("employees");
+        deleted.setRowIds(List.of(UUID.randomUUID()));
+        deleted.setFieldNames(List.of("firstName"));
+        deleted.setActive(false);
+        DocumentSelection current = selections.findByGeneratedDocumentIdAndActiveTrue(docId).get(0);
+        when(selections.findByGeneratedDocumentId(docId)).thenReturn(List.of(current, deleted));
+        when(fetcher.resolveEntityClass("employees")).thenAnswer(inv -> Object.class);
+        when(fetcher.fetchData(any(), any(), any())).thenReturn(List.of(Map.of("orderNumber", "O1")));
+
+        RenderedDocument rendered = tx.loadAndRender(docId, DocumentFormat.EXCEL);
+
+        assertThat(rendered.context().tables()).extracting(t -> t.tableName()).containsExactly("orders");
+        verify(fetcher, never()).fetchData(org.mockito.ArgumentMatchers.eq(Object.class), any(), any());
     }
 }

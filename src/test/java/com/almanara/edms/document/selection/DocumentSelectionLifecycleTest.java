@@ -176,6 +176,55 @@ class DocumentSelectionLifecycleTest {
         verify(repository, never()).save(any());
     }
 
+    // ------------------------------------------------------------ NEW-1: purge is a selection change too
+
+    private UUID softDeletedSelection() {
+        UUID id = UUID.randomUUID();
+        DocumentSelection deleted = new DocumentSelection();
+        deleted.setId(id);
+        deleted.setGeneratedDocument(document);
+        deleted.setActive(false);
+        when(repository.findById(id)).thenReturn(Optional.of(deleted));
+        return id;
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = DocumentStatus.class, names = { "DRAFT", "FAILED" },
+            mode = org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE)
+    void aSelectionCannotBePurgedOnceGenerationStartedOrFinished(DocumentStatus status) {
+        UUID id = softDeletedSelection();
+        document.setStatus(status);
+        document.setFileSize(42L);
+
+        assertThatThrownBy(() -> service.purge(id)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(status.name());
+
+        assertThat(document.getFileSize()).isEqualTo(42L);
+        verify(repository, never()).delete(any(DocumentSelection.class));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = DocumentStatus.class, names = { "DRAFT", "FAILED" })
+    void aSelectionIsPurgedWhileDraftOrFailedAndInvalidatesAGeneratedFile(DocumentStatus status) {
+        UUID id = softDeletedSelection();
+        document.setStatus(status);
+        document.setFileSize(42L);
+
+        service.purge(id);
+
+        verify(repository).delete(any(DocumentSelection.class));
+        assertThat(document.getFileSize()).isNull();
+        assertThat(document.getStatus()).isEqualTo(status);
+    }
+
+    @Test
+    void anActiveSelectionStillCannotBePurged() {
+        assertThatThrownBy(() -> service.purge(selectionId)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must be soft-deleted");
+
+        verify(repository, never()).delete(any(DocumentSelection.class));
+    }
+
     // ------------------------------------------------------------ fixtures
 
     private DocumentSelectionRequest request() {

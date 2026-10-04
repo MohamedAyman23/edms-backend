@@ -183,6 +183,7 @@ class DocumentSelectionAuthorizationTest {
         selection.setId(id);
         when(repository.findById(id)).thenReturn(Optional.of(selection));
         when(repository.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
+        when(repository.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of(selection));
         return selection;
     }
 
@@ -247,5 +248,40 @@ class DocumentSelectionAuthorizationTest {
         spied.findAllDeleted(List.of(), null, org.springframework.data.domain.PageRequest.of(0, 20));
 
         verify(spied, org.mockito.Mockito.times(2)).listRestriction();
+    }
+
+    // ------------------------------------------------------------ NEW-1: soft-deleted selections
+
+    @Test
+    void readingADocumentsSelectionsReturnsOnlyItsCurrentOnes() {
+        DocumentSelection current = new DocumentSelection();
+        current.setTableName("customers");
+        current.setFieldNames(List.of("companyName"));
+        DocumentSelection deleted = new DocumentSelection();
+        deleted.setTableName("employees");
+        deleted.setFieldNames(List.of("firstName"));
+        deleted.setActive(false);
+        when(repository.findByGeneratedDocumentId(docId)).thenReturn(List.of(current, deleted));
+        when(repository.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of(current));
+        loginWith("DOCUMENT_READ", "CUSTOMER_READ"); // the deleted selection's table is not readable
+
+        assertThat(service.getSelectionsByDocumentId(docId).selections()).hasSize(1);
+        verify(mapper).toResponse(current);
+        verify(mapper, never()).toResponse(deleted);
+    }
+
+    @Test
+    void theInheritedDeletedListingAndPurgeNeedTheDocumentAuthorities() throws Exception {
+        java.lang.reflect.Method listDeleted = DocumentSelectionController.class.getMethod("listDeleted", List.class,
+                String.class, org.springframework.data.domain.Pageable.class);
+        java.lang.reflect.Method purge = DocumentSelectionController.class.getMethod("purge", UUID.class);
+
+        // declared on the selection controller itself, not inherited unprotected from AbstractCrudController
+        assertThat(listDeleted.getDeclaringClass()).isEqualTo(DocumentSelectionController.class);
+        assertThat(purge.getDeclaringClass()).isEqualTo(DocumentSelectionController.class);
+        assertThat(listDeleted.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value())
+                .isEqualTo("hasAuthority('DOCUMENT_VIEW_DELETED')");
+        assertThat(purge.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value())
+                .isEqualTo("hasAuthority('DOCUMENT_PURGE')");
     }
 }

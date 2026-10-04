@@ -259,6 +259,18 @@ public class DocumentSelectionService
         log.info("Document selection soft-deleted successfully: {}", id);
     }
 
+    /**
+     * Purging removes a selection for good, so it is a selection change like any other: its document must be DRAFT
+     * or FAILED, and a file it has stops counting as generated.
+     */
+    @Override
+    @Transactional
+    public void purge(UUID id) {
+        repository.findById(id)
+                .ifPresent(selection -> documentForSelectionChange(selection.getGeneratedDocument().getId()));
+        super.purge(id);
+    }
+
     // ==================== QUERY METHODS ====================
 
     /** A selection's row ids are selected data: reading it needs the authorities of everything it reads. */
@@ -282,7 +294,7 @@ public class DocumentSelectionService
         if (!generatedDocumentRepository.existsById(documentId)) {
             throw new ResourceNotFoundException("GeneratedDocument not found: " + documentId);
         }
-        List<DocumentSelection> selections = repository.findByGeneratedDocumentId(documentId);
+        List<DocumentSelection> selections = repository.findByGeneratedDocumentIdAndActiveTrue(documentId);
         selections.forEach(dataAccess::requireSelectionReadable); // the selected row ids are the selected data
         List<DocumentSelectionResponse> responses = selections.stream()
                 .map(mapper::toResponse)

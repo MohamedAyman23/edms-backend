@@ -193,6 +193,24 @@ class FinanceSummaryRefreshPostgresTest {
         });
     }
 
+    /** NEW-1: a soft-deleted selection is no longer part of the document: it is not read for the amount. */
+    @Test
+    void aSoftDeletedOrdersSelectionIsNotRecorded() {
+        runner().run(context -> {
+            UUID documentId = seedInvoice("COMMERCIAL_INVOICE", new BigDecimal("1500.00"));
+            try (Connection c = connection()) {
+                exec(c, "UPDATE edms.document_selections SET is_active = FALSE WHERE generated_document_id = ?",
+                        documentId);
+            }
+
+            assertThat(context.getBean(FinancialDocumentService.class).recordFromGeneratedDocument(documentId))
+                    .isEmpty();
+
+            assertThat(count("SELECT count(*) FROM edms.financial_documents WHERE document_id = '" + documentId + "'"))
+                    .isZero();
+        });
+    }
+
     // ---------------------------------------------------------------- seeding (plain JDBC)
 
     /** Order in the base currency + generated document of {@code typeCode} + its "orders" selection. */
