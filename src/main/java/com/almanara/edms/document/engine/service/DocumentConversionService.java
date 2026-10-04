@@ -55,7 +55,8 @@ public class DocumentConversionService {
         try {
             workDir = Files.createTempDirectory("edms-convert-");
             Path inputFile = workDir.resolve("input." + ext);
-            Files.write(inputFile, source);
+            // LibreOffice follows external image relationships (http:// and file://): convert a copy without them.
+            Files.write(inputFile, ExternalResourceStripper.strip(source));
 
             List<String> cmd = List.of(
                     libreOfficeBinary,
