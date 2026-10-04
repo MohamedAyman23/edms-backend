@@ -75,4 +75,49 @@ class RelationRegistryTest {
         assertThat(RelationRegistry.hasRelationFields(List.of())).isFalse();
         assertThat(RelationRegistry.hasRelationFields(null)).isFalse();
     }
+
+    // ------------------------------------------------------------ the Word token pattern
+
+    @Test
+    void theTokenPatternMatchesFlatTokensAndRegisteredRelationTokens() {
+        var pattern = registry.tokenPattern();
+
+        var flat = pattern.matcher("{{orders.orderNumber}}");
+        assertThat(flat.matches()).isTrue();
+        assertThat(flat.group(1)).isEqualTo("orders");
+        assertThat(flat.group(2)).isNull();
+        assertThat(flat.group(3)).isEqualTo("orderNumber");
+
+        var related = pattern.matcher("{{orders.items.productName}}");
+        assertThat(related.matches()).isTrue();
+        assertThat(related.group(1)).isEqualTo("orders");
+        assertThat(related.group(2)).isEqualTo("items");
+        assertThat(related.group(3)).isEqualTo("productName");
+    }
+
+    @Test
+    void aFlatTokenWhoseFieldIsNamedLikeARelationIsStillFlat() {
+        var matcher = registry.tokenPattern().matcher("{{orders.items}}");
+
+        assertThat(matcher.matches()).isTrue();
+        assertThat(matcher.group(2)).isNull();
+        assertThat(matcher.group(3)).isEqualTo("items");
+    }
+
+    @Test
+    void anUnregisteredRelationOrADeeperPathDoesNotMatchAtAll() {
+        var pattern = registry.tokenPattern();
+
+        assertThat(pattern.matcher("{{orders.nope.productName}}").find()).isFalse();
+        assertThat(pattern.matcher("{{orders.items.lines.sku}}").find()).isFalse();
+        assertThat(pattern.matcher("{{a.b.c}}").find()).isFalse();
+    }
+
+    @Test
+    void aRegistryWithoutRelationsOnlyMatchesFlatTokens() {
+        var pattern = new RelationRegistry(List.of()).tokenPattern();
+
+        assertThat(pattern.matcher("{{orders.orderNumber}}").matches()).isTrue();
+        assertThat(pattern.matcher("{{orders.items.productName}}").find()).isFalse();
+    }
 }

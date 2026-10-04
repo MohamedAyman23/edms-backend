@@ -15,6 +15,7 @@ import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 import org.springframework.stereotype.Service;
 
+import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.template.dto.DetectedText;
 import com.almanara.edms.document.template.dto.TemplateTokenIssue;
@@ -42,8 +43,8 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class WordTemplateAnalyzer {
 
-    private static final Pattern TOKEN_PATTERN = Pattern
-            .compile("\\{\\{([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
+    /** {@code {{table.field}}} and {@code {{table.relation.field}}} for a registered relation (groups 1, 2, 3). */
+    private static final Pattern TOKEN_PATTERN = RelationRegistry.standard().tokenPattern();
     private final DataFetcherService dataFetcherService;
 
     /**
@@ -95,7 +96,8 @@ public class WordTemplateAnalyzer {
                 Matcher m = TOKEN_PATTERN.matcher(text);
                 while (m.find()) {
                     String tableName = m.group(1);
-                    String fieldName = m.group(2);
+                    // a relation token reads a field of the related table: "items.productName"
+                    String fieldName = m.group(2) == null ? m.group(3) : m.group(2) + "." + m.group(3);
                     tokenCount++;
                     String location = "Paragraph " + (i + 1);
                     if (!dataFetcherService.isTableRegistered(tableName)) {

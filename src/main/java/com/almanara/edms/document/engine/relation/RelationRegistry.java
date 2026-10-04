@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import com.almanara.edms.document.engine.relation.RelationDefinition.OrderBy;
 import com.almanara.edms.document.engine.token.TokenReference;
@@ -65,6 +67,19 @@ public final class RelationRegistry {
     /** True when a selection's field names include a relation field ({@code items.productName}). */
     public static boolean hasRelationFields(List<String> fieldNames) {
         return fieldNames != null && fieldNames.stream().anyMatch(name -> name != null && name.contains("."));
+    }
+
+    /**
+     * The Word token pattern: {@code {{root.field}}} or {@code {{root.relation.field}}}, where {@code relation} is one of
+     * the registered relation names. Groups: 1 = root, 2 = relation (null for a flat token), 3 = field. A three-part
+     * token naming a relation that is not registered does not match at all, so it stays untouched text. Whether
+     * {@code relation} belongs to {@code root} is a separate check (see {@link #find}).
+     */
+    public Pattern tokenPattern() {
+        String relations = byKey.values().stream().map(RelationDefinition::name).distinct().sorted()
+                .collect(Collectors.joining("|"));
+        return Pattern.compile("\\{\\{([a-zA-Z_][a-zA-Z0-9_]*)\\.(?:(" + (relations.isEmpty() ? "(?!)" : relations)
+                + ")\\.)?([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
     }
 
     private static String key(String parentTable, String name) {

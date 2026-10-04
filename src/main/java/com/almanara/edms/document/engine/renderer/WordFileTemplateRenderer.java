@@ -1,8 +1,13 @@
 package com.almanara.edms.document.engine.renderer;
 
+import com.almanara.edms.document.engine.dto.ChildRows;
 import com.almanara.edms.document.engine.dto.DocumentContext;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
+import com.almanara.edms.document.engine.token.TokenReference;
+import com.almanara.edms.document.engine.token.TokenResolver;
+import com.almanara.edms.document.engine.token.TokenResolver.Scope;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +36,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
 
 /**
@@ -88,8 +95,11 @@ public class WordFileTemplateRenderer {
     private static final String WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static final String DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 
-    private static final Pattern TOKEN_PATTERN = Pattern
-            .compile("\\{\\{([a-zA-Z_][a-zA-Z0-9_]*)\\.([a-zA-Z_][a-zA-Z0-9_]*)\\}\\}");
+    /** The relations a token may name ({@code orders.items}); the allowlist of the data layer. */
+    private final RelationRegistry relationRegistry = RelationRegistry.standard();
+
+    /** {@code {{table.field}}} and {@code {{table.relation.field}}} for a registered relation (groups 1, 2, 3). */
+    private final Pattern tokenPattern = relationRegistry.tokenPattern();
 
     /**
      * Renders a Word template with the provided document context.
@@ -141,6 +151,8 @@ public class WordFileTemplateRenderer {
                     }
                 }
 
+                TokenResolver resolver = new TokenResolver(context.tables(), relationRegistry);
+
                 // 1) Expand repeating table blocks BEFORE filling values — row
                 // counts change row indices, same two-pass approach as
                 // ExcelTemplateRenderer. The blocks are kept per top-level table, by index.
@@ -148,11 +160,18 @@ public class WordFileTemplateRenderer {
                 for (XWPFTable table : doc.getTables()) {
                     blocksByTable.add(expandRepeatingBlocks(table, tableMap));
                 }
-                boolean cloned = blocksByTable.stream().flatMap(List::stream)
-                        .anyMatch(block -> block.endRow() - block.startRow() + 1 > block.height());
+                boolean cloned = blocksByTable.stream().flatMap(List::stream).anyMatch(RenderedBlock::grew);
                 if (cloned) {
                     // A cloned row is a copy of the template row's XML; POI's wrapper for it does not know its
                     // cells yet. Writing and reopening rebuilds every wrapper from the XML before values are filled.
+                    doc = reopen(doc);
+                    ensureUniqueIds(doc);
+                }
+
+                // 1b) Child blocks: a nested table of a parent block row whose rows name a relation of that
+                // parent's table ({{orders.items.productName}}) repeats once per child of THAT parent row.
+                Map<NestedKey, List<RenderedBlock>> childBlocks = new HashMap<>();
+                if (expandChildBlocks(doc, blocksByTable, tableMap, childBlocks)) {
                     doc = reopen(doc);
                     ensureUniqueIds(doc);
                 }
@@ -164,7 +183,7 @@ public class WordFileTemplateRenderer {
                 // value, always row 0.
                 for (IBodyElement element : doc.getBodyElements()) {
                     if (element instanceof XWPFParagraph paragraph) {
-                        fillParagraph(paragraph, context, tableMap, null);
+                        fillParagraph(paragraph, context, resolver, Scope.DOCUMENT);
                         filled.add(paragraph);
                     }
                 }
@@ -173,7 +192,7 @@ public class WordFileTemplateRenderer {
                 // in step 1 to know which data record each physical row holds.
                 List<XWPFTable> tables = doc.getTables();
                 for (int i = 0; i < tables.size(); i++) {
-                    fillTable(tables.get(i), context, tableMap, blocksByTable.get(i), filled);
+                    fillTable(i, tables.get(i), context, resolver, blocksByTable.get(i), childBlocks, filled);
                 }
 
                 // 4) Everything else a token can live in: nested tables outside repeating rows, headers and
@@ -181,7 +200,7 @@ public class WordFileTemplateRenderer {
                 // row 0 semantics.
                 WordParagraphs.forEach(doc, paragraph -> {
                     if (!filled.contains(paragraph)) {
-                        fillParagraph(paragraph, context, tableMap, null);
+                        fillParagraph(paragraph, context, resolver, Scope.DOCUMENT);
                     }
                 });
 
@@ -210,12 +229,29 @@ public class WordFileTemplateRenderer {
     // ---------- Block expansion (repeating rows) ----------
 
     /**
-     * Expands repeating blocks in the given Word table.
+     * Expands repeating blocks in the given top-level Word table: rows bound to a data table repeat once per row of it.
      * @param table The Word table to expand.
      * @param tableMap The map of table names to their data.
      */
     private List<RenderedBlock> expandRepeatingBlocks(XWPFTable table, Map<String, TableData> tableMap) {
-        List<int[]> blocks = detectBlocks(table); // {startRow, endRow}, 0-based inclusive
+        return expandBlocks(table, this::soleDataTableNameInRow, name -> {
+            TableData data = tableMap.get(name.toLowerCase());
+            return (data == null || data.rows() == null) ? 0 : data.rows().size();
+        }, true);
+    }
+
+    /**
+     * Expands the blocks of a table: a block is a run of rows with the same binding (see {@link #detectBlocks}) and
+     * becomes {@code max(records, 1)} copies of its rows.
+     *
+     * @param binding        the binding of a row (a data table, or a relation), or null for a row outside any block
+     * @param recordCount    how many records the binding has
+     * @param blankWhenEmpty whether a block with no records has its tokens blanked (top-level blocks); a child block
+     *                       keeps its tokens and resolves them to empty, so parent fields in its row still show
+     */
+    private List<RenderedBlock> expandBlocks(XWPFTable table, Function<XWPFTableRow, String> binding,
+            ToIntFunction<String> recordCount, boolean blankWhenEmpty) {
+        List<int[]> blocks = detectBlocks(table, binding); // {startRow, endRow}, 0-based inclusive
         blocks.sort((a, b) -> Integer.compare(a[0], b[0]));
 
         // Processed top-down: rows inserted for one block push every later
@@ -226,17 +262,18 @@ public class WordFileTemplateRenderer {
         for (int[] block : blocks) {
             int startRow = block[0] + shift;
             int endRow = block[1] + shift;
-            String tableName = soleDataTableNameInRow(table.getRow(startRow));
-            if (tableName == null) {
+            String bound = binding.apply(table.getRow(startRow));
+            if (bound == null) {
                 continue;
             }
 
-            TableData data = tableMap.get(tableName.toLowerCase());
-            int rowCount = (data == null || data.rows() == null) ? 0 : data.rows().size();
+            int rowCount = recordCount.applyAsInt(bound);
             int height = endRow - startRow + 1;
 
             if (rowCount == 0) {
-                blankBlockCells(table, startRow, endRow);
+                if (blankWhenEmpty) {
+                    blankBlockCells(table, startRow, endRow);
+                }
             } else {
                 // the template rows already represent the first data record
                 for (int copy = 1; copy < rowCount; copy++) {
@@ -249,32 +286,80 @@ public class WordFileTemplateRenderer {
             }
 
             int records = Math.max(rowCount, 1);
-            rendered.add(new RenderedBlock(startRow, startRow + records * height - 1, height));
+            rendered.add(new RenderedBlock(startRow, startRow + records * height - 1, height, bound));
             shift += (records - 1) * height;
         }
         return rendered;
     }
 
-    /** A repeating block after expansion: final row range plus the template block height. */
-    private record RenderedBlock(int startRow, int endRow, int height) {
+    /**
+     * A repeating block after expansion: final row range, the template block height and what it is bound to (the data
+     * table of a top-level block, the relation of a child block).
+     */
+    private record RenderedBlock(int startRow, int endRow, int height, String binding) {
+        boolean grew() {
+            return endRow - startRow + 1 > height;
+        }
+    }
+
+    /** Where a child block lives: the top-level table, the row, the cell in that row and the nested table in that cell. */
+    private record NestedKey(int table, int row, int cell, int nested) {
     }
 
     /**
-     * A "block" is a maximal run of contiguous rows whose cells reference
-     * exactly one non-"document" table — mirrors ExcelTemplateAnalyzer's
-     * grouping, simplified to a single linear pass since a Word table
-     * normally holds at most one repeating section.
+     * Expands the child blocks of every parent block record. For the parent record a row holds, each table nested in
+     * one of its cells is scanned for rows that name a relation of the parent's table; such a block becomes one row per
+     * child of THAT parent ({@code max(children, 1)}). A child block outside a parent block is never expanded.
+     *
+     * @return true when rows were cloned (the caller must then reopen the document)
+     */
+    private boolean expandChildBlocks(XWPFDocument doc, List<List<RenderedBlock>> blocksByTable,
+            Map<String, TableData> tableMap, Map<NestedKey, List<RenderedBlock>> childBlocks) {
+        boolean cloned = false;
+        List<XWPFTable> tables = doc.getTables();
+        for (int t = 0; t < tables.size(); t++) {
+            XWPFTable table = tables.get(t);
+            for (RenderedBlock parentBlock : blocksByTable.get(t)) {
+                TableData parentData = tableMap.get(parentBlock.binding().toLowerCase());
+                for (int r = parentBlock.startRow(); r <= parentBlock.endRow(); r++) {
+                    int parentIndex = (r - parentBlock.startRow()) / parentBlock.height();
+                    Map<String, Object> parentRow = parentData != null && parentData.rows() != null
+                            && parentIndex < parentData.rows().size() ? parentData.rows().get(parentIndex) : null;
+                    List<XWPFTableCell> cells = table.getRow(r).getTableCells();
+                    for (int c = 0; c < cells.size(); c++) {
+                        List<XWPFTable> nestedTables = cells.get(c).getTables();
+                        for (int n = 0; n < nestedTables.size(); n++) {
+                            List<RenderedBlock> blocks = expandBlocks(nestedTables.get(n),
+                                    row -> soleRelationInRow(row, parentBlock.binding()),
+                                    relation -> ChildRows.of(parentRow, relation).size(), false);
+                            if (!blocks.isEmpty()) {
+                                childBlocks.put(new NestedKey(t, r, c, n), blocks);
+                                cloned |= blocks.stream().anyMatch(RenderedBlock::grew);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return cloned;
+    }
+
+    /**
+     * A "block" is a maximal run of contiguous rows with the same binding — for a top-level table, the single
+     * non-"document" table the rows reference; for a nested table, the single relation they name. Mirrors
+     * ExcelTemplateAnalyzer's grouping, simplified to a single linear pass.
      * @param table The Word table to analyze.
+     * @param binding The binding of a row, or null when it has none (or an ambiguous one).
      * @return A list of int[] pairs representing the start and end row indices of each block.
      */
-    private List<int[]> detectBlocks(XWPFTable table) {
+    private List<int[]> detectBlocks(XWPFTable table, Function<XWPFTableRow, String> binding) {
         List<int[]> blocks = new ArrayList<>();
         List<XWPFTableRow> rows = table.getRows();
         int blockStart = -1;
         String currentTableName = null;
 
         for (int r = 0; r < rows.size(); r++) {
-            String rowTableName = soleDataTableNameInRow(rows.get(r));
+            String rowTableName = binding.apply(rows.get(r));
             if (rowTableName != null) {
                 if (blockStart == -1) {
                     blockStart = r;
@@ -319,9 +404,14 @@ public class WordFileTemplateRenderer {
             if (text == null) {
                 continue;
             }
-            Matcher m = TOKEN_PATTERN.matcher(text);
+            Matcher m = tokenPattern.matcher(text);
             while (m.find()) {
-                if (!"document".equals(m.group(1))) {
+                if ("document".equals(m.group(1))) {
+                    continue;
+                }
+                // a relation token binds its row to the relation's root table; one that is not a registered
+                // relation of that table is plain text and binds nothing
+                if (m.group(2) == null || relationRegistry.find(m.group(1), m.group(2)).isPresent()) {
                     names.add(m.group(1));
                 }
             }
@@ -333,6 +423,31 @@ public class WordFileTemplateRenderer {
                 }
             }
         }
+    }
+
+    /**
+     * The single relation of {@code parentTable} that this nested-table row names ({@code {{orders.items.field}}}), or
+     * null when it names none or more than one. Flat tokens of the parent table do not bind (they show the parent's
+     * value in every child row); tokens of other tables or of relations of other tables bind nothing.
+     */
+    private String soleRelationInRow(XWPFTableRow row, String parentTable) {
+        Set<String> relations = new LinkedHashSet<>();
+        for (XWPFTableCell cell : row.getTableCells()) {
+            for (XWPFParagraph p : cell.getParagraphs()) {
+                String text = p.getText();
+                if (text == null) {
+                    continue;
+                }
+                Matcher m = tokenPattern.matcher(text);
+                while (m.find()) {
+                    if (m.group(2) != null && m.group(1).equalsIgnoreCase(parentTable)
+                            && relationRegistry.find(m.group(1), m.group(2)).isPresent()) {
+                        relations.add(m.group(2));
+                    }
+                }
+            }
+        }
+        return relations.size() == 1 ? relations.iterator().next() : null;
     }
 
     /**
@@ -353,7 +468,7 @@ public class WordFileTemplateRenderer {
     /** Blanks the tokens of a cell and of every table nested in it. */
     private void blankCell(XWPFTableCell cell) {
         for (XWPFParagraph p : cell.getParagraphs()) {
-            WordRunTextUtil.replaceAllTokens(p, TOKEN_PATTERN, matcher -> "");
+            WordRunTextUtil.replaceAllTokens(p, tokenPattern, matcher -> "");
         }
         for (XWPFTable nested : cell.getTables()) {
             for (XWPFTableRow nestedRow : nested.getRows()) {
@@ -455,21 +570,29 @@ public class WordFileTemplateRenderer {
 
     /**
      * Fills the content of the given Word table with data from the document context.
+     * @param tableIndex The index of the table among the document's top-level tables.
      * @param table The Word table to fill.
      * @param context The document context containing the data to fill the template with.
-     * @param tableMap A map of table names to their corresponding TableData.
-     * @throws IllegalArgumentException If any of the parameters are null or invalid.
+     * @param resolver Resolves a token against the context for a parent/child row scope.
+     * @param blocks The final coordinates of the table's repeating blocks.
+     * @param childBlocks The final coordinates of the child blocks of its nested tables.
      */
-    private void fillTable(XWPFTable table, DocumentContext context, Map<String, TableData> tableMap,
-            List<RenderedBlock> blocks, Set<XWPFParagraph> filled) {
+    private void fillTable(int tableIndex, XWPFTable table, DocumentContext context, TokenResolver resolver,
+            List<RenderedBlock> blocks, Map<NestedKey, List<RenderedBlock>> childBlocks, Set<XWPFParagraph> filled) {
         List<XWPFTableRow> rows = table.getRows();
 
         for (RenderedBlock block : blocks) {
             for (int r = block.startRow(); r <= block.endRow(); r++) {
                 // every record occupies `height` consecutive physical rows
                 int dataRowIndex = (r - block.startRow()) / block.height();
-                for (XWPFTableCell cell : rows.get(r).getTableCells()) {
-                    fillCell(cell, context, tableMap, dataRowIndex, filled);
+                final int rowIndex = r;
+                List<XWPFTableCell> cells = rows.get(r).getTableCells();
+                for (int c = 0; c < cells.size(); c++) {
+                    final int cellIndex = c;
+                    fillBlockCell(cells.get(c), context, resolver, dataRowIndex,
+                            nested -> childBlocks.getOrDefault(new NestedKey(tableIndex, rowIndex, cellIndex, nested),
+                                    List.of()),
+                            filled);
                 }
             }
         }
@@ -488,24 +611,54 @@ public class WordFileTemplateRenderer {
             }
             for (XWPFTableCell cell : rows.get(r).getTableCells()) {
                 for (XWPFParagraph p : cell.getParagraphs()) {
-                    fillParagraph(p, context, tableMap, null);
+                    fillParagraph(p, context, resolver, Scope.DOCUMENT);
                     filled.add(p);
                 }
             }
         }
     }
 
-    /** Fills a block row's cell, and every table nested in it, for the record the row holds. */
-    private void fillCell(XWPFTableCell cell, DocumentContext context, Map<String, TableData> tableMap,
-            int dataRowIndex, Set<XWPFParagraph> filled) {
+    /**
+     * Fills a block row's cell for the parent record the row holds: its paragraphs, and every table nested in it. A
+     * nested table's child-block rows are filled for their own child of that parent; its other rows show the parent.
+     *
+     * @param childBlocksOf the child blocks of the n-th nested table of this cell
+     */
+    private void fillBlockCell(XWPFTableCell cell, DocumentContext context, TokenResolver resolver, int parentIndex,
+            java.util.function.IntFunction<List<RenderedBlock>> childBlocksOf, Set<XWPFParagraph> filled) {
         for (XWPFParagraph p : cell.getParagraphs()) {
-            fillParagraph(p, context, tableMap, dataRowIndex);
+            fillParagraph(p, context, resolver, Scope.parent(parentIndex));
+            filled.add(p);
+        }
+        List<XWPFTable> nestedTables = cell.getTables();
+        for (int n = 0; n < nestedTables.size(); n++) {
+            List<RenderedBlock> blocks = childBlocksOf.apply(n);
+            List<XWPFTableRow> nestedRows = nestedTables.get(n).getRows();
+            for (int nr = 0; nr < nestedRows.size(); nr++) {
+                Scope scope = Scope.parent(parentIndex);
+                for (RenderedBlock block : blocks) {
+                    if (nr >= block.startRow() && nr <= block.endRow()) {
+                        scope = Scope.child(parentIndex, (nr - block.startRow()) / block.height());
+                    }
+                }
+                for (XWPFTableCell nestedCell : nestedRows.get(nr).getTableCells()) {
+                    fillCellContents(nestedCell, context, resolver, scope, filled);
+                }
+            }
+        }
+    }
+
+    /** Fills a cell and every table nested in it with one scope (no blocks below this level). */
+    private void fillCellContents(XWPFTableCell cell, DocumentContext context, TokenResolver resolver, Scope scope,
+            Set<XWPFParagraph> filled) {
+        for (XWPFParagraph p : cell.getParagraphs()) {
+            fillParagraph(p, context, resolver, scope);
             filled.add(p);
         }
         for (XWPFTable nested : cell.getTables()) {
             for (XWPFTableRow nestedRow : nested.getRows()) {
                 for (XWPFTableCell nestedCell : nestedRow.getTableCells()) {
-                    fillCell(nestedCell, context, tableMap, dataRowIndex, filled);
+                    fillCellContents(nestedCell, context, resolver, scope, filled);
                 }
             }
         }
@@ -513,31 +666,34 @@ public class WordFileTemplateRenderer {
 
     /**
      * Fills the content of the given Word paragraph with data from the document context.
+     * <p>
+     * A flat token resolves exactly as before. A relation token that is not a registered relation of its table, or is
+     * written for the {@code document} namespace, is left as it is.
      * @param paragraph The Word paragraph to fill.
      * @param context The document context containing the data to fill the template with.
-     * @param tableMap A map of table names to their corresponding TableData.
-     * @param dataRowIndex The index of the data row to use for filling, or null if not applicable.
-     * @throws IllegalArgumentException If any of the parameters are null or invalid.
+     * @param resolver Resolves a token for the parent/child row {@code scope}.
+     * @param scope The row being rendered; {@link Scope#DOCUMENT} outside any block (row 0 semantics).
      */
-    private void fillParagraph(XWPFParagraph paragraph, DocumentContext context,
-            Map<String, TableData> tableMap, Integer dataRowIndex) {
+    private void fillParagraph(XWPFParagraph paragraph, DocumentContext context, TokenResolver resolver,
+            Scope scope) {
         String text = paragraph.getText();
         if (text == null || !text.contains("{{")) {
             return;
         }
 
-        WordRunTextUtil.replaceAllTokens(paragraph, TOKEN_PATTERN, matcher -> {
-            String tableName = matcher.group(1);
-            String fieldName = matcher.group(2);
-            if ("document".equals(tableName)) {
-                return resolveDocumentField(fieldName, context);
+        WordRunTextUtil.replaceAllTokens(paragraph, tokenPattern, matcher -> {
+            String root = matcher.group(1);
+            String relation = matcher.group(2);
+            String field = matcher.group(3);
+            if ("document".equals(root)) {
+                return relation == null ? resolveDocumentField(field, context) : matcher.group();
             }
-            TableData data = tableMap.get(tableName.toLowerCase());
-            if (data == null || data.rows() == null || data.rows().isEmpty()) {
-                return "";
+            String reference = relation == null ? root + "." + field : root + "." + relation + "." + field;
+            TokenReference parsed = TokenReference.parse(reference).orElse(null);
+            if (parsed == null || !resolver.supports(parsed)) {
+                return matcher.group();
             }
-            int idx = (dataRowIndex == null) ? 0 : Math.min(dataRowIndex, data.rows().size() - 1);
-            Object value = data.rows().get(idx).get(fieldName);
+            Object value = resolver.value(parsed, scope);
             return value == null ? "" : String.valueOf(value);
         });
     }
