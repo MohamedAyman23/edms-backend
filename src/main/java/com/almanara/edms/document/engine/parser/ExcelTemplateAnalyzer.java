@@ -16,7 +16,12 @@ import org.apache.poi.ss.util.CellReference;
 import org.springframework.stereotype.Service;
 
 import com.almanara.edms.document.engine.dto.AnalyzedTemplate;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
+import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
+import com.almanara.edms.document.engine.renderer.ExcelTokenGrammar;
 import com.almanara.edms.document.engine.service.DataFetcherService;
+import com.almanara.edms.document.engine.service.ExcelTemplateMetadataService;
+import com.almanara.edms.document.engine.token.TokenReference;
 import com.almanara.edms.document.template.dto.DetectedText;
 import com.almanara.edms.document.template.dto.TemplateBlockInfo;
 import com.almanara.edms.document.template.dto.TemplateTokenIssue;
@@ -36,7 +41,16 @@ public class ExcelTemplateAnalyzer {
             "number", "typeCode", "typeName", "version");
 
     private final DataFetcherService dataFetcherService;
+    private final ExcelTemplateMetadataService metadataService;
     private final DataFormatter dataFormatter = new DataFormatter();
+
+    /** The relations a token may name ({@code orders.items}); the allowlist of the data layer. */
+    private RelationRegistry relationRegistry = RelationRegistry.standard();
+
+    /** Replaces the relation allowlist (tests). */
+    void useRelationRegistry(RelationRegistry registry) {
+        this.relationRegistry = registry;
+    }
 
     /**
      * Analyzes an Excel workbook for template tokens.
@@ -63,6 +77,11 @@ public class ExcelTemplateAnalyzer {
                         valid,
                         valid ? null : "Unknown document field '" + token.fieldName() +
                                 "'. Valid fields: " + DOCUMENT_FIELDS));
+                continue;
+            }
+
+            if (token.fieldName().contains(".")) {
+                issues.add(relationIssue(token));
                 continue;
             }
 
@@ -100,6 +119,12 @@ public class ExcelTemplateAnalyzer {
             }
         }
 
+        // Master/detail layout: the renderer's own rules, so validation, preview and generation agree.
+        for (ExcelTemplateRenderer.LayoutIssue layoutIssue : layoutIssues(workbook)) {
+            issues.add(new TemplateTokenIssue(layoutIssue.sheet(), layoutIssue.location(), layoutIssue.token(), null,
+                    null, false, layoutIssue.message()));
+        }
+
         boolean valid = issues.stream().allMatch(issue -> issue.valid());
 
         // If no tokens found and there should be some, mark as invalid
@@ -125,7 +150,48 @@ public class ExcelTemplateAnalyzer {
     }
 
     /**
-     * Scans the workbook for template tokens.
+     * Validates a token naming a relation path ({@code fieldName} = {@code items.productName}): the table must be
+     * registered, the path a chain of registered relations from it, and the field a field of the related table. Whether
+     * the renderer supports the path (one level for now) is a layout matter, reported with the layout issues.
+     */
+    private TemplateTokenIssue relationIssue(TemplateCellToken token) {
+        String message = null;
+        if (!dataFetcherService.isTableRegistered(token.tableName())) {
+            message = "Table '" + token.tableName() + "' is not registered.";
+        } else {
+            TokenReference reference = TokenReference.parse(token.tableName() + "." + token.fieldName()).orElseThrow();
+            if (relationRegistry.resolvePath(reference.root(), reference.relationPath()).isEmpty()) {
+                message = reference.relationPath().size() > RelationRegistry.MAX_DEPTH
+                        ? "Relation path '" + String.join(".", reference.relationPath()) + "' on " + token.tableName()
+                                + " is deeper than the supported " + RelationRegistry.MAX_DEPTH + " levels."
+                        : "Unknown relation path '" + String.join(".", reference.relationPath()) + "' on "
+                                + token.tableName() + ".";
+            } else {
+                try {
+                    dataFetcherService.validateFieldNames(token.tableName(), List.of(token.fieldName()));
+                } catch (IllegalArgumentException e) {
+                    message = e.getMessage();
+                }
+            }
+        }
+        return new TemplateTokenIssue(token.sheetName(), cellRef(token), token.rawToken(), token.tableName(),
+                token.fieldName(), message == null, message);
+    }
+
+    /** The renderer's master/detail layout problems of the workbook; a metadata sheet it cannot read is one too. */
+    private List<ExcelTemplateRenderer.LayoutIssue> layoutIssues(Workbook workbook) {
+        try {
+            return ExcelTemplateRenderer.layoutIssues(workbook, metadataService.readMetadata(workbook).blocks(),
+                    relationRegistry);
+        } catch (IllegalStateException e) {
+            return List.of(new ExcelTemplateRenderer.LayoutIssue("GENERAL", "Metadata", null, e.getMessage()));
+        }
+    }
+
+    /**
+     * Scans the workbook for template tokens: every {@code {{table.field}}} token, as before, and every token naming a
+     * relation path ({@code {{orders.items.productName}}}, also in {@code sum:}, {@code collection:} and formula
+     * {@code @} references), whose field name is then the path below the table ({@code items.productName}).
      * @param workbook The Excel workbook to scan.
      * @return A list of template cell tokens found in the workbook.
      */
@@ -137,22 +203,52 @@ public class ExcelTemplateAnalyzer {
                     if (cell.getCellType() != CellType.STRING) continue;
                     String value = cell.getStringCellValue();
                     if (value == null || value.isBlank() || !value.contains("{{")) continue;
-                    Matcher matcher = TOKEN_PATTERN.matcher(value);
+                    String expression = ExcelTokenGrammar.formulaExpression(value);
+                    if (expression != null) {
+                        for (String reference : ExcelTokenGrammar.formulaReferences(expression)) {
+                            addRelationToken(tokens, sheet, row, cell, "@" + reference, reference, false);
+                        }
+                        continue;
+                    }
+                    Matcher matcher = ExcelTokenGrammar.SCALAR.matcher(value);
                     while (matcher.find()) {
                         boolean sole = matcher.group().equals(value.trim());
-                        tokens.add(new TemplateCellToken(
-                                sheet.getSheetName(),
-                                row.getRowNum(),
-                                cell.getColumnIndex(),
-                                matcher.group(),
-                                matcher.group(1),
-                                matcher.group(2),
-                                sole));
+                        int dot = matcher.group(1).indexOf('.');
+                        if (matcher.group(1).indexOf('.', dot + 1) < 0) {
+                            tokens.add(new TemplateCellToken(
+                                    sheet.getSheetName(),
+                                    row.getRowNum(),
+                                    cell.getColumnIndex(),
+                                    matcher.group(),
+                                    matcher.group(1).substring(0, dot),
+                                    matcher.group(1).substring(dot + 1),
+                                    sole));
+                        } else {
+                            addRelationToken(tokens, sheet, row, cell, matcher.group(), matcher.group(1), sole);
+                        }
+                    }
+                    for (Pattern aggregate : List.of(ExcelTokenGrammar.SUM, ExcelTokenGrammar.COLLECTION)) {
+                        Matcher m = aggregate.matcher(value);
+                        while (m.find()) {
+                            addRelationToken(tokens, sheet, row, cell, m.group(), m.group(1),
+                                    m.group().equals(value.trim()));
+                        }
                     }
                 }
             }
         }
         return tokens;
+    }
+
+    /** Adds a token whose reference names a relation path (a flat {@code sum:}/formula reference is not listed). */
+    private static void addRelationToken(List<TemplateCellToken> tokens, Sheet sheet, Row row, Cell cell, String raw,
+            String reference, boolean sole) {
+        int dot = reference.indexOf('.');
+        if (reference.indexOf('.', dot + 1) < 0) {
+            return;
+        }
+        tokens.add(new TemplateCellToken(sheet.getSheetName(), row.getRowNum(), cell.getColumnIndex(), raw,
+                reference.substring(0, dot), reference.substring(dot + 1), sole));
     }
 
     /**
