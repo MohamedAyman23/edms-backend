@@ -4,33 +4,53 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.springframework.amqp.AmqpException;
+import org.springframework.amqp.core.ReturnedMessage;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.almanara.edms.common.config.RabbitMQConfig;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.outbox.entity.OutboxMessage;
 import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
+import com.almanara.edms.document.generated.GeneratedDocumentService;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class OutboxMessagePublisher {
 
-    private static final int MAX_OUTBOX_ATTEMPTS = 5;
+    static final int MAX_OUTBOX_ATTEMPTS = 5;
+
+    static final String DOCUMENT_GENERATION = "DOCUMENT_GENERATION";
 
     private final OutboxRepository outboxRepository;
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper jsonMapper;
+    private final GeneratedDocumentService generatedDocumentService;
+    private final long confirmTimeoutMs;
+
+    public OutboxMessagePublisher(OutboxRepository outboxRepository, RabbitTemplate rabbitTemplate,
+            ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
+            @Value("${app.outbox.confirm-timeout-ms:5000}") long confirmTimeoutMs) {
+        this.outboxRepository = outboxRepository;
+        this.rabbitTemplate = rabbitTemplate;
+        this.jsonMapper = jsonMapper;
+        this.generatedDocumentService = generatedDocumentService;
+        this.confirmTimeoutMs = confirmTimeoutMs;
+    }
 
         @Transactional
     public void saveOutboxMessage(UUID aggregateId, String type, DocumentGenerationMessage payload) {
@@ -80,11 +100,13 @@ public class OutboxMessagePublisher {
         log.info("Found {} pending outbox messages to publish", pending.size());
 
         for (OutboxMessage message : pending) {
+            String failure;
             try {
                 DocumentGenerationMessage payload = jsonMapper.readValue(
                         message.getPayload(), DocumentGenerationMessage.class);
 
                 // Use constants from RabbitMQConfig
+                CorrelationData correlation = new CorrelationData(message.getId().toString());
                 rabbitTemplate.convertAndSend(
                         RabbitMQConfig.DOC_EXCHANGE,
                         RabbitMQConfig.DOC_ROUTING_KEY,
@@ -92,26 +114,94 @@ public class OutboxMessagePublisher {
                         rabbitMessage -> {
                             rabbitMessage.getMessageProperties().setCorrelationId(UUID.randomUUID().toString());
                             return rabbitMessage;
-                        }
+                        },
+                        correlation
                 );
+                failure = deliveryFailure(correlation);
+            } catch (JacksonException | AmqpException e) {
+                failure = e.getMessage();
+            }
 
+            if (failure == null) {
                 outboxRepository.markAsSent(message.getId(), Instant.now());
                 log.info("Outbox message {} published successfully", message.getId());
-
-            } catch (JacksonException | AmqpException e) {
-                log.error("Failed to publish outbox message {}: {}", message.getId(), e.getMessage());
-                outboxRepository.markAsFailed(message.getId(), e.getMessage());
+            } else {
+                log.error("Failed to publish outbox message {}: {}", message.getId(), failure);
+                outboxRepository.markAsFailed(message.getId(), failure);
             }
         }
     }
 
+    /**
+     * Waits for the broker's confirmation of one publish. Null when the broker acknowledged the message and routed
+     * it to a queue; otherwise why it cannot count as sent (a nack, a return as unroutable, no confirmation in time).
+     */
+    private String deliveryFailure(CorrelationData correlation) {
+        CorrelationData.Confirm confirm;
+        try {
+            confirm = correlation.getFuture().get(confirmTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            return "No broker confirmation within " + confirmTimeoutMs + " ms";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "Interrupted while waiting for the broker confirmation";
+        } catch (ExecutionException e) {
+            return "Broker confirmation failed: " + e.getCause().getMessage();
+        }
+        if (!confirm.ack()) {
+            return "Broker rejected the message: " + confirm.reason();
+        }
+        ReturnedMessage returned = correlation.getReturned();
+        if (returned != null) {
+            return "Broker could not route the message: " + returned.getReplyCode() + " " + returned.getReplyText();
+        }
+        return null;
+    }
+
+    /**
+     * Fails the documents of generation messages that used up their publish attempts, then gives the remaining FAILED
+     * messages another try. Not one transaction: each step commits on its own, so one document that cannot be marked
+     * does not undo the others or the reset.
+     */
     @Scheduled(fixedDelay = 600000) // 10 minutes
-    @Transactional
     public void retryFailedMessages() {
+        failExhaustedGenerations();
         Instant cutoff = Instant.now().minus(1, ChronoUnit.HOURS);
         int reset = outboxRepository.resetFailedToPending(MAX_OUTBOX_ATTEMPTS, cutoff);
         if (reset > 0) {
             log.info("Reset {} FAILED outbox messages back to PENDING for retry", reset);
+        }
+    }
+
+    /**
+     * A generation message that could not be delivered after {@link #MAX_OUTBOX_ATTEMPTS} publishes leaves its document
+     * PROCESSING with nothing to generate it: the document becomes FAILED (and can be requeued), but only when this is
+     * its latest generation message, so a newer requeue is never failed by an old message. The message then moves past
+     * the ceiling, so it is handled once and never reset. A document that cannot be marked now is tried again on the
+     * next run.
+     */
+    void failExhaustedGenerations() {
+        for (OutboxMessage row : outboxRepository.findByStatusAndTypeAndAttempts(OutboxMessage.Status.FAILED,
+                DOCUMENT_GENERATION, MAX_OUTBOX_ATTEMPTS)) {
+            try {
+                List<OutboxMessage> rows = outboxRepository.findByAggregateIdAndType(row.getAggregateId(),
+                        DOCUMENT_GENERATION);
+                if (!rows.isEmpty() && rows.get(0).getId().equals(row.getId())) {
+                    boolean failed = generatedDocumentService.markGenerationFailed(row.getAggregateId(),
+                            "Generation message could not be delivered: " + row.getLastError());
+                    if (failed) {
+                        log.error("Document {} marked FAILED: its generation message could not be delivered ({})",
+                                row.getAggregateId(), row.getLastError());
+                    }
+                }
+            } catch (ResourceNotFoundException e) {
+                log.warn("Undeliverable generation message {} belongs to a missing document {}", row.getId(),
+                        row.getAggregateId());
+            } catch (RuntimeException e) {
+                log.error("Could not fail the document of undeliverable message {}: {}", row.getId(), e.getMessage());
+                continue; // stays at the ceiling: tried again on the next run
+            }
+            outboxRepository.markAsFailed(row.getId(), row.getLastError());
         }
     }
 

@@ -36,6 +36,9 @@ public interface OutboxRepository extends JpaRepository<OutboxMessage, UUID> {
             """, nativeQuery = true)
     List<OutboxMessage> findAndLockPendingMessages(@Param("cutoff") Instant cutoff);
 
+    /** Messages of one type in one status after exactly {@code attempts} attempts (e.g. those that just used the last). */
+    List<OutboxMessage> findByStatusAndTypeAndAttempts(OutboxMessage.Status status, String type, int attempts);
+
     @Query("SELECT o FROM OutboxMessage o WHERE o.aggregateId = :aggregateId AND o.type = :type ORDER BY o.createdAt DESC")
     List<OutboxMessage> findByAggregateIdAndType(@Param("aggregateId") UUID aggregateId, @Param("type") String type);
 

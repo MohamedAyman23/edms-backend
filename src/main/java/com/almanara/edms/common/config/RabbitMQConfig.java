@@ -124,6 +124,9 @@ public class RabbitMQConfig {
     public RabbitTemplate rabbitTemplate(ConnectionFactory connectionFactory, MessageConverter messageConverter) {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(messageConverter);
+        // An unroutable message comes back as a return instead of being dropped; the outbox attaches it to the
+        // publish's CorrelationData and never counts it as sent.
+        template.setMandatory(true);
         return template;
     }
 
