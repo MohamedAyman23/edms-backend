@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import com.almanara.edms.common.config.RabbitMQConfig;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
+import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
 import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
@@ -86,6 +87,10 @@ public class DocumentGenerationConsumer {
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
             generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
             throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
+        } catch (GenerationSupersededException e) {
+            // Cancelled or deleted while rendering: the document stays as the user left it, nothing to retry.
+            log.warn("Generation for {} discarded: {}", docId, e.getMessage());
+            return;
         }
         log.info("Generation SUCCEEDED for: {}", docId);
     }

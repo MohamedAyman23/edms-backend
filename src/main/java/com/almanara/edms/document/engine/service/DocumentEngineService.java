@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
+import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
 import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
@@ -191,8 +193,23 @@ public class DocumentEngineService {
                 FileUploadResponse uploadResponse = fileStorageService.uploadFileWithKey(
                                 fileContent, customKey, mimeType);
 
-                GeneratedDocumentResponse response = transactionService.persistGeneratedFile(
-                                documentId, uploadResponse, mimeType);
+                GeneratedDocumentResponse response;
+                try {
+                        response = transactionService.persistGeneratedFile(documentId, uploadResponse, mimeType);
+                } catch (GenerationSupersededException e) {
+                        // The document moved on while rendering: its file stays, the object just uploaded goes.
+                        discardUploadIfSuperseded(documentId, uploadResponse.storageKey());
+                        throw e;
+                } catch (OptimisticLockingFailureException e) {
+                        // A concurrent change (a cancel, a delete, a duplicate delivery completing first) won the
+                        // write. When it took the document out of generation, end like any superseded generation;
+                        // otherwise keep the conflict so the retry runs as before.
+                        if (!discardUploadIfSuperseded(documentId, uploadResponse.storageKey())) {
+                                throw e;
+                        }
+                        throw new GenerationSupersededException("Document " + documentId
+                                        + " changed while its file was persisted; the generated file is discarded.");
+                }
 
                 // Only now, with the new file stored and persisted, is the replaced object safe to remove.
                 deleteReplacedFile(previousStorageKey, uploadResponse.storageKey(), documentId);
@@ -200,6 +217,29 @@ public class DocumentEngineService {
                 log.info("Document generated successfully: {} (version: {}) -> stored as {}",
                                 response.documentNumber(), response.documentVersion(), customKey);
                 return response;
+        }
+
+        /**
+         * When the document no longer awaits this generation, deletes the object this attempt uploaded unless the
+         * document now points at it (a duplicate delivery may have completed it under the same key). Compared with the
+         * document as it is now, never as it was before rendering. Best-effort: a failed read or delete is logged.
+         *
+         * @return true when the document is no longer generating; false when it still is or could not be read
+         */
+        private boolean discardUploadIfSuperseded(UUID documentId, String uploadedKey) {
+                DocumentGenerationTransactionService.CurrentDocument current;
+                try {
+                        current = transactionService.currentDocument(documentId);
+                } catch (RuntimeException e) {
+                        log.warn("Could not re-read document {} after its generation was rejected: {}", documentId,
+                                        e.getMessage());
+                        return false;
+                }
+                if (current.generating()) {
+                        return false;
+                }
+                deleteReplacedFile(uploadedKey, current.storageKey(), documentId);
+                return true;
         }
 
         /**

@@ -16,6 +16,7 @@ import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
 import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.exception.DocumentNotFoundException;
+import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.generated.GeneratedDocumentMapper;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
@@ -113,6 +114,20 @@ public class DocumentGenerationTransactionService {
                 return new RenderedDocument(documentId, document.getDocumentType().getCode(), context);
         }
 
+        /** A document as it is now: whether it still awaits its generation, and the file it currently points at. */
+        public record CurrentDocument(boolean generating, String storageKey) {
+        }
+
+        /** Reads the document afresh (deleted ones included), e.g. after its persist lost to a concurrent change. */
+        @Transactional(readOnly = true)
+        public CurrentDocument currentDocument(UUID documentId) {
+                GeneratedDocument document = generatedDocumentRepository.findById(documentId)
+                                .orElseThrow(() -> new DocumentNotFoundException(documentId));
+                return new CurrentDocument(document.isActive()
+                                && document.getStatus() == GeneratedDocument.DocumentStatus.PROCESSING,
+                                document.getStorageKey());
+        }
+
         /**
          * Persists the generated file information in the database and,
          * if the document is financial (invoice, payslip, etc.), creates
@@ -123,12 +138,23 @@ public class DocumentGenerationTransactionService {
          * back the generation that already succeeded. If it fails, the
          * document is still marked COMPLETED with its file, and the
          * admin can trigger a re-record manually.
+         *
+         * Only an active PROCESSING document is completed. One cancelled, deleted or otherwise moved on while it
+         * rendered is left untouched, without a financial record; a change committed while this runs is caught by the
+         * optimistic lock.
+         *
+         * @throws GenerationSupersededException when the document is no longer an active PROCESSING document
          */
         @Transactional
         public GeneratedDocumentResponse persistGeneratedFile(UUID documentId, FileUploadResponse upload,
                         String mimeType) {
                 GeneratedDocument document = generatedDocumentRepository.findById(documentId)
                                 .orElseThrow(() -> new DocumentNotFoundException(documentId));
+                if (!document.isActive() || document.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
+                        throw new GenerationSupersededException("Document " + documentId + " is no longer generating ("
+                                        + (document.isActive() ? document.getStatus() : "deleted")
+                                        + "); the generated file is discarded.");
+                }
 
                 document.setFileName(upload.fileName());
                 document.setStorageKey(upload.storageKey());
@@ -137,8 +163,10 @@ public class DocumentGenerationTransactionService {
                 document.bumpMinorVersion();
                 document.setStatus(GeneratedDocument.DocumentStatus.COMPLETED);
 
+                // Flushed now so a concurrent change (a cancel) fails the optimistic lock here, before the financial
+                // record below commits in its own transaction.
                 GeneratedDocumentResponse response = generatedDocumentMapper
-                                .toResponse(generatedDocumentRepository.save(document));
+                                .toResponse(generatedDocumentRepository.saveAndFlush(document));
 
                 // Financial recording is best-effort: it runs in its own transaction (REQUIRES_NEW)
                 // so a failure there cannot roll back the generation that already succeeded.
