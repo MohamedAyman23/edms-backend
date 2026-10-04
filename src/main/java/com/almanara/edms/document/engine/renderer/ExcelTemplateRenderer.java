@@ -44,6 +44,7 @@ import org.springframework.stereotype.Service;
 
 import com.almanara.edms.document.engine.dto.DocumentContext;
 import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.service.ExcelTemplateMetadataService;
 import com.almanara.edms.document.engine.service.ExcelWorkbookService;
 import com.almanara.edms.file.dto.FileDownloadResponse;
@@ -105,7 +106,15 @@ public class ExcelTemplateRenderer {
 
     public byte[] renderBytes(byte[] templateBytes, DocumentContext context) {
         validateArguments(templateBytes, context);
+        try {
+            return renderWorkbook(templateBytes, context);
+        } catch (StackOverflowError | OutOfMemoryError e) {
+            // A template that is too deeply nested or too large for this JVM fails the same way every time.
+            throw new TemplateResourceLimitException("Excel template is too large or too complex to render.", e);
+        }
+    }
 
+    private byte[] renderWorkbook(byte[] templateBytes, DocumentContext context) {
         try (Workbook workbook = workbookService.open(templateBytes);
                 ByteArrayOutputStream out = new ByteArrayOutputStream(
                         Math.max(templateBytes.length, 8192))) {
@@ -114,6 +123,9 @@ public class ExcelTemplateRenderer {
             if (workbook instanceof XSSFWorkbook xssf) {
                 ExcelMacroStripper.strip(xssf);
             }
+
+            // Before anything parses, evaluates or row-shifts a formula: over-long/deep formulas are rejected here.
+            PoiResourceLimits.requireWorkbookFormulasWithinLimits(workbook);
 
             ExcelTemplateMetadataService.ExcelTemplateMetadata metadata = metadataService.readMetadata(workbook);
             Map<String, TableData> tables = buildTableIndex(context);
@@ -169,6 +181,9 @@ public class ExcelTemplateRenderer {
             return result;
 
         } catch (IOException e) {
+            if (PoiResourceLimits.isLimitViolation(e)) {
+                throw new TemplateResourceLimitException("Excel template exceeds the allowed size limits.", e);
+            }
             throw new IllegalStateException("Failed to render Excel template.", e);
         }
     }
@@ -851,6 +866,7 @@ public class ExcelTemplateRenderer {
                     ref.appendTail(formula);
 
                     String resolved = formula.toString();
+                    PoiResourceLimits.requireFormulaWithinLimits(resolved, sheetName + "!" + cell.getAddress());
                     if (parsingWorkbook != null) {
                         try {
                             FormulaParser.parse(resolved, parsingWorkbook, FormulaType.CELL,

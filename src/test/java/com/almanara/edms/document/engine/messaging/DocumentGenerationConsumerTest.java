@@ -128,6 +128,21 @@ class DocumentGenerationConsumerTest {
         verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
     }
 
+    // E8a: a template over a resource limit (unsafe ZIP, over-long/deep formula, too large to render) never succeeds
+    @Test
+    void aTemplateOverAResourceLimitFailsPermanently() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new com.almanara.edms.document.engine.exception.TemplateResourceLimitException(
+                "Formula at S!B1 is nested deeper than 64 levels."))
+                .when(engine).generateDocument(docId, "EXCEL", null, "user");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.PermanentFailureException.class)
+                .hasMessageContaining("nested deeper");
+
+        verify(documents).updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
+    }
+
     // Transient / unrelated failures keep their retry behaviour: they propagate and nothing is marked FAILED
     @Test
     void otherGenerationFailuresStillPropagateAndAreNotMarkedFailed() {

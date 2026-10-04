@@ -9,6 +9,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.document.engine.excel.ExcelWorkbookSupport;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
+import com.almanara.edms.document.engine.renderer.PoiResourceLimits;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -23,6 +25,9 @@ public class ExcelWorkbookService {
         try {
             return ExcelWorkbookSupport.open(bytes);
         } catch (IOException e) {
+            if (PoiResourceLimits.isLimitViolation(e)) {
+                throw new TemplateResourceLimitException("Excel template exceeds the allowed size limits.", e);
+            }
             throw new IllegalArgumentException("Invalid or unsupported Excel workbook.", e);
         }
     }
@@ -37,6 +42,9 @@ public class ExcelWorkbookService {
         try {
             return ExcelWorkbookSupport.open(file.getBytes());
         } catch (IOException e) {
+            if (PoiResourceLimits.isLimitViolation(e)) {
+                throw new TemplateResourceLimitException("Excel template exceeds the allowed size limits.", e);
+            }
             throw new IllegalArgumentException("Invalid or unsupported Excel workbook.", e);
         }
     }

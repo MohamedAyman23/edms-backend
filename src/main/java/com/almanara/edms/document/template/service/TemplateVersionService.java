@@ -17,8 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.document.engine.dto.AnalyzedTemplate;
 import com.almanara.edms.document.engine.dto.DocumentContext;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.parser.ExcelTemplateAnalyzer;
 import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
+import com.almanara.edms.document.engine.renderer.PoiResourceLimits;
 import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
 import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.engine.service.SampleDataFactory;
@@ -207,6 +209,9 @@ public class TemplateVersionService {
             validateExcelStructure(preview);
             return preview;
         } catch (IOException e) {
+            if (PoiResourceLimits.isLimitViolation(e)) {
+                throw new TemplateResourceLimitException("Excel template exceeds the allowed size limits.", e);
+            }
             throw new RuntimeException("Failed to build Excel preview", e);
         }
     }

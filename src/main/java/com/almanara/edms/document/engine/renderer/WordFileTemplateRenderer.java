@@ -2,6 +2,7 @@ package com.almanara.edms.document.engine.renderer;
 
 import com.almanara.edms.document.engine.dto.DocumentContext;
 import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
@@ -102,6 +103,15 @@ public class WordFileTemplateRenderer {
      * @throws IOException If there is an error reading the Word file.
      */
     public byte[] renderBytes(byte[] templateBytes, DocumentContext context) {
+        try {
+            return renderDocument(templateBytes, context);
+        } catch (StackOverflowError | OutOfMemoryError e) {
+            // A template that is too deeply nested or too large for this JVM fails the same way every time.
+            throw new TemplateResourceLimitException("Word template is too large or too complex to render.", e);
+        }
+    }
+
+    private byte[] renderDocument(byte[] templateBytes, DocumentContext context) {
         try (ByteArrayInputStream bais = new ByteArrayInputStream(templateBytes);
                 XWPFDocument doc = new XWPFDocument(bais);
                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -138,6 +148,9 @@ public class WordFileTemplateRenderer {
             doc.write(out);
             return out.toByteArray();
         } catch (IOException e) {
+            if (PoiResourceLimits.isLimitViolation(e)) {
+                throw new TemplateResourceLimitException("Word template exceeds the allowed size limits.", e);
+            }
             throw new RuntimeException("Failed to render Word template", e);
         }
     }

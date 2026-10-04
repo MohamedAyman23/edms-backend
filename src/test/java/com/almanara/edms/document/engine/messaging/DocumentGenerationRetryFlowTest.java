@@ -33,6 +33,7 @@ import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.generated.entity.GeneratedDocument.DocumentStatus;
+import com.almanara.edms.document.signature.service.InvalidSignatureImageException;
 import com.almanara.edms.file.service.FileStorageService;
 
 /**
@@ -147,6 +148,21 @@ class DocumentGenerationRetryFlowTest {
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString());
         verify(documents, never()).markGenerationFailed(any(), any());
         verify(deadLetter, never()).recover(any(), any());
+    }
+
+    @Test
+    void anInvalidStoredSignatureImageEndsFailedOnceWithoutRetryLoopOrRecoverer() {
+        doThrow(new InvalidSignatureImageException("Signature image dimensions 60000x60000 are not allowed"))
+                .when(engine).generateDocument(eq(docId), anyString(), any(), anyString());
+
+        listener.onMessage(null, amqp);
+
+        // first delivery -> FAILED + PermanentFailureException; the redelivery sees FAILED and ends without generating
+        verify(documents, times(1)).updateStatus(docId, DocumentStatus.FAILED, "system");
+        verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString());
+        verify(documents, never()).markGenerationFailed(any(), any());
+        verify(deadLetter, never()).recover(any(), any());
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
     }
 
     @Test

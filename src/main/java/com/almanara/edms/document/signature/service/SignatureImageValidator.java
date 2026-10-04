@@ -40,10 +40,10 @@ public final class SignatureImageValidator {
     public static void validate(byte[] image, String declaredMime) {
         String detected = detectMime(image);
         if (detected == null) {
-            throw new IllegalArgumentException("Signature must be a valid PNG or JPEG image.");
+            throw new InvalidSignatureImageException("Signature must be a valid PNG or JPEG image.");
         }
         if (declaredMime != null && !detected.equalsIgnoreCase(declaredMime.trim())) {
-            throw new IllegalArgumentException("Signature content does not match its declared type " + declaredMime
+            throw new InvalidSignatureImageException("Signature content does not match its declared type " + declaredMime
                     + ": the file is not a " + (PNG.equalsIgnoreCase(declaredMime.trim()) ? "PNG" : "JPEG") + ".");
         }
 
@@ -52,7 +52,7 @@ public final class SignatureImageValidator {
         int height = size[1];
         if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION
                 || (long) width * height > MAX_PIXELS) {
-            throw new IllegalArgumentException("Signature image dimensions " + width + "x" + height
+            throw new InvalidSignatureImageException("Signature image dimensions " + width + "x" + height
                     + " are not allowed (max " + MAX_DIMENSION + "x" + MAX_DIMENSION + " and " + MAX_PIXELS
                     + " pixels).");
         }
@@ -92,8 +92,8 @@ public final class SignatureImageValidator {
                 }
             }
         } catch (Exception e) {
-            throw new IllegalArgumentException("Signature image could not be read.");
+            throw new InvalidSignatureImageException("Signature image could not be read.");
         }
-        throw new IllegalArgumentException("Signature image could not be read.");
+        throw new InvalidSignatureImageException("Signature image could not be read.");
     }
 }

@@ -10,10 +10,12 @@ import com.almanara.edms.common.config.RabbitMQConfig;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.signature.service.InvalidSignatureImageException;
 import com.almanara.edms.file.service.FileStorageService;
 
 import lombok.RequiredArgsConstructor;
@@ -78,8 +80,9 @@ public class DocumentGenerationConsumer {
         // by the interceptor
         try {
             documentEngineService.generateDocument(docId, format, message.signatureId(), message.userId());
-        } catch (MissingSelectedRowsException e) {
-            // A selected row was deleted/deactivated after validation: retrying cannot help.
+        } catch (MissingSelectedRowsException | TemplateResourceLimitException | InvalidSignatureImageException e) {
+            // A selected row was deleted/deactivated after validation, the template exceeds a resource limit,
+            // or the stored signature image is unusable: retrying cannot help.
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
             generatedDocumentService.updateStatus(docId, GeneratedDocument.DocumentStatus.FAILED, "system");
             throw new PermanentFailureException("Permanent failure: " + e.getMessage(), e);
