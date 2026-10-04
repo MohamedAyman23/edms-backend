@@ -392,4 +392,66 @@ class ExcelTemplateRendererTest {
         return new DocumentContext("DOC-1", "TYPE", "Type", "PROCESSING", "V1.0", null, Map.of(),
                 List.of(tables), Map.of());
     }
+
+    // ---------- DE-05: a multi-row block's formula reference is one argument per record (Excel: at most 255) ----------
+
+    /** {{formula:SUM(@a.amount)}} below a 2-row block of {@code records} records of amount 1. */
+    private Workbook renderTwoRowBlockSum(int records) throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 0, "{{a.name}}");
+            text(sheet, 2, 1, "{{a.amount}}");
+            text(sheet, 4, 1, "{{formula:SUM(@a.amount)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 2, "a"));
+        java.util.List<java.util.Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (int k = 0; k < records; k++) {
+            rows.add(row("name", "n" + k, "amount", 1));
+        }
+        return render(template, context(new com.almanara.edms.document.engine.dto.TableData("a", rows)));
+    }
+
+    @Test
+    void aMultiRowReferenceOverTheArgumentLimitFailsPermanently() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> renderTwoRowBlockSum(256))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.TemplateResourceLimitException.class)
+                .hasMessageContaining("@a.amount covers 256 records")
+                .hasMessageContaining("at most 255 function arguments");
+    }
+
+    @Test
+    void theFailureNamesTheTokenWithoutTheResolvedCellList() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> renderTwoRowBlockSum(300))
+                .isInstanceOf(com.almanara.edms.document.engine.exception.TemplateResourceLimitException.class)
+                .hasMessageContaining("Formula token at " + SHEET + "!")
+                .hasMessageContaining("covers 300 records")
+                .hasMessageNotContaining("B3,B5");
+    }
+
+    @Test
+    void aMultiRowReferenceAtTheArgumentLimitStillRenders() throws Exception {
+        try (Workbook out = renderTwoRowBlockSum(255)) {
+            Cell total = out.getSheet(SHEET).getRow(4 + 254 * 2).getCell(1);
+            assertThat(total.getCellFormula()).startsWith("SUM(B3,B5,").endsWith(",B511)");
+            assertThat(total.getNumericCellValue()).isEqualTo(255.0);
+        }
+    }
+
+    @Test
+    void aSingleRowBlockStillUsesOneRangeForAnyNumberOfRecords() throws Exception {
+        byte[] template = workbook(sheet -> {
+            text(sheet, 1, 1, "{{a.amount}}");
+            text(sheet, 3, 1, "{{formula:SUM(@a.amount)}}");
+        });
+        blocks(new ExcelTemplateBlock(SHEET, 1, 1, "a"));
+        java.util.List<java.util.Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (int k = 0; k < 1000; k++) {
+            rows.add(row("amount", 1));
+        }
+
+        try (Workbook out = render(template, context(new com.almanara.edms.document.engine.dto.TableData("a", rows)))) {
+            Cell total = out.getSheet(SHEET).getRow(3 + 999).getCell(1);
+            assertThat(total.getCellFormula()).isEqualTo("SUM(B2:B1001)");
+            assertThat(total.getNumericCellValue()).isEqualTo(1000.0);
+        }
+    }
 }

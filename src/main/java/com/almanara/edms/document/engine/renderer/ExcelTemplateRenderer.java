@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 import org.apache.poi.common.usermodel.HyperlinkType;
 import org.apache.poi.hssf.usermodel.HSSFEvaluationWorkbook;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.formula.FormulaParseException;
 import org.apache.poi.ss.formula.FormulaParser;
 import org.apache.poi.ss.formula.FormulaParsingWorkbook;
@@ -869,6 +870,18 @@ public class ExcelTemplateRenderer {
                             throw new IllegalArgumentException("Formula token at " + sheetName + "!"
                                     + cell.getAddress() + ": " + ref.group() + " is in a multi-row block and must be"
                                     + " a whole function argument, e.g. SUM(" + ref.group() + ").");
+                        }
+                        if (block.height() > 1) {
+                            // A multi-row block becomes one argument per record; Excel (and POI) allow at most 255.
+                            // Checked before the list is built: the same template and data would fail on every retry.
+                            int records = (block.endRow() - block.startRow() + 1) / block.height();
+                            int maxArgs = SpreadsheetVersion.EXCEL2007.getMaxFunctionArgs();
+                            if (records > maxArgs) {
+                                throw new TemplateResourceLimitException("Formula token at " + sheetName + "!"
+                                        + cell.getAddress() + ": " + ref.group() + " covers " + records
+                                        + " records of a multi-row block; Excel allows at most " + maxArgs
+                                        + " function arguments.");
+                            }
                         }
                         ref.appendReplacement(formula, Matcher.quoteReplacement(fieldReference(block, position)));
                     }
