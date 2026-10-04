@@ -47,10 +47,38 @@ public interface OutboxRepository extends JpaRepository<OutboxMessage, UUID> {
     @Query("UPDATE OutboxMessage o SET o.status = 'SENT', o.sentAt = :sentAt WHERE o.id = :id")
     int markAsSent(@Param("id") UUID id, @Param("sentAt") Instant sentAt);
 
+    /** The size of the {@code last_error} column. */
+    int MAX_ERROR_LENGTH = 255;
+
+    /**
+     * Marks a message FAILED, counting the attempt. The reason is cut to fit {@code last_error} (a reason too long
+     * for the column would fail the update and roll back the caller's whole transaction), and {@code updated_at}
+     * becomes the failure time, so the retry delay of {@link #resetFailedToPending} counts from the failure.
+     */
+    default int markAsFailed(UUID id, String error) {
+        return markFailed(id, failureReason(error), Instant.now());
+    }
+
     @Modifying
     @Transactional
-    @Query("UPDATE OutboxMessage o SET o.status = 'FAILED', o.attempts = o.attempts + 1, o.lastError = :error WHERE o.id = :id")
-    int markAsFailed(@Param("id") UUID id, @Param("error") String error);
+    @Query("UPDATE OutboxMessage o SET o.status = 'FAILED', o.attempts = o.attempts + 1, o.lastError = :error,"
+            + " o.updatedAt = :failedAt WHERE o.id = :id")
+    int markFailed(@Param("id") UUID id, @Param("error") String error, @Param("failedAt") Instant failedAt);
+
+    /**
+     * {@code error} cut to at most {@link #MAX_ERROR_LENGTH} characters: the start of it (where the reason is) and
+     * "..." to show it was cut, never splitting a surrogate pair.
+     */
+    static String failureReason(String error) {
+        if (error == null || error.length() <= MAX_ERROR_LENGTH) {
+            return error;
+        }
+        int end = MAX_ERROR_LENGTH - 3;
+        if (Character.isHighSurrogate(error.charAt(end - 1))) {
+            end--;
+        }
+        return error.substring(0, end) + "...";
+    }
 
     /**
      * FAILED messages that haven't exceeded the retry ceiling, reset back
