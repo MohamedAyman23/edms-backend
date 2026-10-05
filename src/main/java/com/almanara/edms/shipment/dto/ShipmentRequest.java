@@ -21,6 +21,8 @@ public record ShipmentRequest(
     UUID freightForwarderId,
     @Size(max = 100) String vessel,
     @Size(max = 50) String voyage,
+    @Size(max = 100) String blNumber,
+    @Size(max = 100) String bookingReference,
     Instant shippingDate,
     Instant arrivalDate,
     String status,

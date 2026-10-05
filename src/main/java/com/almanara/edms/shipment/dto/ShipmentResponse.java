@@ -30,6 +30,8 @@ public record ShipmentResponse(
     String freightForwarderName,
     String vessel,
     String voyage,
+    String blNumber,
+    String bookingReference,
     Instant shippingDate,
     Instant arrivalDate,
     String status,

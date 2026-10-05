@@ -102,7 +102,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
 
     @Override
     protected Set<String> searchableFields() {
-        return Set.of("shipmentNumber", "vessel", "voyage");
+        return Set.of("shipmentNumber", "vessel", "voyage", "blNumber", "bookingReference");
     }
 
     @Override

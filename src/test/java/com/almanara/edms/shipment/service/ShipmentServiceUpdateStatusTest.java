@@ -96,6 +96,6 @@ class ShipmentServiceUpdateStatusTest {
 
     private static ShipmentRequest request(String status) {
         return new ShipmentRequest(null, UUID.randomUUID(), null, null, null, null, null, null, null, null, null,
-                "MV New", null, null, null, status, null, null, null, null);
+                "MV New", null, null, null, null, null, status, null, null, null, null);
     }
 }

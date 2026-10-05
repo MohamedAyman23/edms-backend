@@ -75,7 +75,7 @@ class ShipmentMapperUpdateTest {
 
     static ShipmentRequest request(String status) {
         return new ShipmentRequest(null, java.util.UUID.randomUUID(), null, null, null, null, "Alexandria", null,
-                null, null, null, "MV New", "V-2", Instant.parse("2026-11-01T00:00:00Z"),
+                null, null, null, "MV New", "V-2", null, null, Instant.parse("2026-11-01T00:00:00Z"),
                 Instant.parse("2026-11-20T00:00:00Z"), status, "updated notes", null, null, null);
     }
 }

@@ -123,6 +123,18 @@ public class Shipment extends BaseEntity {
     private String voyage;
 
     /**
+     * Bill of Lading number, issued by the carrier (usually after departure).
+     */
+    @Column(name = "bl_number", length = 100)
+    private String blNumber;
+
+    /**
+     * Carrier booking reference, known at booking time.
+     */
+    @Column(name = "booking_reference", length = 100)
+    private String bookingReference;
+
+    /**
      * Shipping date.
      */
     @Column(name = "shipping_date")
