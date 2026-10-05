@@ -85,7 +85,7 @@ public class ExcelTemplateRenderer {
 
     /** Most rows the repeating blocks of one workbook may expand into (shared limit with Word). */
     @Value("${app.document.max-rendered-rows:50000}")
-    private final int maxRenderedRows = RenderedRowBudget.DEFAULT_MAX_RENDERED_ROWS;
+    private int maxRenderedRows = RenderedRowBudget.DEFAULT_MAX_RENDERED_ROWS;
 
     /** Replaces the relation allowlist (tests). */
     void useRelationRegistry(RelationRegistry registry) {
