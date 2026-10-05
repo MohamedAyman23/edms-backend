@@ -8,6 +8,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.almanara.edms.order.entity.OrderType;
 
@@ -67,6 +70,16 @@ class OrderRequestValidationTest {
                 .extracting(v -> v.getPropertyPath().toString()).containsExactly("orderType");
         assertThat(validator.validate(request(null, OrderType.PURCHASE, "x".repeat(2001))))
                 .extracting(v -> v.getPropertyPath().toString()).containsExactly("notes");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = { "", "   " })
+    void aMissingCurrencyIsRejected(String currency) {
+        OrderRequest request = new OrderRequest(null, UUID.randomUUID(), OrderType.PURCHASE, currency, null, null);
+
+        assertThat(validator.validate(request, Default.class, OrderRequest.CustomerRequired.class))
+                .extracting(v -> v.getPropertyPath().toString()).containsExactly("currency");
     }
 
     private static OrderRequest request(UUID customerId, OrderType orderType, String notes) {

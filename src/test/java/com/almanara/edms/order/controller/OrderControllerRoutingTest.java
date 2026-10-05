@@ -21,6 +21,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.almanara.edms.common.dto.PageResponse;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
+import com.almanara.edms.common.web.GlobalExceptionHandler;
 import com.almanara.edms.order.dto.OrderResponse;
 import com.almanara.edms.order.service.OrderService;
 
@@ -51,6 +53,20 @@ class OrderControllerRoutingTest {
 
         verify(service).findById(id);
         verify(service, never()).findByOrderNumber(any());
+    }
+
+    @Test
+    void unknownOrdersAreHttp404() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(service.findById(id)).thenThrow(new ResourceNotFoundException("Order not found: " + id));
+        when(service.findByOrderNumber("ORD-26-10-999"))
+                .thenThrow(new ResourceNotFoundException("Order not found: ORD-26-10-999"));
+        MockMvc withAdvice = MockMvcBuilders.standaloneSetup(new OrderController(service))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        withAdvice.perform(get("/api/v1/orders/" + id)).andExpect(status().isNotFound());
+        withAdvice.perform(get("/api/v1/orders/by-number/ORD-26-10-999")).andExpect(status().isNotFound());
     }
 
     @Test
