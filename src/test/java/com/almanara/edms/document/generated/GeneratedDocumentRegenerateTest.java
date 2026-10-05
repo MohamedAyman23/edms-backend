@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -20,6 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mapstruct.factory.Mappers;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
@@ -231,5 +234,105 @@ class GeneratedDocumentRegenerateTest {
         assertNothingUploadedOrSaved();
         assertThat(doc.getDocumentVersion()).isEqualTo("V1.0");
         assertThat(doc.getFileName()).isEqualTo("old.pdf");
+    }
+
+    // ------------------------------------------------------------ DE-11: the replaced file is not left behind
+
+    private static final String OLD_KEY = "generated/pdf/inv/old_x.pdf";
+
+    /** Regenerates inside a transaction-synchronization scope and returns what it registered for the outcome. */
+    private java.util.List<TransactionSynchronization> regenerateInTransaction() {
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.regenerate(id, PDF_BYTES, "new.pdf", PDF);
+            return TransactionSynchronizationManager.getSynchronizations();
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    private static void commit(java.util.List<TransactionSynchronization> synchronizations) {
+        synchronizations.forEach(TransactionSynchronization::afterCommit);
+        synchronizations.forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
+    }
+
+    private static void rollBack(java.util.List<TransactionSynchronization> synchronizations) {
+        synchronizations.forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+    }
+
+    @Test
+    void aCommittedRegenerateDeletesOnlyTheFileItReplacedAndOnlyAfterTheCommit() {
+        java.util.List<TransactionSynchronization> outcome = regenerateInTransaction();
+        String newKey = doc.getStorageKey();
+
+        verify(storage, never()).deleteFile(anyString()); // nothing before the outcome is known
+
+        commit(outcome);
+
+        verify(storage).deleteFile(OLD_KEY);
+        verify(storage, never()).deleteFile(newKey);
+    }
+
+    @Test
+    void theRenderersFileReplacedByAnUploadIsDeletedToo() {
+        doc.setStorageKey("generated/pdf/Invoice_INV-2025-001.pdf");
+
+        commit(regenerateInTransaction());
+
+        verify(storage).deleteFile("generated/pdf/Invoice_INV-2025-001.pdf");
+    }
+
+    @Test
+    void aRolledBackRegenerateDeletesOnlyItsOwnUploadAndKeepsTheDocumentsFile() {
+        java.util.List<TransactionSynchronization> outcome = regenerateInTransaction();
+        String newKey = doc.getStorageKey(); // what it uploaded; the database still points at OLD_KEY
+
+        rollBack(outcome);
+
+        verify(storage).deleteFile(newKey);
+        verify(storage, never()).deleteFile(OLD_KEY);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.NullSource
+    @org.junit.jupiter.params.provider.ValueSource(strings = { "documents/pending/x.pdf", "generated/../secret.pdf",
+            "templates/excel/t.xlsx", "generated/other/x.pdf", "signatures/s.png" })
+    void aPreviousKeyThatIsNotAGeneratedFileIsNeverDeleted(String previousKey) {
+        doc.setStorageKey(previousKey);
+
+        commit(regenerateInTransaction());
+
+        verify(storage, never()).deleteFile(anyString());
+    }
+
+    @Test
+    void aCleanupThatFailsNeverFailsTheRegenerate() {
+        doThrow(new RuntimeException("R2 unavailable")).when(storage).deleteFile(anyString());
+
+        java.util.List<TransactionSynchronization> outcome = regenerateInTransaction();
+        commit(outcome); // logged, not thrown
+        rollBack(regenerateInTransaction());
+
+        GeneratedDocumentResponse response = service.regenerate(id, PDF_BYTES, "new.pdf", PDF); // no transaction
+        assertThat(response.documentVersion()).isEqualTo("V1.3");
+    }
+
+    @Test
+    void withoutATransactionTheReplacedFileIsDeletedOnceSaved() {
+        service.regenerate(id, PDF_BYTES, "new.pdf", PDF);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(repository, storage);
+        order.verify(repository).save(doc);
+        order.verify(storage).deleteFile(OLD_KEY);
+    }
+
+    @Test
+    void aRejectedRegenerateDeletesNothing() {
+        doc.setStatus(DocumentStatus.PROCESSING);
+
+        assertThatThrownBy(() -> regenerateInTransaction()).isInstanceOf(IllegalStateException.class);
+
+        verify(storage, never()).deleteFile(anyString());
+        assertThat(TransactionSynchronizationManager.isSynchronizationActive()).isFalse();
     }
 }

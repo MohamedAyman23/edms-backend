@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.DuplicateResourceException;
@@ -390,6 +392,7 @@ public class GeneratedDocumentService
 
         String oldVersion = doc.getDocumentVersion();
         String oldFileName = doc.getFileName();
+        String previousKey = doc.getStorageKey();
 
         // The stored name and folder are built server-side: nothing from the client filename reaches them.
         String serverFileName = sanitizeComponent(doc.getDocumentNumber(), "document", 100) + "." + format.extension;
@@ -409,6 +412,7 @@ public class GeneratedDocumentService
         doc.bumpMinorVersion();
 
         GeneratedDocument saved = repository.save(doc);
+        cleanUpReplacedFileAfterCompletion(id, previousKey, uploadResponse.storageKey());
 
         auditLogService.logAction("GeneratedDocument", id.toString(), "REGENERATE",
                 "Version: " + oldVersion + ", File: " + oldFileName,
@@ -417,6 +421,48 @@ public class GeneratedDocumentService
         log.info("Document regenerated: {} ({} → {})",
                 saved.getDocumentNumber(), oldVersion, saved.getDocumentVersion());
         return mapper.toResponse(saved);
+    }
+
+    /**
+     * Keeps storage in step with the regenerate's outcome, best-effort: once it commits, the file it replaced is
+     * deleted (only a server-generated key other than the new one, never a placeholder or foreign value); if it rolls
+     * back (e.g. a concurrent change won the write), the file it uploaded is deleted and the document keeps its own.
+     * Nothing is deleted before the outcome is known. Without a transaction the save is final, so the replaced file
+     * goes at once.
+     */
+    private void cleanUpReplacedFileAfterCompletion(UUID id, String previousKey, String newKey) {
+        Runnable deleteReplaced = () -> {
+            if (previousKey != null && !previousKey.equals(newKey)
+                    && GeneratedDocumentStorageKeys.isGenerated(previousKey)) {
+                deleteQuietly(id, previousKey, "replaced");
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteReplaced.run();
+                }
+
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        deleteQuietly(id, newKey, "uploaded but not kept");
+                    }
+                }
+            });
+        } else {
+            deleteReplaced.run();
+        }
+    }
+
+    private void deleteQuietly(UUID id, String key, String what) {
+        try {
+            fileStorageService.deleteFile(key);
+            log.info("Deleted the {} file of document {}: {}", what, id, key);
+        } catch (Exception e) {
+            log.warn("Could not delete the {} file of document {} ({}): {}", what, id, key, e.getMessage());
+        }
     }
 
     /**
