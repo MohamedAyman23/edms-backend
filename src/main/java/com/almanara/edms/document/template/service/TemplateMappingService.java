@@ -199,7 +199,8 @@ public class TemplateMappingService {
                     }
                 }
                 case "WORD" -> signatureLocation = signatureAnchorDetector.detectWordAnchor(fileBytes);
-                default -> { /* unreachable — validated above */ }
+                default -> {
+                    /* unreachable — validated above */ }
             }
         }
         // Only write a {{signature}} token if we actually resolved a signature
@@ -777,6 +778,22 @@ public class TemplateMappingService {
         if (tableField == null || tableField.isBlank()) {
             throw new IllegalArgumentException("Mapped field cannot be empty.");
         }
+
+        // The `document` namespace is a virtual data source resolved at
+        // render time by ExcelTemplateRenderer / WordFileTemplateRenderer —
+        // it is NOT a JPA entity and has no entry in
+        // DataFetcherService.TABLE_ENTITY_MAP. Validate it against the fixed
+        // field set instead of trying to look it up as a table.
+        if (tableField.startsWith("document.")) {
+            String field = tableField.substring("document.".length());
+            if (!java.util.Set.of("number", "typeCode", "typeName", "version").contains(field)) {
+                throw new IllegalArgumentException(
+                        "Unknown document field: " + field
+                                + ". Valid: number, typeCode, typeName, version");
+            }
+            return;
+        }
+
         int dot = tableField.indexOf('.');
         if (dot <= 0 || dot == tableField.length() - 1) {
             throw new IllegalArgumentException("Invalid mapping '" + tableField + "'. Expected table.field.");
