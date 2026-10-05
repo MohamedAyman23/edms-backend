@@ -18,15 +18,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Singleton settings service — get() and update() only.
+ * Singleton settings service - get() and update() only.
  *
- * Deliberately does NOT extend AbstractCrudService: that base class
- * models a list of resources with CRUD-by-id. Finance settings is
- * exactly one row; exposing "list", "create", "delete", "purge"
- * would be lying about the resource's shape.
+ * Deliberately does NOT extend AbstractCrudService: finance settings is exactly one row.
+ * When tenancy lands, get() and update() will resolve the current tenant's row (Hibernate @TenantId).
  *
- * When tenancy lands, get() and update() will resolve the current
- * tenant's row (via Hibernate @TenantId). Nothing else changes.
+ * BASE CURRENCY RULE: stored amounts carry no conversion, so changing the base currency after money
+ * has been recorded would relabel history (100 USD becomes "100 EUR"). It is therefore only allowed
+ * while no MoneyRecordProbe reports records. A real currency migration (FX rate, per-record base
+ * snapshots) is a separate, deliberate process, not a settings update.
  */
 @Slf4j
 @Service
@@ -38,48 +38,30 @@ public class FinanceSettingsService {
         private final AuditLogService auditLogService;
         private final List<MoneyRecordProbe> moneyRecordProbes;
 
-        /**
-         * Returns the current tenant's finance settings. The row is
-         * seeded by migration — a missing row means something went
-         * wrong (manual delete, botched restore), not a normal state.
-         */
         @Transactional(readOnly = true)
         public FinanceSettingsResponse get() {
-                FinanceSettings settings = repository.findFirstByActiveTrue()
-                                .orElseThrow(() -> new IllegalStateException(
-                                                "Finance settings row is missing — expected the V10 migration to seed it. "
-                                                                +
-                                                                "Restore from backup or re-run the seed."));
-                return mapper.toResponse(settings);
+                return mapper.toResponse(loadOrThrow());
         }
 
-        /**
-         * Full update. Partial updates are not supported — the frontend
-         * always sends the whole object on save.
-         */
         @Transactional
         public FinanceSettingsResponse update(FinanceSettingsRequest request) {
-                FinanceSettings settings = repository.findFirstByActiveTrue()
-                                .orElseThrow(() -> new IllegalStateException(
-                                                "Finance settings row is missing — expected the V10 migration to seed it."));
+                FinanceSettings settings = loadOrThrow();
 
-                // Snapshot the full old state for the audit trail — every field is
-                // configurable, and an audit line that only captures base_currency
-                // loses any trace of a fiscal-year or VAT-rate change.
+                // Snapshot the full old state for the audit trail (managed entities mutate in place).
                 FinanceSettings oldSnapshot = cloneForAudit(settings);
 
-                // BASE CURRENCY RULE: stored amounts carry no conversion, so changing the base currency after
-                // money has been recorded would relabel history (100 USD becomes "100 EUR").
                 String oldBase = settings.getBaseCurrency();
                 String newBase = request.baseCurrency() == null
                                 ? oldBase
                                 : normalizeCurrency(request.baseCurrency());
+
                 if (oldBase != null && !oldBase.equalsIgnoreCase(newBase)) {
                         requireNoMoneyRecords(oldBase, newBase);
                 }
 
                 mapper.updateEntityFromRequest(request, settings);
                 settings.setBaseCurrency(newBase); // normalised ISO 4217 code
+
                 FinanceSettings saved = repository.save(settings);
 
                 auditLogService.logAction(
@@ -94,6 +76,30 @@ public class FinanceSettingsService {
                                 saved.getDefaultVatRate(), saved.getDefaultPaymentTermsDays());
 
                 return mapper.toResponse(saved);
+        }
+
+        /**
+         * Convenience accessor for other services. Fails loudly if the row is missing:
+         * the old silent "USD" fallback would have labelled real money with the wrong currency.
+         */
+        @Transactional(readOnly = true)
+        public String getBaseCurrency() {
+                return loadOrThrow().getBaseCurrency();
+        }
+
+        /** Configured default payment terms in days, or null if unset. */
+        @Transactional(readOnly = true)
+        public Integer getDefaultPaymentTermsDays() {
+                return loadOrThrow().getDefaultPaymentTermsDays();
+        }
+
+        // ---------------------------------------------------------------
+
+        private FinanceSettings loadOrThrow() {
+                return repository.findFirstByActiveTrue()
+                                .orElseThrow(() -> new IllegalStateException(
+                                                "Finance settings row is missing - expected the V10 migration to seed it. "
+                                                                + "Restore from backup or re-run the seed."));
         }
 
         private void requireNoMoneyRecords(String oldBase, String newBase) {
@@ -116,12 +122,6 @@ public class FinanceSettingsService {
                 }
         }
 
-        /**
-         * Shallow copy of the settings row so the audit trail captures the
-         * pre-update values. JPA-managed entities get mutated in place during
-         * the update; without this copy, old and new in the audit log would be
-         * the same object.
-         */
         private FinanceSettings cloneForAudit(FinanceSettings source) {
                 FinanceSettings copy = new FinanceSettings();
                 copy.setId(source.getId());
@@ -130,28 +130,5 @@ public class FinanceSettingsService {
                 copy.setDefaultVatRate(source.getDefaultVatRate());
                 copy.setDefaultPaymentTermsDays(source.getDefaultPaymentTermsDays());
                 return copy;
-        }
-
-        /**
-         * Convenience accessor for other services — e.g. the Finance
-         * dashboard reads base_currency to know which currency to display
-         * totals in. Bypasses the DTO to avoid churn.
-         */
-        @Transactional(readOnly = true)
-        public String getBaseCurrency() {
-                return repository.findFirstByActiveTrue()
-                                .map(financeSettings -> financeSettings.getBaseCurrency())
-                                .orElse("USD"); // fallback if the row is missing, though that should never happen
-        }
-
-        /**
-         * Convenience accessor for other services. Returns the configured
-         * default payment terms in days, or null if unset.
-         */
-        @Transactional(readOnly = true)
-        public Integer getDefaultPaymentTermsDays() {
-                return repository.findFirstByActiveTrue()
-                                .map(financeSettings -> financeSettings.getDefaultPaymentTermsDays())
-                                .orElse(null);
         }
 }

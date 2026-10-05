@@ -76,6 +76,34 @@ class FinanceSettingsServiceBaseCurrencyTest {
         assertThatThrownBy(() -> service.update(request("XXQ"))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    // ------------------------------------------------------------ missing settings row fails loudly
+
+    @Test
+    void baseCurrencyFailsInsteadOfDefaultingWhenTheSettingsRowIsMissing() {
+        when(repository.findFirstByActiveTrue()).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getBaseCurrency())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Finance settings row is missing");
+    }
+
+    @Test
+    void paymentTermsFailWhenTheSettingsRowIsMissing() {
+        when(repository.findFirstByActiveTrue()).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getDefaultPaymentTermsDays())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Finance settings row is missing");
+    }
+
+    @Test
+    void unsetPaymentTermsOnAnExistingRowAreStillNull() {
+        settings.setDefaultPaymentTermsDays(null);
+
+        assertThat(service.getDefaultPaymentTermsDays()).isNull();
+        assertThat(service.getBaseCurrency()).isEqualTo("USD");
+    }
+
     private static FinanceSettingsRequest request(String baseCurrency) {
         return new FinanceSettingsRequest(baseCurrency, 1, null, 30);
     }
