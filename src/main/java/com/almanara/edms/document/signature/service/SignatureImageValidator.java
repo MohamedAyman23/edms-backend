@@ -58,6 +58,12 @@ public final class SignatureImageValidator {
         }
     }
 
+    /** Validates the content alone and returns its {width, height} in pixels, read from the header. */
+    public static int[] validatedDimensions(byte[] image) {
+        validate(image);
+        return readSize(image, detectMime(image));
+    }
+
     private static String detectMime(byte[] image) {
         if (image == null || image.length < 8) {
             return null;
