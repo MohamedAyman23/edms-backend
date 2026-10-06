@@ -25,8 +25,8 @@ import com.almanara.edms.email.message.repository.EmailMessageRepository;
  * document and its EMAIL outbox event are stored; after the commit the outbox publishes it to the delivery worker.
  * Nothing here reads file bytes or calls the mail provider.
  * <p>
- * The caller authorizes (EMAIL_SEND, and read access to each attached document) and supplies an already sanitized
- * HTML body with its plain-text form.
+ * The caller authorizes (EMAIL_SEND, and read access to each attached document). The HTML body is untrusted: it is
+ * sanitized here by {@link EmailHtmlSanitizer}, and its plain-text form is derived from it unless one is supplied.
  */
 @Service
 public class EmailService {
@@ -34,13 +34,16 @@ public class EmailService {
     private final EmailMessageRepository repository;
     private final GeneratedDocumentRepository documents;
     private final OutboxMessagePublisher outbox;
+    private final EmailHtmlSanitizer sanitizer;
     private final String senderMailbox;
 
     public EmailService(EmailMessageRepository repository, GeneratedDocumentRepository documents,
-            OutboxMessagePublisher outbox, @Value("${microsoft.graph.sender-email}") String senderMailbox) {
+            OutboxMessagePublisher outbox, EmailHtmlSanitizer sanitizer,
+            @Value("${microsoft.graph.sender-email}") String senderMailbox) {
         this.repository = repository;
         this.documents = documents;
         this.outbox = outbox;
+        this.sanitizer = sanitizer;
         this.senderMailbox = senderMailbox;
     }
 
@@ -59,8 +62,12 @@ public class EmailService {
         EmailMessage email = new EmailMessage();
         email.setSenderMailbox(senderMailbox);
         email.setSubject(command.subject().strip());
-        email.setBodyHtml(command.bodyHtml());
-        email.setBodyText(command.bodyText());
+        // What is stored is exactly what is sent: the sanitized HTML, and a text part derived from it when none is given
+        String bodyHtml = sanitizer.sanitize(command.bodyHtml());
+        email.setBodyHtml(bodyHtml);
+        email.setBodyText(command.bodyText() == null || command.bodyText().isBlank()
+                ? sanitizer.toPlainText(bodyHtml)
+                : command.bodyText());
         email.setStatus(EmailMessage.Status.QUEUED);
         email.setQueuedAt(Instant.now());
         email.setShipmentId(command.shipmentId());
@@ -113,7 +120,7 @@ public class EmailService {
         if (command.subject().indexOf('\r') >= 0 || command.subject().indexOf('\n') >= 0) {
             throw new IllegalArgumentException("Subject must be a single line");
         }
-        if (command.bodyHtml() == null || command.bodyText() == null) {
+        if (command.bodyHtml() == null) {
             throw new IllegalArgumentException("Body is required");
         }
     }

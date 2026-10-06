@@ -24,6 +24,7 @@
         <poi.version>5.4.0</poi.version>
         <openhtmltopdf.version>1.0.10</openhtmltopdf.version>
         <spring-retry.version>2.0.13</spring-retry.version>
+        <jsoup.version>1.23.2</jsoup.version>
     </properties>
 
     <dependencyManagement>
@@ -139,6 +140,13 @@
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
             <version>${poi.version}</version>
+        </dependency>
+
+        <!-- HTML sanitization of email bodies -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>${jsoup.version}</version>
         </dependency>
 
         <!-- PDF -->

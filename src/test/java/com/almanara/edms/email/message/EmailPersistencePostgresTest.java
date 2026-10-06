@@ -63,6 +63,7 @@ import com.almanara.edms.email.delivery.EmailSender;
 import com.almanara.edms.email.delivery.OutgoingEmail;
 import com.almanara.edms.email.message.entity.EmailRecipient;
 import com.almanara.edms.email.message.repository.EmailMessageRepository;
+import com.almanara.edms.email.message.service.EmailHtmlSanitizer;
 import com.almanara.edms.email.message.service.EmailService;
 import com.almanara.edms.email.message.service.JpaEmailDeliveryStore;
 import com.almanara.edms.file.dto.FileDownloadResponse;
@@ -431,7 +432,8 @@ class EmailPersistencePostgresTest {
 
     private EmailService emailService(ApplicationContext context) {
         return new EmailService(context.getBean(EmailMessageRepository.class),
-                context.getBean(GeneratedDocumentRepository.class), outbox(context), MAILBOX);
+                context.getBean(GeneratedDocumentRepository.class), outbox(context), new EmailHtmlSanitizer(),
+                MAILBOX);
     }
 
     private JpaEmailDeliveryStore store(ApplicationContext context) {
