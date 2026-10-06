@@ -51,7 +51,8 @@ class OutboxMessagePublisherConfirmTest {
     private final OutboxRepository repository = mock(OutboxRepository.class);
     private final RabbitTemplate rabbit = mock(RabbitTemplate.class);
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
-    private final OutboxMessagePublisher publisher = new OutboxMessagePublisher(repository, rabbit, JSON, documents, 50);
+    private final OutboxMessagePublisher publisher = new OutboxMessagePublisher(repository, rabbit, JSON, documents,
+            mock(org.springframework.transaction.PlatformTransactionManager.class), 50);
 
     private final UUID documentId = UUID.randomUUID();
 

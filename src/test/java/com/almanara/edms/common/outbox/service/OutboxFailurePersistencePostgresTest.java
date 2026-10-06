@@ -138,7 +138,7 @@ class OutboxFailurePersistencePostgresTest {
             }).when(rabbit).convertAndSend(anyString(), anyString(), any(Object.class),
                     any(MessagePostProcessor.class), any(CorrelationData.class));
             OutboxMessagePublisher publisher = new OutboxMessagePublisher(repository, rabbit, JSON,
-                    mock(GeneratedDocumentService.class), 5000);
+                    mock(GeneratedDocumentService.class), context.getBean(PlatformTransactionManager.class), 5000);
 
             // as the scheduled @Transactional publishPendingMessages runs: one transaction for the batch
             new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
@@ -147,6 +147,39 @@ class OutboxFailurePersistencePostgresTest {
             assertThat(column(confirmed, "status")).isEqualTo("SENT");
             assertThat(column(rejected, "status")).isEqualTo("FAILED");
             assertThat(column(rejected, "last_error")).hasSize(255).startsWith("Broker rejected the message: ");
+        });
+    }
+
+    // ------------------------------------------------------------ after-commit fast path
+
+    /** A real commit publishes at once: confirmed is SENT; a rejected one stays PENDING, unfailed, for the poller. */
+    @Test
+    void theFastPathMarksOnlyConfirmedMessagesSentAndLeavesTheRestPending() {
+        runner().run(context -> {
+            OutboxRepository repository = context.getBean(OutboxRepository.class);
+            PlatformTransactionManager transactions = context.getBean(PlatformTransactionManager.class);
+            RabbitTemplate rabbit = mock(RabbitTemplate.class);
+            doAnswer(invocation -> {
+                CorrelationData correlation = invocation.getArgument(4);
+                boolean ack = !invocation.getArgument(2).toString().contains("reject");
+                correlation.getFuture().complete(new CorrelationData.Confirm(ack, ack ? null : "rejected"));
+                return null;
+            }).when(rabbit).convertAndSend(anyString(), anyString(), any(Object.class),
+                    any(MessagePostProcessor.class), any(CorrelationData.class));
+            OutboxMessagePublisher publisher = new OutboxMessagePublisher(repository, rabbit, JSON,
+                    mock(GeneratedDocumentService.class), transactions, 5000);
+            UUID accepted = UUID.randomUUID();
+            UUID rejected = UUID.randomUUID();
+
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                publisher.enqueue(accepted, OutboxMessagePublisher.EMAIL, java.util.Map.of("note", "ok"));
+                publisher.enqueue(rejected, OutboxMessagePublisher.EMAIL, java.util.Map.of("note", "reject"));
+            });
+
+            assertThat(scalar("SELECT status FROM edms.outbox_messages WHERE aggregate_id = '" + accepted + "'"))
+                    .isEqualTo("SENT");
+            assertThat(scalar("SELECT status || '/' || attempts FROM edms.outbox_messages WHERE aggregate_id = '"
+                    + rejected + "'")).isEqualTo("PENDING/0");
         });
     }
 

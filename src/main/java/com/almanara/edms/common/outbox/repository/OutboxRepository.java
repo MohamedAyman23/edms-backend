@@ -2,6 +2,7 @@ package com.almanara.edms.common.outbox.repository;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -35,6 +36,17 @@ public interface OutboxRepository extends JpaRepository<OutboxMessage, UUID> {
             FOR UPDATE SKIP LOCKED
             """, nativeQuery = true)
     List<OutboxMessage> findAndLockPendingMessages(@Param("cutoff") Instant cutoff);
+
+    /**
+     * The one message, row-locked, while it is still PENDING; empty when it was already published or another
+     * transaction (the poller, or a concurrent fast path) holds it. Same transaction rule as above.
+     */
+    @Query(value = """
+            SELECT * FROM outbox_messages
+            WHERE id = :id AND status = 'PENDING'
+            FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    Optional<OutboxMessage> findAndLockPendingById(@Param("id") UUID id);
 
     /** Messages of one type in one status after exactly {@code attempts} attempts (e.g. those that just used the last). */
     List<OutboxMessage> findByStatusAndTypeAndAttempts(OutboxMessage.Status status, String type, int attempts);

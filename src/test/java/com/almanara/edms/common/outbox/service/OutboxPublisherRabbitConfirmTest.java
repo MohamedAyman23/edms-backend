@@ -113,7 +113,8 @@ class OutboxPublisherRabbitConfirmTest {
     }
 
     private OutboxMessagePublisher publisher() {
-        return new OutboxMessagePublisher(repository, template, JSON, mock(GeneratedDocumentService.class), 5000);
+        return new OutboxMessagePublisher(repository, template, JSON, mock(GeneratedDocumentService.class),
+                mock(org.springframework.transaction.PlatformTransactionManager.class), 5000);
     }
 
     private OutboxMessage pending() {
