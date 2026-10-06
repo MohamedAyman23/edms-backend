@@ -42,6 +42,7 @@ import com.almanara.edms.common.outbox.entity.OutboxMessage;
 import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.email.delivery.EmailDeliveryMessage;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -158,22 +159,24 @@ class OutboxFailurePersistencePostgresTest {
         runner().run(context -> {
             OutboxRepository repository = context.getBean(OutboxRepository.class);
             PlatformTransactionManager transactions = context.getBean(PlatformTransactionManager.class);
+            UUID accepted = UUID.randomUUID();
+            UUID rejected = UUID.randomUUID();
             RabbitTemplate rabbit = mock(RabbitTemplate.class);
             doAnswer(invocation -> {
                 CorrelationData correlation = invocation.getArgument(4);
-                boolean ack = !invocation.getArgument(2).toString().contains("reject");
+                boolean ack = !((EmailDeliveryMessage) invocation.getArgument(2)).emailId().equals(rejected);
                 correlation.getFuture().complete(new CorrelationData.Confirm(ack, ack ? null : "rejected"));
                 return null;
             }).when(rabbit).convertAndSend(anyString(), anyString(), any(Object.class),
                     any(MessagePostProcessor.class), any(CorrelationData.class));
             OutboxMessagePublisher publisher = new OutboxMessagePublisher(repository, rabbit, JSON,
                     mock(GeneratedDocumentService.class), transactions, 5000);
-            UUID accepted = UUID.randomUUID();
-            UUID rejected = UUID.randomUUID();
 
             new TransactionTemplate(transactions).executeWithoutResult(status -> {
-                publisher.enqueue(accepted, OutboxMessagePublisher.EMAIL, java.util.Map.of("note", "ok"));
-                publisher.enqueue(rejected, OutboxMessagePublisher.EMAIL, java.util.Map.of("note", "reject"));
+                publisher.enqueue(accepted, OutboxMessagePublisher.EMAIL,
+                        new EmailDeliveryMessage(UUID.randomUUID(), accepted));
+                publisher.enqueue(rejected, OutboxMessagePublisher.EMAIL,
+                        new EmailDeliveryMessage(UUID.randomUUID(), rejected));
             });
 
             assertThat(scalar("SELECT status FROM edms.outbox_messages WHERE aggregate_id = '" + accepted + "'"))

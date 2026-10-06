@@ -29,6 +29,7 @@ import com.almanara.edms.common.outbox.entity.OutboxMessage;
 import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.email.delivery.EmailDeliveryMessage;
 
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.JacksonException;
@@ -51,7 +52,9 @@ public class OutboxMessagePublisher {
     static final Map<String, Route> ROUTES = Map.of(
             DOCUMENT_GENERATION, new Route(RabbitMQConfig.DOC_EXCHANGE, RabbitMQConfig.DOC_ROUTING_KEY,
                     DocumentGenerationMessage.class),
-            EMAIL, new Route(RabbitMQConfig.EMAIL_EXCHANGE, RabbitMQConfig.EMAIL_ROUTING_KEY, Map.class));
+            // the email module's delivery queue, not the legacy EMAIL_QUEUE (which carries SendEmailRequest)
+            EMAIL, new Route(RabbitMQConfig.EMAIL_EXCHANGE, RabbitMQConfig.EMAIL_DELIVERY_ROUTING_KEY,
+                    EmailDeliveryMessage.class));
 
     private final OutboxRepository outboxRepository;
     private final RabbitTemplate rabbitTemplate;

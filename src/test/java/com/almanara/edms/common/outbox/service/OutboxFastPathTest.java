@@ -35,6 +35,7 @@ import com.almanara.edms.common.outbox.entity.OutboxMessage;
 import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.email.delivery.EmailDeliveryMessage;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -105,13 +106,13 @@ class OutboxFastPathTest {
         brokerConfirms(true);
         UUID emailId = UUID.randomUUID();
 
-        publisher.enqueue(emailId, OutboxMessagePublisher.EMAIL, Map.of("emailId", emailId.toString()));
+        publisher.enqueue(emailId, OutboxMessagePublisher.EMAIL, delivery(emailId));
         commit();
 
         ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
-        verify(rabbit).convertAndSend(eq(RabbitMQConfig.EMAIL_EXCHANGE), eq(RabbitMQConfig.EMAIL_ROUTING_KEY),
+        verify(rabbit).convertAndSend(eq(RabbitMQConfig.EMAIL_EXCHANGE), eq(RabbitMQConfig.EMAIL_DELIVERY_ROUTING_KEY),
                 payload.capture(), any(MessagePostProcessor.class), any(CorrelationData.class));
-        assertThat(payload.getValue()).isEqualTo(Map.of("emailId", emailId.toString()));
+        assertThat(payload.getValue()).isEqualTo(delivery(emailId));
         verify(repository).markAsSent(any(UUID.class), any(Instant.class));
     }
 
@@ -122,7 +123,7 @@ class OutboxFastPathTest {
                 any(CorrelationData.class));
         UUID emailId = UUID.randomUUID();
 
-        publisher.enqueue(emailId, OutboxMessagePublisher.EMAIL, Map.of("emailId", emailId.toString()));
+        publisher.enqueue(emailId, OutboxMessagePublisher.EMAIL, delivery(emailId));
         commit(); // must not throw: the caller already committed
 
         OutboxMessage row = rows.values().iterator().next();
@@ -136,7 +137,7 @@ class OutboxFastPathTest {
         when(repository.findAndLockPendingMessages(any())).thenReturn(List.of(row));
         publisher.publishPendingMessages();
 
-        verify(rabbit).convertAndSend(eq(RabbitMQConfig.EMAIL_EXCHANGE), eq(RabbitMQConfig.EMAIL_ROUTING_KEY),
+        verify(rabbit).convertAndSend(eq(RabbitMQConfig.EMAIL_EXCHANGE), eq(RabbitMQConfig.EMAIL_DELIVERY_ROUTING_KEY),
                 any(Object.class), any(MessagePostProcessor.class), any(CorrelationData.class));
         verify(repository).markAsSent(eq(row.getId()), any(Instant.class));
     }
@@ -145,7 +146,7 @@ class OutboxFastPathTest {
     void anUnconfirmedFastPublishIsNotMarkedSent() {
         brokerConfirms(false);
 
-        publisher.enqueue(UUID.randomUUID(), OutboxMessagePublisher.EMAIL, Map.of("k", "v"));
+        publisher.enqueue(UUID.randomUUID(), OutboxMessagePublisher.EMAIL, delivery(UUID.randomUUID()));
         commit();
 
         verify(repository, never()).markAsSent(any(), any());
@@ -155,7 +156,7 @@ class OutboxFastPathTest {
     @Test
     void aMessageAlreadyTakenByThePollerIsNotPublishedAgain() {
         brokerConfirms(true);
-        publisher.enqueue(UUID.randomUUID(), OutboxMessagePublisher.EMAIL, Map.of("k", "v"));
+        publisher.enqueue(UUID.randomUUID(), OutboxMessagePublisher.EMAIL, delivery(UUID.randomUUID()));
         when(repository.findAndLockPendingById(any())).thenReturn(Optional.empty()); // locked or already SENT
 
         commit();
@@ -167,7 +168,7 @@ class OutboxFastPathTest {
 
     @Test
     void aRolledBackTransactionPublishesNothing() {
-        publisher.enqueue(UUID.randomUUID(), OutboxMessagePublisher.EMAIL, Map.of("k", "v"));
+        publisher.enqueue(UUID.randomUUID(), OutboxMessagePublisher.EMAIL, delivery(UUID.randomUUID()));
 
         List<TransactionSynchronization> callbacks = TransactionSynchronizationManager.getSynchronizations();
         TransactionSynchronizationManager.clearSynchronization();
@@ -182,6 +183,12 @@ class OutboxFastPathTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> publisher.enqueue(UUID.randomUUID(), "NOPE", "x"))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(repository, never()).save(any());
+    }
+
+    private static final UUID MESSAGE_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+    private static EmailDeliveryMessage delivery(UUID emailId) {
+        return new EmailDeliveryMessage(MESSAGE_ID, emailId);
     }
 
     /** Runs the after-commit callbacks registered in the caller's (simulated) transaction. */
