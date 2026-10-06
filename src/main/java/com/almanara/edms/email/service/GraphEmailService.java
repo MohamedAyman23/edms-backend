@@ -19,7 +19,6 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Collections;
 import java.util.Map;
-import java.util.Base64;
 
 @Slf4j
 @Service
@@ -100,7 +99,7 @@ public class GraphEmailService {
                     FileAttachment fileAttachment = new FileAttachment();
                     fileAttachment.setName(doc.getFileName());
                     fileAttachment.setContentType(mimeType);
-                    fileAttachment.setContentBytes(Base64.getEncoder().encode(file.content()));
+                    fileAttachment.setContentBytes(file.content());
                     fileAttachment.setOdataType("#microsoft.graph.fileAttachment");
 
                     message.setAttachments(Collections.singletonList(fileAttachment));

@@ -1,5 +1,6 @@
 package com.almanara.edms.email.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
@@ -7,11 +8,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
@@ -21,7 +24,10 @@ import com.almanara.edms.email.entity.EmailTemplate;
 import com.almanara.edms.email.repository.EmailTemplateRepository;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+import com.microsoft.graph.models.Attachment;
+import com.microsoft.graph.models.FileAttachment;
 import com.microsoft.graph.serviceclient.GraphServiceClient;
+import com.microsoft.graph.users.item.sendmail.SendMailPostRequestBody;
 
 /** C2: the attachment lookup must not read objects outside server-generated document keys. */
 class GraphEmailServiceAttachmentTest {
@@ -78,6 +84,23 @@ class GraphEmailServiceAttachmentTest {
         service.sendEmailFromTemplate(request());
 
         verify(storage).downloadFile("generated/pdf/Invoice_INV-1.pdf");
+    }
+
+    /** OPS-02: the SDK Base64-encodes contentBytes itself, so the attachment must carry the raw file bytes. */
+    @Test
+    void attachmentCarriesTheRawFileBytes() {
+        givenDocumentWithKey("generated/pdf/Invoice_INV-1.pdf");
+        byte[] raw = { '%', 'P', 'D', 'F', '-', '1', '.', '7', 0x00, (byte) 0xFF, (byte) 0x80, 0x0A, 0x7F };
+        when(storage.downloadFile(any())).thenReturn(new FileDownloadResponse(raw, "a.pdf", "application/pdf",
+                raw.length));
+
+        service.sendEmailFromTemplate(request());
+
+        ArgumentCaptor<SendMailPostRequestBody> sent = ArgumentCaptor.forClass(SendMailPostRequestBody.class);
+        verify(graph.users().byUserId("sender@example.com").sendMail()).post(sent.capture());
+        List<Attachment> attachments = sent.getValue().getMessage().getAttachments();
+        assertThat(attachments).hasSize(1);
+        assertThat(((FileAttachment) attachments.get(0)).getContentBytes()).isEqualTo(raw);
     }
 
     /** DE-02: a queued email whose document lost its file (selections changed) never attaches the stale object. */
