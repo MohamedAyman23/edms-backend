@@ -65,4 +65,21 @@ public class CountryController extends AbstractCrudController<UUID, CountryRespo
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
         return super.delete(id);
     }
+
+    @Override
+    @GetMapping("/deleted")
+    @PreAuthorize("hasAuthority('COUNTRY_VIEW_DELETED')")
+    public ResponseEntity<PageResponse<CountryResponse>> listDeleted(
+            @RequestParam(required = false) List<String> filter,
+            @RequestParam(required = false) String search,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return super.listDeleted(filter, search, pageable);
+    }
+
+    @Override
+    @DeleteMapping("/{id}/purge")
+    @PreAuthorize("hasAuthority('COUNTRY_PURGE')")
+    public ResponseEntity<Void> purge(@PathVariable UUID id) {
+        return super.purge(id);
+    }
 }
