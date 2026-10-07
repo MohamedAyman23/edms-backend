@@ -46,6 +46,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.hr.department.repository.DepartmentRepository;
@@ -98,6 +99,11 @@ class RefreshTokenRevocationRacePostgresTest {
         @Bean
         TokenBlacklistService tokenBlacklistService() {
             return mock(TokenBlacklistService.class);
+        }
+
+        @Bean
+        AuditLogService auditLogService() {
+            return mock(AuditLogService.class);
         }
     }
 
@@ -268,7 +274,7 @@ class RefreshTokenRevocationRacePostgresTest {
                 context.getBean(DepartmentRepository.class), context.getBean(PositionRepository.class),
                 context.getBean(UserRepository.class), context.getBean(RoleRepository.class),
                 mock(PasswordEncoder.class), mock(SequenceNumberService.class),
-                context.getBean(SessionRevocationService.class));
+                context.getBean(SessionRevocationService.class), mock(AuditLogService.class));
     }
 
     private static AuthService authService(ApplicationContext context) {

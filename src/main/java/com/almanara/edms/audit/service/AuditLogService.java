@@ -3,6 +3,7 @@ package com.almanara.edms.audit.service;
 import com.almanara.edms.audit.entity.AuditLog;
 import com.almanara.edms.audit.repository.AuditLogRepository;
 import com.almanara.edms.common.entity.BaseEntity;
+import com.almanara.edms.security.principal.AppUserPrincipal;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -14,11 +15,13 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -30,8 +33,8 @@ import java.util.UUID;
 public class AuditLogService {
 
     private final AuditLogRepository auditLogRepository;
-    private final AsyncAuditLogWriter asyncAuditLogWriter;
     private final ObjectMapper objectMapper;
+    private final PlatformTransactionManager transactionManager;
 
     private static final String REDACTED = "[REDACTED]";
 
@@ -45,11 +48,35 @@ public class AuditLogService {
             "secret", "secretkey", "accesskey", "clientsecret");
 
     /**
-     * Convenience method to log an action with entity details.
+     * Logs an action by the authenticated caller. The row is written synchronously: inside the caller's
+     * transaction it commits or rolls back with the change it records, and a write failure fails that
+     * transaction (fail-closed). Without a transaction it is saved in its own.
      */
     public void logAction(String entityType, String entityId, String action, Object oldValue, Object newValue) {
         AuditLog auditLog = buildAuditLog(entityType, entityId, action, oldValue, newValue);
-        asyncAuditLogWriter.save(auditLog);
+        applyCurrentActor(auditLog);
+        auditLogRepository.save(auditLog);
+    }
+
+    /**
+     * Logs a security event for an explicit actor (both null for an anonymous one, e.g. a failed login),
+     * ignoring the security context. Transaction handling as in {@link #logAction}.
+     */
+    public void logSecurityEvent(String entityType, String entityId, String action, UUID actorId, String actorName,
+            Object details) {
+        auditLogRepository.save(buildSecurityEvent(entityType, entityId, action, actorId, actorName, details));
+    }
+
+    /**
+     * Like {@link #logSecurityEvent}, but always in a new transaction, so the row survives a rollback of the
+     * caller (e.g. the exception that reports refresh-token reuse).
+     */
+    public void logSecurityEventInNewTransaction(String entityType, String entityId, String action, UUID actorId,
+            String actorName, Object details) {
+        AuditLog auditLog = buildSecurityEvent(entityType, entityId, action, actorId, actorName, details);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tx.executeWithoutResult(status -> auditLogRepository.save(auditLog));
     }
 
     /**
@@ -69,7 +96,7 @@ public class AuditLogService {
     }
 
     /**
-     * Build an AuditLog with current user and IP.
+     * Build an AuditLog with the request IP; the actor is applied by the caller.
      */
     private AuditLog buildAuditLog(String entityType, String entityId, String action, Object oldValue,
             Object newValue) {
@@ -89,41 +116,36 @@ public class AuditLogService {
             log.warn("Failed to serialize audit values: {}", e.getMessage());
         }
 
-        // Current user
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
-            auditLog.setUserName(auth.getName());
-            // If principal is a custom UserDetails, we could extract user ID
-            Object principal = auth.getPrincipal();
-            if (principal instanceof com.almanara.edms.security.entity.User user) {
-                auditLog.setUserId(user.getId());
-            } else if (principal instanceof org.springframework.security.core.userdetails.User) {
-                // Try to load user from database? Not needed; we have username.
-                // Could set userId as null.
-                log.debug("Principal is Spring Security UserDetails, userId not set.");
+        // IP of the TCP peer only: X-Forwarded-For is client-controlled. Trusting a proxy is configured
+        // separately (server.forward-headers-strategy), which then makes getRemoteAddr() the real client.
+        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        if (attributes != null) {
+            String ip = attributes.getRequest().getRemoteAddr();
+            if (ip != null && ip.length() > 45) {
+                ip = ip.substring(0, 45);
             }
-        }
-
-        // IP Address
-        try {
-            ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder
-                    .getRequestAttributes();
-            if (attributes != null) {
-                HttpServletRequest request = attributes.getRequest();
-                String ip = request.getHeader("X-Forwarded-For");
-                if (ip == null || ip.isEmpty()) {
-                    ip = request.getRemoteAddr();
-                }
-                if (ip != null && ip.length() > 45) {
-                    ip = ip.substring(0, 45);
-                }
-                auditLog.setIpAddress(ip);
-            }
-        } catch (Exception e) {
-            // ignore
+            auditLog.setIpAddress(ip);
         }
 
         return auditLog;
+    }
+
+    private AuditLog buildSecurityEvent(String entityType, String entityId, String action, UUID actorId,
+            String actorName, Object details) {
+        AuditLog auditLog = buildAuditLog(entityType, entityId, action, null, details);
+        auditLog.setUserId(actorId);
+        auditLog.setUserName(actorName);
+        return auditLog;
+    }
+
+    private static void applyCurrentActor(AuditLog auditLog) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+            auditLog.setUserName(auth.getName());
+            if (auth.getPrincipal() instanceof AppUserPrincipal principal) {
+                auditLog.setUserId(principal.getId());
+            }
+        }
     }
 
     /** Serializes {@code value} with every {@link #SENSITIVE_KEYS} property value replaced by a marker. */

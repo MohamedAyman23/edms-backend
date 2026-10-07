@@ -34,6 +34,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.service.SequenceNumberService;
@@ -179,7 +180,8 @@ class RelationFilterFlowPostgresTest {
             EmployeeService service = new EmployeeService(employees, new EmployeeMapperImpl(), departments,
                     context.getBean(PositionRepository.class), context.getBean(UserRepository.class),
                     context.getBean(RoleRepository.class), mock(PasswordEncoder.class),
-                    mock(SequenceNumberService.class), mock(SessionRevocationService.class));
+                    mock(SequenceNumberService.class), mock(SessionRevocationService.class),
+                    mock(AuditLogService.class));
 
             var page = service.findAll(List.of("departmentId:eq:" + sales.getId()), null, PageRequest.of(0, 50));
             assertThat(page.content()).extracting(r -> r.employeeCode()).containsExactlyInAnyOrder("EMP-1", "EMP-3");

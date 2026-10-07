@@ -4,6 +4,7 @@ import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,6 +19,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -76,6 +78,7 @@ public class EmployeeService
     private final PasswordEncoder passwordEncoder;
     private final SequenceNumberService sequenceNumberService;
     private final SessionRevocationService sessionRevocationService;
+    private final AuditLogService auditLogService;
 
     // ==================== AbstractCrudService plumbing ====================
 
@@ -287,6 +290,7 @@ public class EmployeeService
                     + employee.getEmployeeCode());
         }
 
+        Employee.EmployeeStatus previousStatus = employee.getStatus();
         employee.setStatus(Employee.EmployeeStatus.TERMINATED);
         employee.setTerminationDate(terminationDate != null ? terminationDate : LocalDate.now());
         employee.setTerminationReason(reason);
@@ -304,6 +308,12 @@ public class EmployeeService
         }
 
         Employee saved = repository.save(employee);
+        // Not a CRUD method, so the audit aspect does not see it; LinkedHashMap because the reason may be null.
+        Map<String, Object> termination = new LinkedHashMap<>();
+        termination.put("terminationDate", saved.getTerminationDate());
+        termination.put("terminationReason", saved.getTerminationReason());
+        auditLogService.logAction("Employee", saved.getId().toString(), "TERMINATE",
+                previousStatus == null ? null : previousStatus.name(), termination);
         log.info("Employee terminated: code={}, date={}",
                 saved.getEmployeeCode(), saved.getTerminationDate());
         return enrichOne(saved);

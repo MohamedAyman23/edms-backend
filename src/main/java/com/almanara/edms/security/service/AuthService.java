@@ -1,5 +1,6 @@
 package com.almanara.edms.security.service;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.dao.DataAccessException;
@@ -7,11 +8,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.security.dto.AuthResponse;
 import com.almanara.edms.security.dto.ClientInfo;
 import com.almanara.edms.security.dto.LoginRequest;
@@ -42,18 +45,32 @@ public class AuthService {
     private final RefreshTokenService refreshTokenService;
     private final CustomUserDetailsService userDetailsService;
     private final SessionRevocationService sessionRevocationService;
+    private final AuditLogService auditLogService;
 
     /**
      * Login. DaoAuthenticationProvider already rejects disabled/locked accounts and bad passwords,
      * and returns our AppUserPrincipal, so no second DB query is needed.
      */
     public AuthResponse authenticate(LoginRequest request, ClientInfo client) {
-        Authentication auth = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.username(), request.password()));
+        Authentication auth;
+        try {
+            auth = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(request.username(), request.password()));
+        } catch (AuthenticationException e) {
+            // No actor: the caller is not authenticated. The attempted name goes in entity_id (VARCHAR(50)); the
+            // client still gets the unchanged exception, so nothing reveals whether the account exists.
+            String attempted = request.username() == null ? "" : request.username();
+            auditLogService.logSecurityEventInNewTransaction("Authentication",
+                    attempted.length() > 50 ? attempted.substring(0, 50) : attempted, "LOGIN_FAILURE", null, null,
+                    e.getClass().getSimpleName());
+            throw e;
+        }
         AppUserPrincipal principal = (AppUserPrincipal) auth.getPrincipal();
 
         String accessToken = jwtService.generateAccessToken(principal);
         String refreshToken = refreshTokenService.issueNewFamily(principal.getId(), client);
+        auditLogService.logSecurityEvent("User", principal.getId().toString(), "LOGIN_SUCCESS", principal.getId(),
+                principal.getUsername(), null);
         return toResponse(principal, accessToken, refreshToken);
     }
 
@@ -128,9 +145,11 @@ public class AuthService {
      */
     public void logout(String authHeader, String refreshToken) {
         DataAccessException blacklistFailure = null;
+        String sessionOwner = null;
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             try {
                 Claims claims = jwtService.parseAccessToken(authHeader.substring(7));
+                sessionOwner = claims.getSubject();
                 long ttl = (claims.getExpiration().getTime() - System.currentTimeMillis()) / 1000;
                 blacklistService.blacklistJti(claims.getId(), ttl);
             } catch (JwtException | IllegalArgumentException e) {
@@ -140,7 +159,14 @@ public class AuthService {
                 blacklistFailure = e;
             }
         }
-        refreshTokenService.revokeFamilyOf(refreshToken);
+        Optional<UUID> familyOwner = refreshTokenService.revokeFamilyOf(refreshToken);
+        if (familyOwner.isPresent()) {
+            sessionOwner = familyOwner.get().toString();
+        }
+        // Only a recognized session is audited, so garbage tokens cannot fill the audit trail.
+        if (sessionOwner != null) {
+            auditLogService.logAction("User", sessionOwner, "LOGOUT", null, null);
+        }
         if (blacklistFailure != null) {
             log.warn("Logout could not blacklist the access token: {}", blacklistFailure.getMessage());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
@@ -148,9 +174,11 @@ public class AuthService {
         }
     }
 
-    /** "Log out of all devices". */
+    /** "Log out of all devices". The revocation and its audit row commit together. */
+    @Transactional
     public void logoutAll(UUID userId) {
         sessionRevocationService.revokeAllSessions(userId);
+        auditLogService.logAction("User", userId.toString(), "LOGOUT_ALL", null, null);
     }
 
     private AuthResponse toResponse(AppUserPrincipal p, String accessToken, String refreshToken) {

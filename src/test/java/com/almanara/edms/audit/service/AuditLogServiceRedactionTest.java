@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import com.almanara.edms.audit.entity.AuditLog;
 import com.almanara.edms.audit.repository.AuditLogRepository;
@@ -21,12 +22,12 @@ import tools.jackson.databind.json.JsonMapper;
 /** AUTH-01: secrets must never reach audit_logs.old_value / new_value. */
 class AuditLogServiceRedactionTest {
 
-    private final AsyncAuditLogWriter writer = mock(AsyncAuditLogWriter.class);
+    private final AuditLogRepository repository = mock(AuditLogRepository.class);
     private AuditLogService service;
 
     @BeforeEach
     void setUp() {
-        service = new AuditLogService(mock(AuditLogRepository.class), writer, JsonMapper.builder().build());
+        service = new AuditLogService(repository, JsonMapper.builder().build(), mock(PlatformTransactionManager.class));
     }
 
     @Test
@@ -86,7 +87,7 @@ class AuditLogServiceRedactionTest {
     private AuditLog log(String type, Object oldValue, Object newValue) {
         service.logAction(type, UUID.randomUUID().toString(), "UPDATE", oldValue, newValue);
         ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
-        verify(writer).save(captor.capture());
+        verify(repository).save(captor.capture());
         return captor.getValue();
     }
 }

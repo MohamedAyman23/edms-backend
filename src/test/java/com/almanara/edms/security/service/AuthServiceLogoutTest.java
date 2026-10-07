@@ -21,6 +21,7 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.jwt.JwtService;
 import com.almanara.edms.security.principal.AppUserPrincipal;
@@ -38,7 +39,7 @@ class AuthServiceLogoutTest {
     private final AuthService authService = new AuthService(mock(AuthenticationManager.class),
             mock(UserRepository.class), mock(RoleRepository.class), mock(PasswordEncoder.class), jwtService,
             blacklistService, refreshTokenService, mock(CustomUserDetailsService.class),
-            mock(SessionRevocationService.class));
+            mock(SessionRevocationService.class), mock(AuditLogService.class));
 
     @Test
     void normalLogoutBlacklistsTheAccessTokenAndRevokesTheRefreshFamily() {

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.hr.department.repository.DepartmentRepository;
 import com.almanara.edms.hr.employee.dto.EmployeeRequest;
@@ -37,7 +38,8 @@ class EmployeeServiceCreateLoginTest {
     void createLoginStoresAnUnusableHashedPasswordSoTheInsertSatisfiesNotNull() {
         EmployeeService service = spy(new EmployeeService(repository, mapper, mock(DepartmentRepository.class),
                 mock(PositionRepository.class), userRepository, mock(RoleRepository.class), passwordEncoder,
-                mock(SequenceNumberService.class), mock(SessionRevocationService.class)));
+                mock(SequenceNumberService.class), mock(SessionRevocationService.class),
+                mock(AuditLogService.class)));
         doReturn(null).when(service).enrichOne(any());
         when(mapper.toEntity(any())).thenReturn(new Employee());
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -65,7 +67,8 @@ class EmployeeServiceCreateLoginTest {
     void eachLoginGetsADifferentRandomSecret() {
         EmployeeService service = spy(new EmployeeService(repository, mapper, mock(DepartmentRepository.class),
                 mock(PositionRepository.class), userRepository, mock(RoleRepository.class), passwordEncoder,
-                mock(SequenceNumberService.class), mock(SessionRevocationService.class)));
+                mock(SequenceNumberService.class), mock(SessionRevocationService.class),
+                mock(AuditLogService.class)));
         doReturn(null).when(service).enrichOne(any());
         when(mapper.toEntity(any())).thenAnswer(inv -> new Employee());
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.hr.department.repository.DepartmentRepository;
 import com.almanara.edms.hr.employee.dto.EmployeeRequest;
@@ -45,7 +46,8 @@ class EmployeeServiceTerminationSessionTest {
     void setUp() {
         service = spy(new EmployeeService(repository, mock(EmployeeMapper.class), mock(DepartmentRepository.class),
                 mock(PositionRepository.class), userRepository, mock(RoleRepository.class),
-                mock(PasswordEncoder.class), mock(SequenceNumberService.class), sessionRevocationService));
+                mock(PasswordEncoder.class), mock(SequenceNumberService.class), sessionRevocationService,
+                mock(AuditLogService.class)));
         doReturn(null).when(service).enrichOne(any());
 
         user.setId(userId);

@@ -21,6 +21,7 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.security.dto.RegisterRequest;
 import com.almanara.edms.security.entity.Role;
 import com.almanara.edms.security.entity.User;
@@ -41,7 +42,8 @@ class AuthServiceRegisterTest {
     void setUp() {
         service = new AuthService(mock(AuthenticationManager.class), userRepository, roleRepository, passwordEncoder,
                 mock(JwtService.class), mock(TokenBlacklistService.class), mock(RefreshTokenService.class),
-                mock(CustomUserDetailsService.class), mock(SessionRevocationService.class));
+                mock(CustomUserDetailsService.class), mock(SessionRevocationService.class),
+                mock(AuditLogService.class));
         admin = new Role();
         admin.setName("ADMINISTRATOR");
         when(roleRepository.findByNameForUpdate("ADMINISTRATOR")).thenReturn(Optional.of(admin));

@@ -1,5 +1,6 @@
 package com.almanara.edms.security.service;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.security.dto.ClientInfo;
 import com.almanara.edms.security.entity.RefreshToken;
 import com.almanara.edms.security.repository.RefreshTokenRepository;
@@ -15,6 +16,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -27,6 +30,7 @@ import java.util.UUID;
 public class RefreshTokenService {
 
     private final RefreshTokenRepository repository;
+    private final AuditLogService auditLogService;
 
     @Value("${app.jwt.refresh-token-ttl-days:7}")
     private long idleTtlDays;
@@ -77,6 +81,9 @@ public class RefreshTokenService {
                 log.warn("Refresh token reuse detected (user={}, family={}, ip={}) - revoking family",
                         current.getUserId(), current.getFamilyId(), client.ipAddress());
                 repository.revokeFamily(current.getFamilyId(), now);
+                // Own transaction: the event must be kept whatever the caller does with the 401 below.
+                auditLogService.logSecurityEventInNewTransaction("User", current.getUserId().toString(),
+                        "REFRESH_TOKEN_REUSE", null, null, Map.of("familyId", current.getFamilyId().toString()));
             }
             throw invalid();
         }
@@ -96,14 +103,16 @@ public class RefreshTokenService {
         return new Rotated(next, current.getUserId());
     }
 
-    /** Logout of one session (whole family). Unknown tokens are ignored silently. */
+    /** Logout of one session (whole family). Unknown tokens are ignored silently. Returns the session owner. */
     @Transactional
-    public void revokeFamilyOf(String rawToken) {
+    public Optional<UUID> revokeFamilyOf(String rawToken) {
         if (rawToken == null || rawToken.isBlank()) {
-            return;
+            return Optional.empty();
         }
-        repository.findByTokenHash(TokenHasher.sha256Hex(rawToken))
-                .ifPresent(t -> repository.revokeFamily(t.getFamilyId(), Instant.now()));
+        return repository.findByTokenHash(TokenHasher.sha256Hex(rawToken)).map(t -> {
+            repository.revokeFamily(t.getFamilyId(), Instant.now());
+            return t.getUserId();
+        });
     }
 
     /** Logout everywhere / user disabled / deleted / password changed. */

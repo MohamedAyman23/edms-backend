@@ -1,5 +1,6 @@
 package com.almanara.edms.security.service;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.service.GraphEmailService;
 import com.almanara.edms.security.entity.PasswordResetToken;
@@ -33,6 +34,7 @@ public class PasswordResetService {
     private final PasswordEncoder passwordEncoder;
     private final GraphEmailService graphEmailService;
     private final SessionRevocationService sessionRevocationService;
+    private final AuditLogService auditLogService;
 
     @Value("${app.frontend.url:http://localhost:3000}")
     private String frontendUrl;
@@ -61,6 +63,8 @@ public class PasswordResetService {
         resetToken.setUsed(false);
         tokenRepository.save(resetToken);
 
+        // Audited only for a real account; the response is identical either way.
+        auditLogService.logAction("User", user.getId().toString(), "PASSWORD_RESET_REQUESTED", null, null);
         sendAfterCommit(user.getEmail(), user.getFullName(), rawToken);
         log.info("Password reset token created for user id {}", user.getId());
     }
@@ -89,6 +93,7 @@ public class PasswordResetService {
 
         // A reset means the old password may be compromised: end every existing session.
         sessionRevocationService.revokeAllSessions(user.getId());
+        auditLogService.logAction("User", user.getId().toString(), "PASSWORD_RESET", null, null);
 
         log.info("Password reset successfully for user id {}", user.getId());
     }

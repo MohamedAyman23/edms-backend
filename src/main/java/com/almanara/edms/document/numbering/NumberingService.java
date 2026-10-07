@@ -104,16 +104,13 @@ public class NumberingService {
 
         String generatedNumber = config.formatNumber(sequence, issueDate);
 
-        try {
-            auditLogService.logAction(
-                    "Numbering",
-                    documentTypeCode,
-                    "GENERATE",
-                    "Previous sequence: " + (config.getCurrentSequence()),
-                    "Generated number: " + generatedNumber);
-        } catch (Exception e) {
-            log.warn("Failed to audit number generation: {}", e.getMessage());
-        }
+        // Fail-closed: an audit failure rolls the number allocation back with it.
+        auditLogService.logAction(
+                "Numbering",
+                documentTypeCode,
+                "GENERATE",
+                "Previous sequence: " + (config.getCurrentSequence()),
+                "Generated number: " + generatedNumber);
 
         log.info("Generated document number: {} for type: {}", generatedNumber, documentTypeCode);
         return generatedNumber;

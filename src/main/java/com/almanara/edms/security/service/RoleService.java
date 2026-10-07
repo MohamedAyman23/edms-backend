@@ -1,5 +1,6 @@
 package com.almanara.edms.security.service;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -44,6 +46,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     private final RoleRepository repository;
     private final RoleMapper mapper;
     private final PermissionRepository permissionRepository;
+    private final AuditLogService auditLogService;
 
     // ==================== BASE CLASS OVERRIDES ====================
 
@@ -153,6 +156,16 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         PermissionGrantGuard.assertCallerHolds(added, "Cannot add permissions to role '" + role.getName() + "'");
     }
 
+    /** F4: these endpoints are not CRUD methods, so the audit aspect does not see them. */
+    private void auditPermissionChange(Role role, List<String> before) {
+        auditLogService.logAction("Role", role.getId().toString(), "PERMISSIONS_CHANGE", before,
+                permissionNames(role));
+    }
+
+    private static List<String> permissionNames(Role role) {
+        return role.getPermissions().stream().map(permission -> permission.getName()).sorted().toList();
+    }
+
     // ==================== CREATE ====================
 
     @Override
@@ -237,6 +250,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     @Transactional
     public RoleResponse patchPermissions(UUID roleId, RolePermissionPatchRequest request) {
         Role role = getOrThrow(roleId);
+        List<String> before = permissionNames(role);
 
         if (request.add() != null && !request.add().isEmpty()) {
             Set<Permission> toAdd = validateAndGetPermissions(request.add());
@@ -251,6 +265,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());
 
         Role saved = repository.save(role);
+        auditPermissionChange(saved, before);
         log.info("Permissions patched for role: {} (hrAssignable={})",
                 saved.getName(), saved.isHrAssignable());
         return mapper.toResponse(saved);
@@ -262,6 +277,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     @Transactional
     public RoleResponse addPermissions(UUID roleId, Set<UUID> permissionIds) {
         Role role = getOrThrow(roleId);
+        List<String> before = permissionNames(role);
         Set<Permission> toAdd = validateAndGetPermissions(permissionIds);
         assertCanAddPermissions(role, toAdd);
         role.getPermissions().addAll(toAdd);
@@ -269,6 +285,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());
 
         Role saved = repository.save(role);
+        auditPermissionChange(saved, before);
         log.info("Added {} permissions to role: {}", toAdd.size(), saved.getName());
         return mapper.toResponse(saved);
     }
@@ -281,11 +298,13 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     @Transactional
     public RoleResponse removePermissions(UUID roleId, Set<UUID> permissionIds) {
         Role role = getOrThrow(roleId);
+        List<String> before = permissionNames(role);
         role.getPermissions().removeIf(p -> permissionIds.contains(p.getId()));
 
         assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());
 
         Role saved = repository.save(role);
+        auditPermissionChange(saved, before);
         log.info("Removed permissions from role: {}", saved.getName());
         return mapper.toResponse(saved);
     }

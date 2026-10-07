@@ -10,6 +10,8 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Pointcut;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.Serializable;
 import java.lang.reflect.Method;
@@ -24,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AuditAspect {
 
     private final AuditLogService auditLogService;
+    private final PlatformTransactionManager transactionManager;
 
     // Reflection is comparatively expensive; the target class set is small
     // and fixed at startup (one per module service), so caching the
@@ -46,53 +49,40 @@ public class AuditAspect {
 
     @Around("createMethod()")
     public Object auditCreate(ProceedingJoinPoint joinPoint) throws Throwable {
-        Object request = joinPoint.getArgs()[0];
-        Object result = joinPoint.proceed();
-        try {
-            String entityType = getEntityType(joinPoint);
-            String entityId = extractId(result);
-            auditLogService.logAction(entityType, entityId, "CREATE", null, request);
-        } catch (RuntimeException e) {
-            log.warn("Failed to audit create: {}", e.getMessage());
-        }
-        return result;
+        return inTransaction(() -> {
+            Object request = joinPoint.getArgs()[0];
+            Object result = joinPoint.proceed();
+            auditLogService.logAction(getEntityType(joinPoint), extractId(result), "CREATE", null, request);
+            return result;
+        });
     }
 
     @Around("updateMethod()")
     public Object auditUpdate(ProceedingJoinPoint joinPoint) throws Throwable {
-        Object[] args = joinPoint.getArgs();
-        Serializable id = (Serializable) args[0];
-        Object request = args[1];
-        Object oldEntity = fetchExistingEntity(joinPoint, id);
+        return inTransaction(() -> {
+            Object[] args = joinPoint.getArgs();
+            Serializable id = (Serializable) args[0];
+            Object request = args[1];
+            Object oldEntity = fetchExistingEntity(joinPoint, id);
 
-        Object result = joinPoint.proceed();
+            Object result = joinPoint.proceed();
 
-        try {
-            String entityType = getEntityType(joinPoint);
-            String entityId = id.toString();
-            auditLogService.logAction(entityType, entityId, "UPDATE", oldEntity, request);
-        } catch (RuntimeException e) {
-            log.warn("Failed to audit update: {}", e.getMessage());
-        }
-        return result;
+            auditLogService.logAction(getEntityType(joinPoint), id.toString(), "UPDATE", oldEntity, request);
+            return result;
+        });
     }
 
     @Around("deleteMethod()")
     public Object auditDelete(ProceedingJoinPoint joinPoint) throws Throwable {
-        Object[] args = joinPoint.getArgs();
-        Serializable id = (Serializable) args[0];
-        Object oldEntity = fetchExistingEntity(joinPoint, id);
+        return inTransaction(() -> {
+            Serializable id = (Serializable) joinPoint.getArgs()[0];
+            Object oldEntity = fetchExistingEntity(joinPoint, id);
 
-        Object result = joinPoint.proceed();
+            Object result = joinPoint.proceed();
 
-        try {
-            String entityType = getEntityType(joinPoint);
-            String entityId = id.toString();
-            auditLogService.logAction(entityType, entityId, "DELETE", oldEntity, null);
-        } catch (RuntimeException e) {
-            log.warn("Failed to audit delete: {}", e.getMessage());
-        }
-        return result;
+            auditLogService.logAction(getEntityType(joinPoint), id.toString(), "DELETE", oldEntity, null);
+            return result;
+        });
     }
 
     /**
@@ -103,20 +93,49 @@ public class AuditAspect {
      */
     @Around("purgeMethod()")
     public Object auditPurge(ProceedingJoinPoint joinPoint) throws Throwable {
-        Object[] args = joinPoint.getArgs();
-        Serializable id = (Serializable) args[0];
-        Object oldEntity = fetchExistingEntity(joinPoint, id);
+        return inTransaction(() -> {
+            Serializable id = (Serializable) joinPoint.getArgs()[0];
+            Object oldEntity = fetchExistingEntity(joinPoint, id);
 
-        Object result = joinPoint.proceed();
+            Object result = joinPoint.proceed();
 
+            auditLogService.logAction(getEntityType(joinPoint), id.toString(), "PURGE", oldEntity, null);
+            return result;
+        });
+    }
+
+    /**
+     * Runs the audited call and its audit write in ONE transaction, so they commit or roll back together and an
+     * audit failure fails the mutation (fail-closed). REQUIRED joins the service's own @Transactional or opens the
+     * transaction that method then joins, so this holds whichever way this aspect and the transaction advisor are
+     * ordered. Checked exceptions roll back too (no audited CRUD method declares one) and are rethrown unchanged.
+     */
+    private Object inTransaction(AuditedCall call) throws Throwable {
         try {
-            String entityType = getEntityType(joinPoint);
-            String entityId = id.toString();
-            auditLogService.logAction(entityType, entityId, "PURGE", oldEntity, null);
-        } catch (RuntimeException e) {
-            log.warn("Failed to audit purge: {}", e.getMessage());
+            return new TransactionTemplate(transactionManager).execute(status -> {
+                try {
+                    return call.run();
+                } catch (RuntimeException | Error e) {
+                    throw e;
+                } catch (Throwable t) {
+                    throw new CheckedFailure(t);
+                }
+            });
+        } catch (CheckedFailure e) {
+            throw e.getCause();
         }
-        return result;
+    }
+
+    @FunctionalInterface
+    private interface AuditedCall {
+        Object run() throws Throwable;
+    }
+
+    /** Carries a checked exception through TransactionTemplate (which rolls back on it) to be rethrown as is. */
+    private static final class CheckedFailure extends RuntimeException {
+        CheckedFailure(Throwable cause) {
+            super(cause);
+        }
     }
 
     /**

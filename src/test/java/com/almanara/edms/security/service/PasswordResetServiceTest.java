@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.service.GraphEmailService;
 import com.almanara.edms.security.entity.User;
@@ -32,13 +34,14 @@ class PasswordResetServiceTest {
     @BeforeEach
     void setUp() {
         service = new PasswordResetService(userRepository, tokenRepository, mock(PasswordEncoder.class),
-                graphEmailService, mock(SessionRevocationService.class));
+                graphEmailService, mock(SessionRevocationService.class), mock(AuditLogService.class));
         ReflectionTestUtils.setField(service, "frontendUrl", "https://app.example.test");
     }
 
     @Test
     void resetEmailUsesDefaultMailboxAndTemplate() {
         User user = new User();
+        user.setId(UUID.randomUUID());
         user.setEmail("jane@example.test");
         user.setFullName("Jane Doe");
         user.setEnabled(true);

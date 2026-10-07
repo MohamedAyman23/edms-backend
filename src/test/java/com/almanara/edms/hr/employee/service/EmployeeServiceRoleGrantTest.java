@@ -26,6 +26,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.hr.department.repository.DepartmentRepository;
 import com.almanara.edms.hr.employee.dto.EmployeeRequest;
@@ -55,7 +56,8 @@ class EmployeeServiceRoleGrantTest {
     void setUp() {
         service = spy(new EmployeeService(repository, mapper, mock(DepartmentRepository.class),
                 mock(PositionRepository.class), userRepository, roleRepository, passwordEncoder,
-                mock(SequenceNumberService.class), mock(SessionRevocationService.class)));
+                mock(SequenceNumberService.class), mock(SessionRevocationService.class),
+                mock(AuditLogService.class)));
         doReturn(null).when(service).enrichOne(any());
         when(mapper.toEntity(any())).thenReturn(new Employee());
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));

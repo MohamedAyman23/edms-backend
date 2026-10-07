@@ -39,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.config.SecurityConfig;
 import com.almanara.edms.common.web.GlobalExceptionHandler;
 import com.almanara.edms.security.controller.AuthController;
@@ -123,6 +124,11 @@ class SecurityRedisOutageFlowTest {
         @Bean
         PasswordResetService passwordResetService() {
             return mock(PasswordResetService.class);
+        }
+
+        @Bean
+        AuditLogService auditLogService() {
+            return mock(AuditLogService.class);
         }
     }
 

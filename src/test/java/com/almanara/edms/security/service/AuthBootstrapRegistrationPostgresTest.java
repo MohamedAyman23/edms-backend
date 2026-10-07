@@ -42,6 +42,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.security.dto.RegisterRequest;
 import com.almanara.edms.security.entity.User;
@@ -100,6 +101,11 @@ class AuthBootstrapRegistrationPostgresTest {
         @Bean
         SessionRevocationService sessionRevocationService() {
             return mock(SessionRevocationService.class);
+        }
+
+        @Bean
+        AuditLogService auditLogService() {
+            return mock(AuditLogService.class);
         }
     }
 

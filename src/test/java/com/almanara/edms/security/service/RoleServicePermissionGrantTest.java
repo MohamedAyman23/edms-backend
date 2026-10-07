@@ -25,6 +25,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.security.dto.RolePermissionPatchRequest;
 import com.almanara.edms.security.dto.RoleRequest;
 import com.almanara.edms.security.entity.Permission;
@@ -49,7 +50,8 @@ class RoleServicePermissionGrantTest {
 
     @BeforeEach
     void setUp() {
-        service = new RoleService(repository, new RoleMapperImpl(), permissionRepository);
+        service = new RoleService(repository, new RoleMapperImpl(), permissionRepository,
+                mock(AuditLogService.class));
         Map<UUID, Permission> permissions = Map.of(held.getId(), held, unheld.getId(), unheld,
                 existingUnheld.getId(), existingUnheld);
         when(permissionRepository.findAllById(any())).thenAnswer(inv -> {
