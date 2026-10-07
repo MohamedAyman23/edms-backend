@@ -22,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.almanara.edms.common.web.GlobalExceptionHandler;
 import com.almanara.edms.security.service.AuthService;
+import com.almanara.edms.security.service.LoginThrottleService;
 import com.almanara.edms.security.service.PasswordResetService;
 
 /** AUTH-05: the real AuthController must answer 401 (not 500) for expected authentication failures. */
@@ -34,7 +35,8 @@ class AuthControllerErrorStatusTest {
     void setUp() {
         SecurityContextHolder.clearContext();
         mvc = MockMvcBuilders
-                .standaloneSetup(new AuthController(authService, mock(PasswordResetService.class)))
+                .standaloneSetup(new AuthController(authService, mock(PasswordResetService.class),
+                        mock(LoginThrottleService.class)))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

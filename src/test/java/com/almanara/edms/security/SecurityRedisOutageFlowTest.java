@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
@@ -27,6 +28,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -52,6 +54,7 @@ import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
 import com.almanara.edms.security.service.AuthService;
 import com.almanara.edms.security.service.CustomUserDetailsService;
+import com.almanara.edms.security.service.LoginThrottleService;
 import com.almanara.edms.security.service.PasswordResetService;
 import com.almanara.edms.security.service.RefreshTokenService;
 import com.almanara.edms.security.service.SessionRevocationService;
@@ -129,6 +132,20 @@ class SecurityRedisOutageFlowTest {
         @Bean
         AuditLogService auditLogService() {
             return mock(AuditLogService.class);
+        }
+
+        /** The real login throttle on a Redis that is always down: it must fail open. */
+        @Bean
+        LoginThrottleService loginThrottleService(AuditLogService audit) {
+            StringRedisTemplate downRedis = mock(StringRedisTemplate.class, invocation -> {
+                throw new RedisConnectionFailureException("Unable to connect to Redis");
+            });
+            return new LoginThrottleService(downRedis, audit, new LoginThrottleService.Limits(
+                    new LoginThrottleService.Limit(5, Duration.ofMinutes(15)),
+                    new LoginThrottleService.Limit(20, Duration.ofMinutes(15)),
+                    new LoginThrottleService.Limit(100, Duration.ofMinutes(15)),
+                    new LoginThrottleService.Limit(3, Duration.ofHours(1)),
+                    new LoginThrottleService.Limit(30, Duration.ofMinutes(15))));
         }
     }
 

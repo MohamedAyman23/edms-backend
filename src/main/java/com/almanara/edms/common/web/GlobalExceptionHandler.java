@@ -3,6 +3,7 @@ package com.almanara.edms.common.web;
 import java.util.List;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +19,7 @@ import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.InvalidStateTransitionException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
+import com.almanara.edms.common.exception.TooManyRequestsException;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
 import com.almanara.edms.document.engine.exception.DocumentNotFoundException;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
@@ -86,6 +88,15 @@ public class GlobalExceptionHandler {
         log.warn("Request failed with {}: {}", code.value(), message);
         return ResponseEntity.status(code)
                 .body(ApiError.of(code.value(), phrase, message, req.getRequestURI()));
+    }
+
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiError> handleTooManyRequests(TooManyRequestsException ex, HttpServletRequest req) {
+        log.warn("Rate limited on {}: retry after {}s", req.getRequestURI(), ex.getRetryAfterSeconds());
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ApiError.of(HttpStatus.TOO_MANY_REQUESTS.value(), HttpStatus.TOO_MANY_REQUESTS.getReasonPhrase(),
+                        ex.getMessage(), req.getRequestURI()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

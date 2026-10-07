@@ -20,6 +20,7 @@ import com.almanara.edms.security.dto.RegisterRequest;
 import com.almanara.edms.security.dto.ResetPasswordRequest;
 import com.almanara.edms.security.principal.AppUserPrincipal;
 import com.almanara.edms.security.service.AuthService;
+import com.almanara.edms.security.service.LoginThrottleService;
 import com.almanara.edms.security.service.PasswordResetService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,11 +34,17 @@ public class AuthController {
 
     private final AuthService authService;
     private final PasswordResetService passwordResetService;
+    private final LoginThrottleService loginThrottleService;
 
+    /** Throttled before any password check: a rejected attempt never reaches BCrypt (429 + Retry-After). */
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request,
                                               HttpServletRequest http) {
-        return ResponseEntity.ok(authService.authenticate(request, ClientInfo.from(http)));
+        ClientInfo client = ClientInfo.from(http);
+        loginThrottleService.checkLogin(request.username(), client.ipAddress());
+        AuthResponse response = authService.authenticate(request, client);
+        loginThrottleService.onLoginSuccess(request.username(), client.ipAddress());
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/register")
@@ -45,15 +52,19 @@ public class AuthController {
         return ResponseEntity.status(201).body(authService.register(request));
     }
 
-    /** Same response whether or not the email exists (no user enumeration). */
+    /** Same response whether or not the email exists (no user enumeration), and also once throttled (no email). */
     @PostMapping("/forgot-password")
     public ResponseEntity<Void> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
-        passwordResetService.createResetToken(request.email());
+        if (loginThrottleService.tryForgotPassword(request.email())) {
+            passwordResetService.createResetToken(request.email());
+        }
         return ResponseEntity.accepted().build();
     }
 
     @PostMapping("/reset-password")
-    public ResponseEntity<Void> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+    public ResponseEntity<Void> resetPassword(@Valid @RequestBody ResetPasswordRequest request,
+                                              HttpServletRequest http) {
+        loginThrottleService.checkResetPassword(ClientInfo.from(http).ipAddress());
         passwordResetService.resetPassword(request.token(), request.newPassword());
         return ResponseEntity.ok().build();
     }
