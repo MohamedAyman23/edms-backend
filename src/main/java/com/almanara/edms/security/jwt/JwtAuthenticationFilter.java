@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -27,6 +28,9 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    /** Set when the token blacklist (Redis) could not be checked; the entry point then answers 503. */
+    public static final String AUTH_UNAVAILABLE_ATTRIBUTE = JwtAuthenticationFilter.class.getName() + ".AUTH_UNAVAILABLE";
 
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
@@ -51,9 +55,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             if (SecurityContextHolder.getContext().getAuthentication() == null) {
                 // (2) cheap Redis check first, before touching the database
-                if (blacklistService.isBlacklisted(claims.getId())) {
+                boolean blacklistUnavailable = false;
+                boolean blacklisted = false;
+                try {
+                    blacklisted = blacklistService.isBlacklisted(claims.getId());
+                } catch (DataAccessException e) {
+                    // Fail closed: a token that cannot be checked is never authenticated. The request continues
+                    // anonymously, so public auth endpoints (logout, refresh) still run, and protected endpoints
+                    // get 503 from AuthenticationUnavailableEntryPoint instead of a misleading 403.
+                    log.warn("Token blacklist unavailable on {}: {}", request.getRequestURI(), e.getMessage());
+                    request.setAttribute(AUTH_UNAVAILABLE_ATTRIBUTE, Boolean.TRUE);
+                    blacklistUnavailable = true;
+                }
+
+                if (blacklisted) {
                     log.debug("Blacklisted token on {}", request.getRequestURI());
-                } else {
+                } else if (!blacklistUnavailable) {
                     String subject = claims.getSubject();
                     if (subject == null) {
                         throw new IllegalArgumentException("Token has no subject");

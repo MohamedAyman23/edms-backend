@@ -49,16 +49,19 @@ public class AppUserPrincipal implements UserDetails {
         this.authorities = Set.copyOf(auth);
     }
 
-    /** Requires roles + permissions to be fetched (JOIN FETCH) by the caller. */
+    /**
+     * Requires roles + permissions to be fetched (JOIN FETCH) by the caller.
+     * Soft-deleted (inactive) roles and permissions grant nothing, and a soft-deleted user is disabled.
+     */
     public static AppUserPrincipal from(User user) {
         Set<String> roles = new HashSet<>();
         Set<String> permissions = new HashSet<>();
-        user.getRoles().forEach(role -> {
+        user.getRoles().stream().filter(role -> role.isActive()).forEach(role -> {
             roles.add(role.getName());
-            role.getPermissions().forEach(p -> permissions.add(p.getName()));
+            role.getPermissions().stream().filter(p -> p.isActive()).forEach(p -> permissions.add(p.getName()));
         });
         return new AppUserPrincipal(user.getId(), user.getUsername(), user.getEmail(), user.getFullName(),
-                user.getPasswordHash(), user.isEnabled(), user.isAccountNonLocked(),
+                user.getPasswordHash(), user.isEnabled() && user.isActive(), user.isAccountNonLocked(),
                 user.getTokensValidAfter(), roles, permissions);
     }
 
