@@ -46,6 +46,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health", "/v3/api-docs/**", "/swagger-ui/**").permitAll()
                         .requestMatchers("/api/v1/auth/**").permitAll()
+                        .requestMatchers("/actuator/prometheus", "/actuator/info").hasAuthority("SYSTEM_METRICS_READ")
                         .anyRequest().authenticated())
                 // 503 when the token blacklist is unavailable; otherwise the default 403 is unchanged
                 .exceptionHandling(eh -> eh.authenticationEntryPoint(authenticationEntryPoint))

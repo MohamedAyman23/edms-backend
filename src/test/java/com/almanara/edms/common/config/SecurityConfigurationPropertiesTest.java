@@ -1,0 +1,162 @@
+package com.almanara.edms.common.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Properties;
+
+import org.junit.jupiter.api.Test;
+import org.springdoc.core.configuration.SpringDocConfiguration;
+import org.springdoc.core.properties.SpringDocConfigProperties;
+import org.springdoc.core.properties.SwaggerUiConfigProperties;
+import org.springdoc.core.properties.SwaggerUiOAuthProperties;
+import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration;
+import org.springdoc.webmvc.ui.SwaggerConfig;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import com.almanara.edms.security.jwt.AuthenticationUnavailableEntryPoint;
+import com.almanara.edms.security.jwt.JwtAuthenticationFilter;
+import com.almanara.edms.security.jwt.JwtService;
+import com.almanara.edms.security.service.CustomUserDetailsService;
+import com.almanara.edms.security.service.TokenBlacklistService;
+
+import jakarta.servlet.Filter;
+
+/**
+ * F5 configuration: the shipped property files disable springdoc in prod only, keep the actuator exposure and pin
+ * forwarded-header trust to none; with the real SecurityConfig, the prod flags really stop the OpenAPI endpoints.
+ */
+class SecurityConfigurationPropertiesTest {
+
+    @Configuration
+    @EnableWebSecurity
+    @Import({ SecurityConfig.class, AuthenticationUnavailableEntryPoint.class, OpenApiConfig.class })
+    static class WebConfig {
+
+        @Bean
+        JwtService jwtService() {
+            return new JwtService("0123456789abcdef0123456789abcdef-test-secret", "almanara-edms", 15, 30);
+        }
+
+        @Bean
+        CustomUserDetailsService customUserDetailsService() {
+            return mock(CustomUserDetailsService.class);
+        }
+
+        @Bean
+        JwtAuthenticationFilter jwtAuthenticationFilter(JwtService jwt, CustomUserDetailsService users) {
+            return new JwtAuthenticationFilter(jwt, users, mock(TokenBlacklistService.class));
+        }
+    }
+
+    private static Properties effective(String profile) throws IOException {
+        Properties properties = load("/application.properties");
+        if (profile != null) {
+            properties.putAll(load("/application-" + profile + ".properties"));
+        }
+        return properties;
+    }
+
+    private static Properties load(String resource) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream in = SecurityConfigurationPropertiesTest.class.getResourceAsStream(resource)) {
+            assertThat(in).as(resource).isNotNull();
+            properties.load(in);
+        }
+        return properties;
+    }
+
+    @Test
+    void prodDisablesSpringdocAndDevAndBaseDoNot() throws IOException {
+        Properties prod = effective("prod");
+        assertThat(prod.getProperty("springdoc.api-docs.enabled")).isEqualTo("false");
+        assertThat(prod.getProperty("springdoc.swagger-ui.enabled")).isEqualTo("false");
+
+        for (Properties enabled : new Properties[] { effective(null), effective("dev") }) {
+            assertThat(enabled.getProperty("springdoc.api-docs.enabled", "true")).isEqualTo("true");
+            assertThat(enabled.getProperty("springdoc.swagger-ui.enabled", "true")).isEqualTo("true");
+        }
+    }
+
+    @Test
+    void actuatorExposureIsKeptWithoutASeparateManagementPort() throws IOException {
+        for (String profile : new String[] { null, "dev", "prod" }) {
+            Properties properties = effective(profile);
+            assertThat(properties.getProperty("management.endpoints.web.exposure.include")).as(profile)
+                    .isEqualTo("health,info,prometheus");
+            assertThat(properties.getProperty("management.server.port")).as(profile).isNull();
+        }
+    }
+
+    @Test
+    void forwardedHeadersAreNeverTrustedInAnyProfile() throws IOException {
+        assertThat(load("/application-dev.properties").getProperty("server.forward-headers-strategy")).isNull();
+        assertThat(load("/application-prod.properties").getProperty("server.forward-headers-strategy")).isNull();
+        for (String profile : new String[] { null, "dev", "prod" }) {
+            Properties properties = effective(profile);
+            assertThat(properties.getProperty("server.forward-headers-strategy")).as(profile).isEqualTo("none");
+            assertThat(properties.stringPropertyNames()).as(profile)
+                    .noneMatch(name -> name.startsWith("server.tomcat.remoteip."));
+        }
+    }
+
+    @Test
+    void prodSpringdocFlagsStopTheOpenApiEndpointsWithTheRealSecurityConfig() throws IOException {
+        Properties prod = effective("prod");
+        runner().withPropertyValues(
+                "springdoc.api-docs.enabled=" + prod.getProperty("springdoc.api-docs.enabled"),
+                "springdoc.swagger-ui.enabled=" + prod.getProperty("springdoc.swagger-ui.enabled"))
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    MockMvc mvc = mvc(context);
+                    mvc.perform(get("/v3/api-docs")).andExpect(status().isNotFound());
+                    mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isNotFound());
+                });
+    }
+
+    @Test
+    void devStillServesTheOpenApiDocument() {
+        runner().run(context -> {
+            assertThat(context).hasNotFailed();
+            MockMvc mvc = mvc(context);
+            mvc.perform(get("/v3/api-docs"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.info.title").value("Almanara EDMS API"));
+            mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+        });
+    }
+
+    private static WebApplicationContextRunner runner() {
+        return new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DispatcherServletAutoConfiguration.class,
+                        WebMvcAutoConfiguration.class, JacksonAutoConfiguration.class,
+                        HttpMessageConvertersAutoConfiguration.class, SpringDocConfiguration.class,
+                        SpringDocConfigProperties.class, SpringDocWebMvcConfiguration.class, SwaggerConfig.class,
+                        SwaggerUiConfigProperties.class, SwaggerUiOAuthProperties.class))
+                .withUserConfiguration(WebConfig.class)
+                .withPropertyValues("app.cors.allowed-origins=http://localhost");
+    }
+
+    private static MockMvc mvc(WebApplicationContext context) {
+        return MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class))
+                .build();
+    }
+}
