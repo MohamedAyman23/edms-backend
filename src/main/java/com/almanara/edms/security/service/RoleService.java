@@ -138,6 +138,21 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         }
     }
 
+    /**
+     * F2: the caller must hold every permission being added to the role. Permissions the role already has
+     * are not rechecked, and removals never reach this guard.
+     */
+    private void assertCanAddPermissions(Role role, Set<Permission> requested) {
+        Set<UUID> currentIds = role.getPermissions().stream()
+                .map(permission -> permission.getId())
+                .collect(Collectors.toSet());
+        Set<String> added = requested.stream()
+                .filter(permission -> !currentIds.contains(permission.getId()))
+                .map(permission -> permission.getName())
+                .collect(Collectors.toSet());
+        PermissionGrantGuard.assertCallerHolds(added, "Cannot add permissions to role '" + role.getName() + "'");
+    }
+
     // ==================== CREATE ====================
 
     @Override
@@ -154,6 +169,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         boolean hrAssignable = Boolean.TRUE.equals(request.hrAssignable());
         Set<Permission> perms = validateAndGetPermissions(request.permissionIds());
         assertHrAssignableConsistency(hrAssignable, perms);
+        assertCanAddPermissions(role, perms);
 
         role.setHrAssignable(hrAssignable);
         role.setPermissions(perms);
@@ -190,6 +206,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
                 : existing.getPermissions();
 
         assertHrAssignableConsistency(targetHrAssignable, targetPerms);
+        assertCanAddPermissions(existing, targetPerms);
 
         existing.setHrAssignable(targetHrAssignable);
         existing.setPermissions(targetPerms);
@@ -223,6 +240,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
 
         if (request.add() != null && !request.add().isEmpty()) {
             Set<Permission> toAdd = validateAndGetPermissions(request.add());
+            assertCanAddPermissions(role, toAdd);
             role.getPermissions().addAll(toAdd);
         }
 
@@ -245,6 +263,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     public RoleResponse addPermissions(UUID roleId, Set<UUID> permissionIds) {
         Role role = getOrThrow(roleId);
         Set<Permission> toAdd = validateAndGetPermissions(permissionIds);
+        assertCanAddPermissions(role, toAdd);
         role.getPermissions().addAll(toAdd);
 
         assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());

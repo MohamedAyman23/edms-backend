@@ -34,6 +34,7 @@ import com.almanara.edms.security.entity.Role;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.security.service.PermissionGrantGuard;
 import com.almanara.edms.security.service.SessionRevocationService;
 
 import lombok.RequiredArgsConstructor;
@@ -428,10 +429,6 @@ public class EmployeeService
             throw new AccessDeniedException("Not authenticated");
         }
 
-        Set<String> callerAuthorities = auth.getAuthorities().stream()
-                .map(grantedAuthority -> grantedAuthority.getAuthority())
-                .collect(Collectors.toSet());
-
         List<Role> targetRoles = roleRepository.findAllById(roleIds);
         if (targetRoles.size() != roleIds.size()) {
             throw new ResourceNotFoundException("One or more role IDs not found");
@@ -469,13 +466,7 @@ public class EmployeeService
             }
 
             // (4) Can't grant what you don't have.
-            if (!callerAuthorities.containsAll(rolePerms)) {
-                Set<String> missing = new HashSet<>(rolePerms);
-                missing.removeAll(callerAuthorities);
-                throw new AccessDeniedException(
-                        "Cannot grant role '" + role.getName()
-                                + "' — you do not possess: " + missing);
-            }
+            PermissionGrantGuard.assertCallerHolds(rolePerms, "Cannot grant role '" + role.getName() + "'");
         }
     }
 }

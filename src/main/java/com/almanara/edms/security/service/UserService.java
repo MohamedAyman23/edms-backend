@@ -6,6 +6,7 @@ import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.security.dto.UserRequest;
 import com.almanara.edms.security.dto.UserResponse;
+import com.almanara.edms.security.entity.Permission;
 import com.almanara.edms.security.entity.Role;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.mapper.UserMapper;
@@ -13,6 +14,7 @@ import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -81,6 +84,27 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         return roles;
     }
 
+    /**
+     * F2: only roles being added are checked, so unchanged roles and removals keep working. A caller can
+     * never change their own role set, and can only add roles whose permissions they hold.
+     */
+    private void assertCanAssignRoles(UUID targetUserId, Set<Role> currentRoles, Set<Role> requestedRoles) {
+        Set<UUID> currentIds = currentRoles.stream().map(Role::getId).collect(Collectors.toSet());
+        Set<UUID> requestedIds = requestedRoles.stream().map(Role::getId).collect(Collectors.toSet());
+        if (currentIds.equals(requestedIds)) {
+            return;
+        }
+        if (targetUserId != null && targetUserId.equals(PermissionGrantGuard.currentUserId())) {
+            throw new AccessDeniedException("You cannot change your own roles");
+        }
+        Set<String> addedPermissions = requestedRoles.stream()
+                .filter(role -> !currentIds.contains(role.getId()))
+                .flatMap(role -> role.getPermissions().stream())
+                .map(Permission::getName)
+                .collect(Collectors.toSet());
+        PermissionGrantGuard.assertCallerHolds(addedPermissions, "Cannot assign the requested roles");
+    }
+
     // ==================== CREATE ====================
 
     @Override
@@ -105,7 +129,9 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
 
         User user = mapper.toEntity(request);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
-        user.setRoles(validateAndGetRoles(request.roleIds()));
+        Set<Role> roles = validateAndGetRoles(request.roleIds());
+        assertCanAssignRoles(null, Set.of(), roles);
+        user.setRoles(roles);
 
         User saved = repository.save(user);
         log.info("User created: {}", saved.getUsername());
@@ -143,7 +169,9 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         if (request.roleIds() != null) {
             // Roles/permissions are loaded live on every request, so a role change applies immediately
             // without forcing the user to log in again.
-            existing.setRoles(validateAndGetRoles(request.roleIds()));
+            Set<Role> roles = validateAndGetRoles(request.roleIds());
+            assertCanAssignRoles(existing.getId(), existing.getRoles(), roles);
+            existing.setRoles(roles);
         }
 
         User saved = repository.save(existing);
