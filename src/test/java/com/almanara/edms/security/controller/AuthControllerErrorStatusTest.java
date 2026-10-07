@@ -1,6 +1,7 @@
 package com.almanara.edms.security.controller;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -61,6 +62,16 @@ class AuthControllerErrorStatusTest {
         mvc.perform(post("/api/v1/auth/refresh").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"refreshToken\":\"nope\"}"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void logoutWhenTheBlacklistIsUnavailableIsServiceUnavailable() throws Exception {
+        doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Logout could not be completed"))
+                .when(authService).logout(any(), any());
+
+        mvc.perform(post("/api/v1/auth/logout").header("Authorization", "Bearer token")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"refreshToken\":\"r\"}"))
+                .andExpect(status().isServiceUnavailable());
     }
 
     @Test

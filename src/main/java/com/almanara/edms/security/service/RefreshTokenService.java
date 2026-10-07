@@ -59,7 +59,12 @@ public class RefreshTokenService {
         }
         Instant now = Instant.now();
 
-        RefreshToken current = repository.findByTokenHashForUpdate(TokenHasher.sha256Hex(rawToken))
+        String hash = TokenHasher.sha256Hex(rawToken);
+        // Lock order users -> refresh_tokens, the same as SessionRevocationService (see lockOwnerForShare).
+        if (repository.lockOwnerForShare(hash).isEmpty()) {
+            throw invalid();
+        }
+        RefreshToken current = repository.findByTokenHashForUpdate(hash)
                 .orElseThrow(RefreshTokenService::invalid);
 
         if (current.getRevokedAt() != null) {
@@ -77,6 +82,12 @@ public class RefreshTokenService {
         }
 
         if (!current.getExpiresAt().isAfter(now) || !current.getFamilyExpiresAt().isAfter(now)) {
+            throw invalid();
+        }
+
+        // A session that started at or before the user's tokensValidAfter was revoked, even if one of its tokens
+        // escaped the bulk revocation.
+        if (repository.isFamilyRevokedByUser(current.getFamilyId(), current.getUserId())) {
             throw invalid();
         }
 

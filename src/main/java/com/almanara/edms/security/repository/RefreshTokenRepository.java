@@ -21,6 +21,20 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
     @Query("select t from RefreshToken t where t.tokenHash = :hash")
     Optional<RefreshToken> findByTokenHashForUpdate(@Param("hash") String hash);
 
+    /**
+     * Share-locks the token owner's users row. Refresh must take this lock BEFORE the token row lock: session
+     * revocation updates the users row first and the refresh_tokens rows second, so both paths lock in the same
+     * order, and a revocation can never miss a token inserted by a concurrent refresh.
+     */
+    @Query(value = "select 1 from edms.users u join edms.refresh_tokens t on t.user_id = u.id "
+            + "where t.token_hash = :hash for share of u", nativeQuery = true)
+    Optional<Integer> lockOwnerForShare(@Param("hash") String hash);
+
+    /** True when the user's sessions were revoked at or after the family's first token (its login) was created. */
+    @Query("select case when count(u) > 0 then true else false end from User u where u.id = :userId "
+            + "and u.tokensValidAfter >= (select min(t.createdAt) from RefreshToken t where t.familyId = :familyId)")
+    boolean isFamilyRevokedByUser(@Param("familyId") UUID familyId, @Param("userId") UUID userId);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update RefreshToken t set t.revokedAt = :now where t.familyId = :familyId and t.revokedAt is null")
     int revokeFamily(@Param("familyId") UUID familyId, @Param("now") Instant now);

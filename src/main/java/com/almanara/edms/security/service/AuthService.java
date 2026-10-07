@@ -2,6 +2,7 @@ package com.almanara.edms.security.service;
 
 import java.util.UUID;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -126,6 +127,7 @@ public class AuthService {
      * Client should send both; either one alone still does its part.
      */
     public void logout(String authHeader, String refreshToken) {
+        DataAccessException blacklistFailure = null;
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             try {
                 Claims claims = jwtService.parseAccessToken(authHeader.substring(7));
@@ -133,9 +135,17 @@ public class AuthService {
                 blacklistService.blacklistJti(claims.getId(), ttl);
             } catch (JwtException | IllegalArgumentException e) {
                 log.debug("Logout with invalid/expired access token: {}", e.getMessage());
+            } catch (DataAccessException e) {
+                // Redis is unavailable: still end the refresh session below, then report the failure.
+                blacklistFailure = e;
             }
         }
         refreshTokenService.revokeFamilyOf(refreshToken);
+        if (blacklistFailure != null) {
+            log.warn("Logout could not blacklist the access token: {}", blacklistFailure.getMessage());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Logout could not be completed, please try again", blacklistFailure);
+        }
     }
 
     /** "Log out of all devices". */

@@ -24,6 +24,7 @@ import com.almanara.edms.hr.position.repository.PositionRepository;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.security.service.SessionRevocationService;
 
 class EmployeeServiceCreateLoginTest {
 
@@ -36,7 +37,7 @@ class EmployeeServiceCreateLoginTest {
     void createLoginStoresAnUnusableHashedPasswordSoTheInsertSatisfiesNotNull() {
         EmployeeService service = spy(new EmployeeService(repository, mapper, mock(DepartmentRepository.class),
                 mock(PositionRepository.class), userRepository, mock(RoleRepository.class), passwordEncoder,
-                mock(SequenceNumberService.class)));
+                mock(SequenceNumberService.class), mock(SessionRevocationService.class)));
         doReturn(null).when(service).enrichOne(any());
         when(mapper.toEntity(any())).thenReturn(new Employee());
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -64,7 +65,7 @@ class EmployeeServiceCreateLoginTest {
     void eachLoginGetsADifferentRandomSecret() {
         EmployeeService service = spy(new EmployeeService(repository, mapper, mock(DepartmentRepository.class),
                 mock(PositionRepository.class), userRepository, mock(RoleRepository.class), passwordEncoder,
-                mock(SequenceNumberService.class)));
+                mock(SequenceNumberService.class), mock(SessionRevocationService.class)));
         doReturn(null).when(service).enrichOne(any());
         when(mapper.toEntity(any())).thenAnswer(inv -> new Employee());
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));

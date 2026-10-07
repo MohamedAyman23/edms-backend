@@ -34,6 +34,7 @@ import com.almanara.edms.security.entity.Role;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.security.service.SessionRevocationService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -73,6 +74,7 @@ public class EmployeeService
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final SequenceNumberService sequenceNumberService;
+    private final SessionRevocationService sessionRevocationService;
 
     // ==================== AbstractCrudService plumbing ====================
 
@@ -262,6 +264,8 @@ public class EmployeeService
                 u.setActive(false);
                 u.setEnabled(false);
                 userRepository.save(u);
+                // Revoke refresh tokens too, so a later re-enable cannot resurrect old sessions.
+                sessionRevocationService.revokeAllSessions(u.getId());
                 log.info("Deactivated linked user {} for terminated employee {}",
                         u.getUsername(), existing.getEmployeeCode());
             });
@@ -291,6 +295,8 @@ public class EmployeeService
                 u.setActive(false);
                 u.setEnabled(false);
                 userRepository.save(u);
+                // Revoke refresh tokens too, so a later re-enable cannot resurrect old sessions.
+                sessionRevocationService.revokeAllSessions(u.getId());
                 log.info("Deactivated linked user {} for terminated employee {}",
                         u.getUsername(), employee.getEmployeeCode());
             });

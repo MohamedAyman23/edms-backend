@@ -55,6 +55,7 @@ import com.almanara.edms.notifyparty.NotifyPartyRepository;
 import com.almanara.edms.port.PortRepository;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.security.service.SessionRevocationService;
 import com.almanara.edms.shipment.entity.Shipment;
 import com.almanara.edms.shipment.mapper.ContainerMapper;
 import com.almanara.edms.shipment.mapper.ShipmentMapperImpl;
@@ -178,7 +179,7 @@ class RelationFilterFlowPostgresTest {
             EmployeeService service = new EmployeeService(employees, new EmployeeMapperImpl(), departments,
                     context.getBean(PositionRepository.class), context.getBean(UserRepository.class),
                     context.getBean(RoleRepository.class), mock(PasswordEncoder.class),
-                    mock(SequenceNumberService.class));
+                    mock(SequenceNumberService.class), mock(SessionRevocationService.class));
 
             var page = service.findAll(List.of("departmentId:eq:" + sales.getId()), null, PageRequest.of(0, 50));
             assertThat(page.content()).extracting(r -> r.employeeCode()).containsExactlyInAnyOrder("EMP-1", "EMP-3");
