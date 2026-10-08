@@ -21,6 +21,40 @@ import java.util.UUID;
 public class TemplateVersionController {
 
     private final TemplateVersionService service;
+    private final com.almanara.edms.document.template.service.TemplateMappingService mappingService;
+
+    /** The cells of the stored file, which hold tokens, and the token validation. */
+    @GetMapping("/{versionId}/analysis")
+    @PreAuthorize("hasAuthority('TEMPLATE_READ')")
+    public ResponseEntity<com.almanara.edms.document.template.dto.TemplateVersionAnalysis> analysis(
+            @PathVariable UUID versionId) throws java.io.IOException {
+        return ResponseEntity.ok(mappingService.describeVersion(versionId));
+    }
+
+    /** The template file exactly as stored (tokens included). */
+    @GetMapping("/{versionId}/file")
+    @PreAuthorize("hasAuthority('TEMPLATE_READ')")
+    public ResponseEntity<byte[]> file(@PathVariable UUID versionId) {
+        var file = mappingService.versionFile(versionId, false, service::previewVersion);
+        return attachment(file.bytes(), file.fileName());
+    }
+
+    /** The template rendered with sample data, to check how it will look. */
+    @GetMapping("/{versionId}/preview")
+    @PreAuthorize("hasAuthority('TEMPLATE_READ')")
+    public ResponseEntity<byte[]> preview(@PathVariable UUID versionId) {
+        var file = mappingService.versionFile(versionId, true, service::previewVersion);
+        return attachment(file.bytes(), file.fileName());
+    }
+
+    private static ResponseEntity<byte[]> attachment(byte[] bytes, String fileName) {
+        return ResponseEntity.ok()
+                .header("Content-Disposition",
+                        org.springframework.http.ContentDisposition.attachment()
+                                .filename(fileName.replaceAll("[^A-Za-z0-9._-]", "_")).build().toString())
+                .header("Content-Type", "application/octet-stream")
+                .body(bytes);
+    }
 
     @PostMapping("/templates/{templateId}/versions")
     @PreAuthorize("hasAuthority('TEMPLATE_CREATE')")

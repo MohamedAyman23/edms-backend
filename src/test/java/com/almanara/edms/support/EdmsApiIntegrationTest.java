@@ -47,6 +47,8 @@ import tools.jackson.databind.ObjectMapper;
         "logging.level.org.hibernate.type.descriptor.sql.BasicBinder=WARN",
         "spring.jpa.show-sql=false",
         "app.numbering.time-zone=UTC",
+        "app.file-storage.provider=local",
+        "app.file-storage.local-root=target/it-storage",
         "GRAPH_TENANT_ID=", "GRAPH_CLIENT_ID=", "GRAPH_CLIENT_SECRET=", "GRAPH_SENDER_EMAIL=",
         "app.jwt.secret=integration-test-secret-integration-test-secret-integration-test-secret-0123456789"
 })
@@ -146,6 +148,32 @@ public abstract class EdmsApiIntegrationTest {
         HttpResponse<String> res = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
         JsonNode parsed = res.body() == null || res.body().isBlank() ? null : json.readTree(res.body());
         return new Response(res.statusCode(), parsed);
+    }
+
+    /** Multipart POST (file upload): text parts plus one file part named "file". */
+    protected Response postMultipart(String path, Map<String, String> fields, String fileName, byte[] file) throws Exception {
+        String boundary = "----edms" + UUID.randomUUID();
+        var out = new java.io.ByteArrayOutputStream();
+        for (var field : fields.entrySet()) {
+            out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + field.getKey()
+                    + "\"\r\n\r\n" + field.getValue() + "\r\n").getBytes());
+        }
+        out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + fileName
+                + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes());
+        out.write(file);
+        out.write(("\r\n--" + boundary + "--\r\n").getBytes());
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .header("Authorization", "Bearer " + adminToken)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build();
+        HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
+        return new Response(res.statusCode(), res.body() == null || res.body().isBlank() ? null : json.readTree(res.body()));
+    }
+
+    /** GET returning raw bytes (downloads). */
+    protected HttpResponse<byte[]> getBytes(String path) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path))
+                .header("Authorization", "Bearer " + adminToken).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
     protected Response get(String path) throws Exception { return send("GET", path, adminToken, null); }
