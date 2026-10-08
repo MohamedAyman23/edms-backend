@@ -1,7 +1,6 @@
 package com.almanara.edms.document.engine.service;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -66,22 +65,18 @@ public class DocumentGenerationTransactionService {
                         throw new DocumentGenerationException("Generation only allowed for DRAFT or PROCESSING.");
                 }
 
-                List<DocumentSelection> selections = documentSelectionRepository.findByGeneratedDocumentId(documentId);
-                log.info(" Found {} selections for document {}", selections.size(), documentId);
-
-                List<TableData> tables = new ArrayList<>();
-                for (DocumentSelection selection : selections) {
-                        Class<?> entityClass = dataFetcherService.resolveEntityClass(selection.getTableName());
-                        if (entityClass == null) {
-                                throw new DocumentGenerationException(
-                                                "Unknown data table: " + selection.getTableName());
-                        }
-                        List<Map<String, Object>> rows = dataFetcherService.fetchData(
-                                        entityClass,
-                                        selection.getRowIds(),
-                                        selection.getFieldNames());
-                        tables.add(new TableData(selection.getTableName(), rows));
-                        log.info(" TableData for {}: {} rows", selection.getTableName(), rows.size());
+                // Synced documents read the parent data live; unsynced ones render from
+                // the frozen snapshot taken when they were unsynced.
+                List<TableData> tables;
+                if (document.isSynced()) {
+                        List<DocumentSelection> selections = documentSelectionRepository
+                                        .findByGeneratedDocumentId(documentId);
+                        log.info(" Found {} selections for document {}", selections.size(), documentId);
+                        tables = dataFetcherService.fetchTables(selections);
+                } else {
+                        tables = document.getDataSnapshot() != null ? document.getDataSnapshot() : List.of();
+                        log.info(" Using frozen snapshot ({} tables) for unsynced document {}", tables.size(),
+                                        documentId);
                 }
 
                 // Optional, per-generation user input persisted on the GeneratedDocument row

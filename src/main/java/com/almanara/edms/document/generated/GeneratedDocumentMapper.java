@@ -38,6 +38,8 @@ public interface GeneratedDocumentMapper
     // ===== Removed "ignore = true" so MapStruct maps it =====
     @Mapping(target = "runtimeValues", source = "runtimeValues")
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "synced", ignore = true)
+    @Mapping(target = "dataSnapshot", ignore = true)
     GeneratedDocument toEntity(GeneratedDocumentRequest request);
 
     @Override
@@ -58,5 +60,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "userStatus", ignore = true) // ignore userStatus when updating entity from request
     // ===== CHANGED: Removed "ignore = true" so MapStruct maps it =====
     @Mapping(target = "runtimeValues", source = "runtimeValues")
+    @Mapping(target = "synced", ignore = true)
+    @Mapping(target = "dataSnapshot", ignore = true)
     void updateEntityFromRequest(GeneratedDocumentRequest request, @MappingTarget GeneratedDocument entity);
 }

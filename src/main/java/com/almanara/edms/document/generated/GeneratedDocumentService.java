@@ -1,5 +1,6 @@
 package com.almanara.edms.document.generated;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -12,10 +13,13 @@ import com.almanara.edms.common.exception.InvalidStateTransitionException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
+import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.template.repository.TemplateVersionRepository;
 import com.almanara.edms.document.type.DocumentTypeRepository;
@@ -39,6 +43,8 @@ public class GeneratedDocumentService
     private final NumberingService numberingService;
     private final DocumentTypeRepository documentTypeRepository;
     private final TemplateVersionRepository templateVersionRepository;
+    private final DocumentSelectionRepository documentSelectionRepository;
+    private final DataFetcherService dataFetcherService;
 
     @Override
     protected BaseRepository<GeneratedDocument, UUID> repository() {
@@ -320,5 +326,58 @@ public class GeneratedDocumentService
                 old.name(), newStatus.name());
 
         return mapper.toResponse(saved);
+    }
+
+    /**
+     * One-way: stops the document following its source records. The data it
+     * currently resolves to is copied into the snapshot and used from then on.
+     */
+    @Transactional
+    public GeneratedDocumentResponse unsync(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        requireEditable(doc, "unsync");
+        if (!doc.isSynced()) {
+            throw new IllegalStateException("Document is already unsynced: " + doc.getDocumentNumber());
+        }
+
+        doc.setDataSnapshot(dataFetcherService.fetchTables(documentSelectionRepository.findByGeneratedDocumentId(id)));
+        doc.setSynced(false);
+        GeneratedDocument saved = repository.save(doc);
+
+        auditLogService.logAction("GeneratedDocument", id.toString(), "UNSYNC", "synced=true", "synced=false");
+        log.info("Document unsynced: {}", saved.getDocumentNumber());
+        return mapper.toResponse(saved);
+    }
+
+    public List<TableData> getSnapshot(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.isSynced()) {
+            throw new IllegalStateException("Document is synced and has no snapshot: " + doc.getDocumentNumber());
+        }
+        return doc.getDataSnapshot();
+    }
+
+    /** Replaces the frozen snapshot of an unsynced document. Source records are untouched. */
+    @Transactional
+    public GeneratedDocumentResponse updateSnapshot(UUID id, List<TableData> snapshot) {
+        GeneratedDocument doc = getOrThrow(id);
+        requireEditable(doc, "edit the snapshot of");
+        if (doc.isSynced()) {
+            throw new IllegalStateException(
+                    "Document is synced; unsync it before editing its data: " + doc.getDocumentNumber());
+        }
+
+        doc.setDataSnapshot(snapshot);
+        GeneratedDocument saved = repository.save(doc);
+        auditLogService.logAction("GeneratedDocument", id.toString(), "SNAPSHOT_UPDATE", null, null);
+        return mapper.toResponse(saved);
+    }
+
+    private void requireEditable(GeneratedDocument doc, String action) {
+        if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
+                doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED ||
+                doc.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
+            throw new IllegalStateException("Cannot " + action + " document with status: " + doc.getStatus());
+        }
     }
 }

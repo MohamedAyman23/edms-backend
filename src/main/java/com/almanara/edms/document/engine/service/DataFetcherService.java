@@ -13,6 +13,10 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.exception.DocumentGenerationException;
+import com.almanara.edms.document.selection.entity.DocumentSelection;
+
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -84,6 +88,23 @@ public class DataFetcherService {
 
                 log.info(" fetchData: returned {} rows: {}", rows.size(), rows);
                 return rows;
+        }
+
+        /**
+         * Resolves a document's selections against the current database state.
+         */
+        public List<TableData> fetchTables(List<DocumentSelection> selections) {
+                List<TableData> tables = new ArrayList<>();
+                for (DocumentSelection selection : selections) {
+                        Class<?> entityClass = resolveEntityClass(selection.getTableName());
+                        if (entityClass == null) {
+                                throw new DocumentGenerationException(
+                                                "Unknown data table: " + selection.getTableName());
+                        }
+                        tables.add(new TableData(selection.getTableName(),
+                                        fetchData(entityClass, selection.getRowIds(), selection.getFieldNames())));
+                }
+                return tables;
         }
 
         /**

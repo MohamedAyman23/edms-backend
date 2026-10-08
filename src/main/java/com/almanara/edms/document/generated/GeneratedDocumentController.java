@@ -2,6 +2,7 @@ package com.almanara.edms.document.generated;
 
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.web.AbstractCrudController;
+import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.file.dto.FileDownloadResponse;
@@ -107,6 +108,29 @@ public class GeneratedDocumentController
     @PreAuthorize("hasAuthority('DOCUMENT_UPDATE')")
     public ResponseEntity<GeneratedDocumentResponse> changeStatus(@PathVariable UUID id, @RequestParam String status) {
         return ResponseEntity.ok(service.changeStatus(id, status));
+    }
+
+    @PatchMapping("/{id}/unsync")
+    @PreAuthorize("hasAuthority('DOCUMENT_UPDATE')")
+    public ResponseEntity<GeneratedDocumentResponse> unsync(@PathVariable UUID id,
+            @RequestParam boolean confirm) {
+        if (!confirm) {
+            throw new IllegalArgumentException("Unsyncing cannot be undone; pass confirm=true to proceed.");
+        }
+        return ResponseEntity.ok(service.unsync(id));
+    }
+
+    @GetMapping("/{id}/snapshot")
+    @PreAuthorize("hasAuthority('DOCUMENT_READ')")
+    public ResponseEntity<List<TableData>> getSnapshot(@PathVariable UUID id) {
+        return ResponseEntity.ok(service.getSnapshot(id));
+    }
+
+    @PutMapping("/{id}/snapshot")
+    @PreAuthorize("hasAuthority('DOCUMENT_UPDATE')")
+    public ResponseEntity<GeneratedDocumentResponse> updateSnapshot(@PathVariable UUID id,
+            @RequestBody @Valid List<TableData> snapshot) {
+        return ResponseEntity.ok(service.updateSnapshot(id, snapshot));
     }
 
     @PostMapping("/{id}/regenerate")

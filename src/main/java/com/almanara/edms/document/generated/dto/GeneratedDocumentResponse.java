@@ -16,6 +16,7 @@ public record GeneratedDocumentResponse(
                 Long fileSize,
                 String mimeType,
                 String documentVersion,
+                boolean synced,
                 boolean active,
                 Instant createdAt,
                 Instant updatedAt,
