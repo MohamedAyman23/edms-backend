@@ -52,6 +52,31 @@ public class NumberingConfiguration extends BaseEntity {
     }
 
     /**
+     * The document type owns the numbering scheme; this row only keeps the counter plus a copy of
+     * the scheme. Called under the row lock before every allocation so the copy cannot drift.
+     * A type without a scheme (legacy rows) keeps this row's own values.
+     */
+    public void adoptScheme(DocumentType type) {
+        if (type == null || !type.hasNumberingScheme()) {
+            return;
+        }
+        prefix = type.getNumberingPrefix();
+        suffix = type.getNumberingSuffix();
+        padding = type.getNumberingPadding();
+        sequenceStart = type.getNumberingSequenceStart();
+        resetPolicy = type.getResetPolicy();
+    }
+
+    /** Pushes this row's scheme onto the document type (used by the legacy numbering-configuration API). */
+    public void publishSchemeTo(DocumentType type) {
+        type.setNumberingPrefix(prefix);
+        type.setNumberingSuffix(suffix == null || suffix.isBlank() ? null : suffix);
+        type.setNumberingPadding(padding);
+        type.setNumberingSequenceStart(sequenceStart);
+        type.setResetPolicy(resetPolicy);
+    }
+
+    /**
      * Reserve and format one number. The caller must hold a database write lock
      * on this configuration until the allocation transaction commits.
      * currentSequence always contains the last allocated value (zero if unused).

@@ -20,6 +20,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -50,6 +51,7 @@ import tools.jackson.databind.ObjectMapper;
         "app.jwt.secret=integration-test-secret-integration-test-secret-integration-test-secret-0123456789"
 })
 @ActiveProfiles("dev")
+@Import(EdmsApiIntegrationTest.ClockConfiguration.class)
 public abstract class EdmsApiIntegrationTest {
 
     private static final String URL = System.getenv("EDMS_TEST_JDBC_URL");
@@ -62,9 +64,10 @@ public abstract class EdmsApiIntegrationTest {
 
     @TestConfiguration
     static class ClockConfiguration {
-        @Bean
+        // A different bean name from production's, with @Primary, so it wins injection by type.
+        @Bean("testNumberingClock")
         @Primary
-        Clock numberingClock() {
+        Clock testNumberingClock() {
             return CLOCK;
         }
     }
@@ -90,7 +93,7 @@ public abstract class EdmsApiIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired protected JdbcTemplate jdbc;
-    @Autowired PasswordEncoder passwordEncoder;
+    @Autowired protected PasswordEncoder passwordEncoder;
     protected final ObjectMapper json = new ObjectMapper();
     private final HttpClient http = HttpClient.newHttpClient();
     private String adminToken;

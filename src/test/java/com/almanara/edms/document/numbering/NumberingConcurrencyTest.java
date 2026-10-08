@@ -4,6 +4,8 @@ import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration.ResetPolicy;
 import com.almanara.edms.document.type.DocumentTypeRepository;
+import com.almanara.edms.document.signature.entity.Signature;
+import com.almanara.edms.document.template.entity.Template;
 import com.almanara.edms.document.type.entity.DocumentType;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -81,8 +83,10 @@ class NumberingConcurrencyTest {
         var factory = new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(dataSource);
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        // DocumentType references Template (default template), which references TemplateVersion and Signature.
         factory.setPackagesToScan(
-                NumberingConfiguration.class.getPackageName(), DocumentType.class.getPackageName());
+                NumberingConfiguration.class.getPackageName(), DocumentType.class.getPackageName(),
+                Template.class.getPackageName(), Signature.class.getPackageName());
         factory.setJpaPropertyMap(Map.of(
                 "hibernate.hbm2ddl.auto", "create-drop",
                 "hibernate.default_schema", schema,

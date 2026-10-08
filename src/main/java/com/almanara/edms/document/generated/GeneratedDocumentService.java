@@ -19,6 +19,7 @@ import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.template.entity.Template;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.template.repository.TemplateVersionRepository;
 import com.almanara.edms.document.type.DocumentTypeRepository;
@@ -146,14 +147,18 @@ public class GeneratedDocumentService
         DocumentType documentType = documentTypeRepository.findById(request.documentTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Document type not found: " + request.documentTypeId()));
 
-        // Determine format from request – default to PDF if not provided
+        // Format from the request; otherwise the type's default template's format; otherwise PDF.
         String format = (request.format() != null && !request.format().isBlank())
                 ? request.format().toUpperCase()
-                : "PDF";
+                : documentType.getDefaultTemplate() != null
+                        ? documentType.getDefaultTemplate().getFormat().toUpperCase()
+                        : "PDF";
 
-        // Fetch the latest published template version for this document type and format
-        TemplateVersion templateVersion = templateVersionRepository
-                .findLatestPublishedVersionByDocumentTypeAndFormat(documentType.getId(), format)
+        // The type's default template wins when it has a published version in this format;
+        // otherwise the latest published version for this document type and format.
+        TemplateVersion templateVersion = defaultTemplateVersion(documentType, format)
+                .or(() -> templateVersionRepository
+                        .findLatestPublishedVersionByDocumentTypeAndFormat(documentType.getId(), format))
                 .orElseThrow(() -> new IllegalStateException(
                         "No published template found for format: " + format + ". Please publish a template first."));
 
@@ -337,6 +342,16 @@ public class GeneratedDocumentService
                 old.name(), newStatus.name());
 
         return mapper.toResponse(saved);
+    }
+
+    private java.util.Optional<TemplateVersion> defaultTemplateVersion(DocumentType documentType, String format) {
+        Template template = documentType.getDefaultTemplate();
+        if (template == null || !template.isActive() || !format.equalsIgnoreCase(template.getFormat())) {
+            return java.util.Optional.empty();
+        }
+        TemplateVersion published = template.getPublishedVersion();
+        return published != null && "PUBLISHED".equals(published.getStatus().name())
+                ? java.util.Optional.of(published) : java.util.Optional.empty();
     }
 
     private Shipment resolveShipment(UUID shipmentId) {

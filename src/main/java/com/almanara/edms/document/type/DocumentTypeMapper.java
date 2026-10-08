@@ -14,6 +14,8 @@ public interface DocumentTypeMapper
                 extends EntityMapper<DocumentType, DocumentTypeResponse, DocumentTypeRequest> {
 
         @Override
+        @Mapping(target = "defaultTemplateId", source = "defaultTemplate.id")
+        @Mapping(target = "defaultTemplateName", source = "defaultTemplate.name")
         DocumentTypeResponse toResponse(DocumentType entity);
 
         @Override
@@ -26,6 +28,12 @@ public interface DocumentTypeMapper
         @Mapping(target = "version", ignore = true)
         @Mapping(target = "active", ignore = true)
         @Mapping(target = "userStatus", ignore = true)
+        @Mapping(target = "numberingPrefix", ignore = true)
+        @Mapping(target = "numberingSuffix", ignore = true)
+        @Mapping(target = "numberingPadding", ignore = true)
+        @Mapping(target = "numberingSequenceStart", ignore = true)
+        @Mapping(target = "resetPolicy", ignore = true)
+        @Mapping(target = "defaultTemplate", ignore = true)
         DocumentType toEntity(DocumentTypeRequest request);
 
         @Override
@@ -38,6 +46,12 @@ public interface DocumentTypeMapper
         @Mapping(target = "version", ignore = true)
         @Mapping(target = "active", ignore = true)
         @Mapping(target = "userStatus", ignore = true)
+        @Mapping(target = "numberingPrefix", ignore = true)
+        @Mapping(target = "numberingSuffix", ignore = true)
+        @Mapping(target = "numberingPadding", ignore = true)
+        @Mapping(target = "numberingSequenceStart", ignore = true)
+        @Mapping(target = "resetPolicy", ignore = true)
+        @Mapping(target = "defaultTemplate", ignore = true)
         void updateEntityFromRequest(
                         DocumentTypeRequest request,
                         @MappingTarget DocumentType entity);

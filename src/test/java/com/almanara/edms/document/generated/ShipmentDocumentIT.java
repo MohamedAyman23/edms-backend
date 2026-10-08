@@ -17,12 +17,9 @@ class ShipmentDocumentIT extends EdmsApiIntegrationTest {
 
     private UUID createPublishedDocumentType(String base) throws Exception {
         String code = base + UUID.randomUUID().toString().substring(0, 3).toUpperCase(); // re-runnable on a used database
-        Response type = post("/document-types", Map.of("code", code, "name", code + " test type"));
-        type.expect(201);
+        Response type = post("/document-types", Map.of("code", code, "name", code + " test type",
+                "numberingPrefix", code, "numberingPadding", 4)).expect(201);
         UUID typeId = UUID.fromString(type.body().get("id").asString());
-
-        post("/numbering/configurations", Map.of(
-                "documentTypeId", typeId.toString(), "prefix", code, "padding", 4, "sequenceStart", 1, "resetPolicy", "NEVER")).expect(200);
 
         UUID templateId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();

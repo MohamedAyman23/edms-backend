@@ -23,6 +23,11 @@ public interface NumberingConfigurationRepository extends BaseRepository<Numberi
             "WHERE nc.documentType.code = :code AND nc.active = true AND nc.documentType.active = true")
     Optional<NumberingConfiguration> findForUpdateByDocumentTypeCode(@Param("code") String code);
 
+    /** Counter row for a type whether or not it is currently active (a cleared scheme deactivates it). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT nc FROM NumberingConfiguration nc WHERE nc.documentType.id = :documentTypeId")
+    Optional<NumberingConfiguration> findForUpdateByDocumentTypeId(@Param("documentTypeId") UUID documentTypeId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT nc FROM NumberingConfiguration nc WHERE nc.id = :id AND nc.active = true")
     Optional<NumberingConfiguration> findForUpdateById(@Param("id") UUID id);
