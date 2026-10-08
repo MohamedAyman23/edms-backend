@@ -63,6 +63,7 @@ public class SecurityConfig {
         configuration.setAllowedOrigins(Arrays.asList(origins));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("*"));
+        configuration.setExposedHeaders(Arrays.asList("Content-Disposition")); // so downloads keep their file name
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 
