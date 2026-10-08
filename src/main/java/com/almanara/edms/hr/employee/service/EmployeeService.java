@@ -396,7 +396,9 @@ public class EmployeeService
         user.setAccountNonLocked(true);
 
         if (request.roleIds() != null && !request.roleIds().isEmpty()) {
-            List<Role> roles = roleRepository.findAllById(request.roleIds());
+            List<Role> roles = roleRepository.findAllById(request.roleIds()).stream()
+                    .filter(role -> role.isActive())
+                    .toList();
             if (roles.size() != request.roleIds().size()) {
                 throw new ResourceNotFoundException("One or more role IDs not found");
             }
@@ -439,7 +441,10 @@ public class EmployeeService
             throw new AccessDeniedException("Not authenticated");
         }
 
-        List<Role> targetRoles = roleRepository.findAllById(roleIds);
+        // F8: an inactive (soft-deleted) role is treated as not found.
+        List<Role> targetRoles = roleRepository.findAllById(roleIds).stream()
+                .filter(role -> role.isActive())
+                .toList();
         if (targetRoles.size() != roleIds.size()) {
             throw new ResourceNotFoundException("One or more role IDs not found");
         }

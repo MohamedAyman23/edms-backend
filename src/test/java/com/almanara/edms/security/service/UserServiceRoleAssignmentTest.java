@@ -26,6 +26,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.security.dto.UserRequest;
 import com.almanara.edms.security.entity.Permission;
 import com.almanara.edms.security.entity.Role;
@@ -47,6 +48,7 @@ class UserServiceRoleAssignmentTest {
     private Role viewer;
     private Role userUpdater;
     private Role userCreator;
+    private Role retired;
 
     @BeforeEach
     void setUp() {
@@ -56,8 +58,10 @@ class UserServiceRoleAssignmentTest {
         viewer = role("VIEWER", "SHIPMENT_READ");
         userUpdater = role("USER_UPDATER", "USER_UPDATE");
         userCreator = role("USER_CREATOR", "USER_CREATE");
+        retired = role("RETIRED", "SHIPMENT_READ");
+        retired.setActive(false);
         Map<UUID, Role> roles = Map.of(administrator.getId(), administrator, viewer.getId(), viewer,
-                userUpdater.getId(), userUpdater, userCreator.getId(), userCreator);
+                userUpdater.getId(), userUpdater, userCreator.getId(), userCreator, retired.getId(), retired);
         when(roleRepository.findAllById(any())).thenAnswer(inv -> {
             Collection<UUID> ids = inv.getArgument(0);
             return ids.stream().map(roles::get).toList();
@@ -137,6 +141,34 @@ class UserServiceRoleAssignmentTest {
 
         service.update(target.getId(), request(viewer));
 
+        verify(repository).save(target);
+        assertThat(target.getRoles()).containsExactly(viewer);
+    }
+
+    @Test
+    void inactiveRoleIsRejectedAsNotFoundOnCreateAndUpdate() {
+        authenticateAs(user(administrator));
+        User target = existingUser(viewer);
+
+        assertThatThrownBy(() -> service.create(request(viewer, retired)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.update(target.getId(), request(viewer, retired)))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        verify(repository, never()).save(any());
+        assertThat(target.getRoles()).containsExactly(viewer);
+    }
+
+    @Test
+    void inactiveRoleAlreadyAssignedIsRejectedWhenResentAndDroppedWhenOmitted() {
+        authenticateAs(user(administrator));
+        User target = existingUser(viewer, retired);
+
+        assertThatThrownBy(() -> service.update(target.getId(), request(viewer, retired)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(repository, never()).save(any());
+
+        service.update(target.getId(), request(viewer));
         verify(repository).save(target);
         assertThat(target.getRoles()).containsExactly(viewer);
     }

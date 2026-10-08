@@ -26,6 +26,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.security.dto.RolePermissionPatchRequest;
 import com.almanara.edms.security.dto.RoleRequest;
 import com.almanara.edms.security.entity.Permission;
@@ -46,6 +47,7 @@ class RoleServicePermissionGrantTest {
     private final Permission held = permission("SHIPMENT_READ");
     private final Permission unheld = permission("USER_DELETE");
     private final Permission existingUnheld = permission("INVOICE_READ");
+    private final Permission inactive = inactivePermission("SHIPMENT_READ_LEGACY");
     private Role role;
 
     @BeforeEach
@@ -53,7 +55,7 @@ class RoleServicePermissionGrantTest {
         service = new RoleService(repository, new RoleMapperImpl(), permissionRepository,
                 mock(AuditLogService.class));
         Map<UUID, Permission> permissions = Map.of(held.getId(), held, unheld.getId(), unheld,
-                existingUnheld.getId(), existingUnheld);
+                existingUnheld.getId(), existingUnheld, inactive.getId(), inactive);
         when(permissionRepository.findAllById(any())).thenAnswer(inv -> {
             Collection<UUID> ids = inv.getArgument(0);
             return ids.stream().map(permissions::get).toList();
@@ -67,7 +69,7 @@ class RoleServicePermissionGrantTest {
         role.setPermissions(new HashSet<>(Set.of(existingUnheld)));
         when(repository.findById(role.getId())).thenReturn(Optional.of(role));
 
-        authenticateWith("ROLE_CREATE", "ROLE_UPDATE", held.getName());
+        authenticateWith("ROLE_CREATE", "ROLE_UPDATE", held.getName(), inactive.getName());
     }
 
     @AfterEach
@@ -134,6 +136,34 @@ class RoleServicePermissionGrantTest {
         assertThat(role.getPermissions()).isEmpty();
     }
 
+    @Test
+    void inactivePermissionIsRejectedAsNotFoundOnEveryAddPath() {
+        assertThatThrownBy(() -> service.update(role.getId(), request(existingUnheld, inactive)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.patchPermissions(role.getId(),
+                new RolePermissionPatchRequest(ids(inactive), null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.addPermissions(role.getId(), ids(inactive)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertUnchanged();
+
+        assertThatThrownBy(() -> service.create(new RoleRequest("NEW_ROLE", null, ids(held, inactive), null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void inactivePermissionAlreadyOnRoleIsRejectedWhenResentAndDroppedWhenOmitted() {
+        role.getPermissions().add(inactive);
+
+        assertThatThrownBy(() -> service.update(role.getId(), request(existingUnheld, inactive)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(repository, never()).save(any());
+
+        service.update(role.getId(), request(existingUnheld));
+        assertThat(role.getPermissions()).containsExactly(existingUnheld);
+    }
+
     // ==================== helpers ====================
 
     private void assertUnchanged() {
@@ -146,6 +176,12 @@ class RoleServicePermissionGrantTest {
         permission.setId(UUID.randomUUID());
         permission.setActive(true);
         permission.setName(name);
+        return permission;
+    }
+
+    private static Permission inactivePermission(String name) {
+        Permission permission = permission(name);
+        permission.setActive(false);
         return permission;
     }
 

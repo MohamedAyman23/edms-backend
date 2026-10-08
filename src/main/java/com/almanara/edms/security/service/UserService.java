@@ -77,7 +77,10 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         if (roleIds == null || roleIds.isEmpty()) {
             return new HashSet<>();
         }
-        Set<Role> roles = new HashSet<>(roleRepository.findAllById(roleIds));
+        // F8: an inactive (soft-deleted) role is treated as not found, even if the user already holds it.
+        Set<Role> roles = roleRepository.findAllById(roleIds).stream()
+                .filter(role -> role.isActive())
+                .collect(Collectors.toCollection(HashSet::new));
         if (roles.size() != roleIds.size()) {
             throw new ResourceNotFoundException("One or more role IDs not found");
         }

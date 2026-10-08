@@ -112,7 +112,10 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         if (permissionIds == null || permissionIds.isEmpty()) {
             return new HashSet<>();
         }
-        Set<Permission> permissions = new HashSet<>(permissionRepository.findAllById(permissionIds));
+        // F8: an inactive (soft-deleted) permission is treated as not found, even if the role already has it.
+        Set<Permission> permissions = permissionRepository.findAllById(permissionIds).stream()
+                .filter(permission -> permission.isActive())
+                .collect(Collectors.toCollection(HashSet::new));
         if (permissions.size() != permissionIds.size()) {
             throw new ResourceNotFoundException("One or more permission IDs not found");
         }

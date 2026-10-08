@@ -27,6 +27,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.service.SequenceNumberService;
 import com.almanara.edms.hr.department.repository.DepartmentRepository;
 import com.almanara.edms.hr.employee.dto.EmployeeRequest;
@@ -100,6 +101,17 @@ class EmployeeServiceRoleGrantTest {
         service.create(request());
 
         verify(userRepository).save(any(User.class));
+    }
+
+    @Test
+    void inactiveRoleIsRejectedAsNotFound() {
+        authenticateWith("EMPLOYEE_CREATE", "SHIPMENT_READ", "INVOICE_READ");
+        clerk.setActive(false);
+
+        assertThatThrownBy(() -> service.create(request()))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("One or more role IDs not found");
+        verify(userRepository, never()).save(any());
     }
 
     @Test
