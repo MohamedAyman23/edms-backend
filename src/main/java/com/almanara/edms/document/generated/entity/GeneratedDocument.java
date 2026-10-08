@@ -3,6 +3,7 @@ package com.almanara.edms.document.generated.entity;
 import com.almanara.edms.common.entity.BaseEntity;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.type.entity.DocumentType;
+import com.almanara.edms.shipment.entity.Shipment;
 import com.almanara.edms.document.engine.dto.TableData;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -31,6 +32,11 @@ public class GeneratedDocument extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "template_version_id")
     private TemplateVersion templateVersion;
+
+    /** Parent shipment; synced documents resolve shipment data through it. Null for documents not tied to one. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "shipment_id")
+    private Shipment shipment;
 
     @Column(name = "status", nullable = false, length = 20)
     @Enumerated(EnumType.STRING)

@@ -17,6 +17,8 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "documentTypeCode", source = "documentType.code")
     @Mapping(target = "documentTypeName", source = "documentType.name")
     @Mapping(target = "templateVersionId", source = "templateVersion.id")
+    @Mapping(target = "shipmentId", source = "shipment.id")
+    @Mapping(target = "shipmentNumber", source = "shipment.shipmentNumber")
 
     GeneratedDocumentResponse toResponse(GeneratedDocument entity);
 
@@ -31,6 +33,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "documentVersion", ignore = true)
     @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "templateVersion", ignore = true)
+    @Mapping(target = "shipment", ignore = true)
     @Mapping(target = "status", ignore = true)
     @Mapping(target = "generationStatus", ignore = true)
     @Mapping(target = "generationAttempts", ignore = true)
@@ -53,6 +56,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "documentVersion", ignore = true)
     @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "templateVersion", ignore = true)
+    @Mapping(target = "shipment", ignore = true)
     @Mapping(target = "status", ignore = true)
     @Mapping(target = "generationStatus", ignore = true)
     @Mapping(target = "generationAttempts", ignore = true)

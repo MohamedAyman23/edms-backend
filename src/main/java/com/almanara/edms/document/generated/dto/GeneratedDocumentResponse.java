@@ -10,6 +10,8 @@ public record GeneratedDocumentResponse(
                 String documentTypeCode,
                 String documentTypeName,
                 UUID templateVersionId,
+                UUID shipmentId,
+                String shipmentNumber,
                 String status,
                 String fileName,
                 String storageKey,

@@ -31,5 +31,12 @@ public record UnifiedDocumentGenerationRequest(
          * pinned on the template version is used (or no signature if the
          * template has none).
          */
-        UUID signatureId
+        UUID signatureId,
+
+        /**
+         * Optional parent shipment. A synced document resolves shipment data
+         * (shipment, its containers and related parties) through it; the
+         * explicit selections add to, and take precedence over, that data.
+         */
+        UUID shipmentId
 ) {}

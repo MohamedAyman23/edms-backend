@@ -14,15 +14,16 @@ import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.document.engine.dto.TableData;
-import com.almanara.edms.document.engine.service.DataFetcherService;
+import com.almanara.edms.document.engine.service.DocumentDataResolver;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.numbering.NumberingService;
-import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.template.repository.TemplateVersionRepository;
 import com.almanara.edms.document.type.DocumentTypeRepository;
+import com.almanara.edms.shipment.entity.Shipment;
+import com.almanara.edms.shipment.repository.ShipmentRepository;
 import com.almanara.edms.document.type.entity.DocumentType;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
@@ -43,8 +44,8 @@ public class GeneratedDocumentService
     private final NumberingService numberingService;
     private final DocumentTypeRepository documentTypeRepository;
     private final TemplateVersionRepository templateVersionRepository;
-    private final DocumentSelectionRepository documentSelectionRepository;
-    private final DataFetcherService dataFetcherService;
+    private final DocumentDataResolver documentDataResolver;
+    private final ShipmentRepository shipmentRepository;
 
     @Override
     protected BaseRepository<GeneratedDocument, UUID> repository() {
@@ -174,6 +175,7 @@ public class GeneratedDocumentService
         doc.setDocumentNumber(documentNumber);
         doc.setDocumentType(documentType);
         doc.setTemplateVersion(templateVersion);   // critical
+        doc.setShipment(resolveShipment(request.shipmentId()));
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
 
         if (request.fileName() == null || request.fileName().isBlank()) {
@@ -224,6 +226,15 @@ public class GeneratedDocumentService
         }
 
         mapper.updateEntityFromRequest(request, existing);
+        // An omitted shipmentId leaves the link alone. Re-pointing is only meaningful
+        // while synced: an unsynced document renders from its frozen snapshot.
+        if (request.shipmentId() != null) {
+            if (!existing.isSynced()) {
+                throw new IllegalStateException(
+                        "Document is unsynced and renders from its snapshot; its shipment can no longer change.");
+            }
+            existing.setShipment(resolveShipment(request.shipmentId()));
+        }
         GeneratedDocument saved = repository.save(existing);
         log.info("Generated document updated: {}", saved.getDocumentNumber());
 
@@ -328,6 +339,15 @@ public class GeneratedDocumentService
         return mapper.toResponse(saved);
     }
 
+    private Shipment resolveShipment(UUID shipmentId) {
+        if (shipmentId == null) {
+            return null;
+        }
+        return shipmentRepository.findById(shipmentId)
+                .filter(Shipment::isActive)
+                .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + shipmentId));
+    }
+
     /**
      * One-way: stops the document following its source records. The data it
      * currently resolves to is copied into the snapshot and used from then on.
@@ -340,7 +360,7 @@ public class GeneratedDocumentService
             throw new IllegalStateException("Document is already unsynced: " + doc.getDocumentNumber());
         }
 
-        doc.setDataSnapshot(dataFetcherService.fetchTables(documentSelectionRepository.findByGeneratedDocumentId(id)));
+        doc.setDataSnapshot(documentDataResolver.resolve(doc));
         doc.setSynced(false);
         GeneratedDocument saved = repository.save(doc);
 

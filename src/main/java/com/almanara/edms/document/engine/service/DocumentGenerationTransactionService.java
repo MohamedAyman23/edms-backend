@@ -19,7 +19,6 @@ import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
-import com.almanara.edms.document.selection.entity.DocumentSelection;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.finance.document.service.FinancialDocumentService;
 
@@ -33,7 +32,7 @@ public class DocumentGenerationTransactionService {
 
         private final GeneratedDocumentRepository generatedDocumentRepository;
         private final DocumentSelectionRepository documentSelectionRepository;
-        private final DataFetcherService dataFetcherService;
+        private final DocumentDataResolver documentDataResolver;
         private final GeneratedDocumentMapper generatedDocumentMapper;
         private final FinancialDocumentService financialDocumentService;
 
@@ -69,10 +68,8 @@ public class DocumentGenerationTransactionService {
                 // the frozen snapshot taken when they were unsynced.
                 List<TableData> tables;
                 if (document.isSynced()) {
-                        List<DocumentSelection> selections = documentSelectionRepository
-                                        .findByGeneratedDocumentId(documentId);
-                        log.info(" Found {} selections for document {}", selections.size(), documentId);
-                        tables = dataFetcherService.fetchTables(selections);
+                        tables = documentDataResolver.resolve(document);
+                        log.info(" Resolved {} tables for document {}", tables.size(), documentId);
                 } else {
                         tables = document.getDataSnapshot() != null ? document.getDataSnapshot() : List.of();
                         log.info(" Using frozen snapshot ({} tables) for unsynced document {}", tables.size(),

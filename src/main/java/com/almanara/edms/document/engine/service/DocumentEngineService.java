@@ -14,7 +14,6 @@ import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
-import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.signature.entity.Signature;
 import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.template.entity.TemplateVersion;
@@ -37,7 +36,7 @@ public class DocumentEngineService {
         private final ExcelTemplateRenderer excelTemplateRenderer;
         private final FileStorageService fileStorageService;
         private final GeneratedDocumentService generatedDocumentService;
-        private final DocumentSelectionRepository documentSelectionRepository;
+        private final DocumentDataResolver documentDataResolver;
         private final WordFileTemplateRenderer wordFileTemplateRenderer;
 
         /**
@@ -332,10 +331,10 @@ public class DocumentEngineService {
 
                 DocumentFormat.fromString(format);
 
-                boolean hasSelections = documentSelectionRepository.existsByGeneratedDocumentId(documentId);
-                if (!hasSelections) {
-                        throw new IllegalArgumentException("No selections found for document: " + documentId +
-                                        ". Cannot generate. Add selections first.");
+                // Unsynced documents render from their snapshot; synced ones need a shipment or selections.
+                if (doc.isSynced() && !documentDataResolver.hasSource(doc)) {
+                        throw new IllegalArgumentException("No shipment or selections found for document: " + documentId +
+                                        ". Cannot generate. Link a shipment or add selections first.");
                 }
 
                 log.debug("Validation passed for document {}", documentId);

@@ -22,11 +22,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.document.engine.dto.TableData;
-import com.almanara.edms.document.engine.service.DataFetcherService;
+import com.almanara.edms.document.engine.service.DocumentDataResolver;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
-import com.almanara.edms.document.selection.DocumentSelectionRepository;
-import com.almanara.edms.document.selection.entity.DocumentSelection;
 
 @ExtendWith(MockitoExtension.class)
 class GeneratedDocumentSyncTest {
@@ -34,13 +32,11 @@ class GeneratedDocumentSyncTest {
     @Mock GeneratedDocumentRepository repository;
     @Mock GeneratedDocumentMapper mapper;
     @Mock AuditLogService auditLogService;
-    @Mock DocumentSelectionRepository documentSelectionRepository;
-    @Mock DataFetcherService dataFetcherService;
+    @Mock DocumentDataResolver documentDataResolver;
     @InjectMocks GeneratedDocumentService service;
 
     private final UUID id = UUID.randomUUID();
     private GeneratedDocument doc;
-    private final List<DocumentSelection> selections = List.of(new DocumentSelection());
     private final List<TableData> live = List.of(new TableData("shipments", List.of(Map.of("vesselName", "MSC AURORA"))));
 
     @BeforeEach
@@ -59,8 +55,7 @@ class GeneratedDocumentSyncTest {
 
     @Test
     void unsyncFreezesCurrentLiveData() {
-        when(documentSelectionRepository.findByGeneratedDocumentId(id)).thenReturn(selections);
-        when(dataFetcherService.fetchTables(selections)).thenReturn(live);
+        when(documentDataResolver.resolve(doc)).thenReturn(live);
         when(repository.save(doc)).thenReturn(doc);
 
         service.unsync(id);
