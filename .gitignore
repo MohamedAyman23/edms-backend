@@ -54,4 +54,5 @@ target/generated-sources/
 *.zip
 *.7z
 *.tar
-*.gzlocal-storage/
+*.gz
+local-storage/
