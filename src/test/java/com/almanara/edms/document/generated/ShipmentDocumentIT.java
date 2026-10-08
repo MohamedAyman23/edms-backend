@@ -75,6 +75,10 @@ class ShipmentDocumentIT extends EdmsApiIntegrationTest {
                 "generatedDocumentId", docId, "tableName", "customers",
                 "rowIds", List.of(customerId), "fieldNames", List.of("companyName")))).expect(200);
 
+        // Typed-in values persist on the document, in either state
+        JsonNode typed = put("/documents/" + docId + "/runtime-values", Map.of("invoiceDate", "2026-08-28")).expect(200).body();
+        assertThat(typed.get("runtimeValues").get("invoiceDate").asString()).isEqualTo("2026-08-28");
+
         // While synced, /data is live
         assertThat(table(get("/documents/" + docId + "/data").expect(200).body(), "containers").get("rows")).hasSize(2);
 

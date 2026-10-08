@@ -19,6 +19,7 @@ public record GeneratedDocumentResponse(
                 String mimeType,
                 String documentVersion,
                 boolean synced,
+                java.util.Map<String, String> runtimeValues,
                 boolean active,
                 Instant createdAt,
                 Instant updatedAt,

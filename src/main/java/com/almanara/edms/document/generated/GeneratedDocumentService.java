@@ -418,6 +418,15 @@ public class GeneratedDocumentService
         return mapper.toResponse(saved);
     }
 
+    /** Replaces the values typed in for the document's {{runtime:...}} tokens. */
+    @Transactional
+    public GeneratedDocumentResponse updateRuntimeValues(UUID id, java.util.Map<String, String> values) {
+        GeneratedDocument doc = getOrThrow(id);
+        requireEditable(doc, "edit the typed values of");
+        doc.setRuntimeValues(values);
+        return mapper.toResponse(repository.save(doc));
+    }
+
     private void requireEditable(GeneratedDocument doc, String action) {
         if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
                 doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED ||

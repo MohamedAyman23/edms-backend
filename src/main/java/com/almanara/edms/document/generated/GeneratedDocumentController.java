@@ -120,6 +120,13 @@ public class GeneratedDocumentController
         return ResponseEntity.ok(service.unsync(id));
     }
 
+    @PutMapping("/{id}/runtime-values")
+    @PreAuthorize("hasAuthority('DOCUMENT_UPDATE')")
+    public ResponseEntity<GeneratedDocumentResponse> updateRuntimeValues(@PathVariable UUID id,
+            @RequestBody java.util.Map<String, String> values) {
+        return ResponseEntity.ok(service.updateRuntimeValues(id, values));
+    }
+
     @GetMapping("/{id}/data")
     @PreAuthorize("hasAuthority('DOCUMENT_READ')")
     public ResponseEntity<List<TableData>> getData(@PathVariable UUID id) {
