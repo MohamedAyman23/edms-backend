@@ -27,6 +27,7 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "currentSequence", ignore = true)
+    @Mapping(target = "sequencePeriod", ignore = true)
     // documentType is intentionally NOT mapped here. Building a transient
     // DocumentType stub (new DocumentType() + setId()) causes Hibernate to
     // throw PropertyValueException ("uninitialized version value") because
@@ -49,6 +50,7 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     @Mapping(target = "active", ignore = true)
     
     @Mapping(target = "currentSequence", ignore = true)
+    @Mapping(target = "sequencePeriod", ignore = true)
     // Same reasoning as toEntity above — documentType is resolved and set
     // explicitly in NumberingService, not here.
     @Mapping(target = "documentType", ignore = true)

@@ -7,6 +7,10 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.Locale;
+
 @Getter
 @Setter
 @NoArgsConstructor
@@ -30,6 +34,10 @@ public class NumberingConfiguration extends BaseEntity {
     @Column(name = "current_sequence", nullable = false)
     private Long currentSequence = 0L;
 
+    // Null on migrated rows until the first allocation adopts the current period.
+    @Column(name = "sequence_period", length = 7)
+    private String sequencePeriod;
+
     @Column(name = "padding", nullable = false)
     private Integer padding = 6;
 
@@ -43,16 +51,48 @@ public class NumberingConfiguration extends BaseEntity {
         MONTHLY
     }
 
-    public String generateNumber(Integer year) {
-        String seqStr = String.format("%0" + padding + "d", currentSequence + 1);
-        String result = prefix;
-        if (suffix != null && !suffix.isBlank()) {
-            result += suffix;
+    /**
+     * Reserve and format one number. The caller must hold a database write lock
+     * on this configuration until the allocation transaction commits.
+     * currentSequence always contains the last allocated value (zero if unused).
+     */
+    public String allocateNumber(LocalDate date) {
+        if (sequenceStart == null || sequenceStart < 1 || currentSequence == null || currentSequence < 0
+                || padding == null || padding < 1 || padding > 50 || resetPolicy == null || prefix == null) {
+            throw new IllegalStateException("Invalid numbering configuration");
         }
-        if (resetPolicy == ResetPolicy.YEARLY && year != null) {
-            result += String.format("%02d", year % 100);
+
+        String period = switch (resetPolicy) {
+            case NEVER -> null;
+            case YEARLY -> String.format(Locale.ROOT, "%04d", date.getYear());
+            case MONTHLY -> YearMonth.from(date).toString();
+        };
+        if (period != null && sequencePeriod != null && period.compareTo(sequencePeriod) < 0) {
+            throw new IllegalStateException("Numbering period cannot move backwards");
         }
-        result += seqStr;
-        return result;
+
+        // A null period on an existing counter is a migration baseline, not a
+        // rollover: adopt today's period without resetting previously used values.
+        boolean rollover = period != null && sequencePeriod != null && !period.equals(sequencePeriod);
+        long next;
+        try {
+            next = currentSequence == 0 || rollover ? sequenceStart : Math.addExact(currentSequence, 1L);
+        } catch (ArithmeticException e) {
+            throw new IllegalStateException("Numbering sequence is exhausted", e);
+        }
+
+        String periodText = switch (resetPolicy) {
+            case NEVER -> "";
+            case YEARLY -> String.format(Locale.ROOT, "%02d", date.getYear() % 100);
+            case MONTHLY -> period.replace("-", "");
+        };
+        String number = prefix + (suffix == null || suffix.isBlank() ? "" : suffix)
+                + periodText + String.format(Locale.ROOT, "%0" + padding + "d", next);
+        if (number.length() > 50) {
+            throw new IllegalStateException("Generated document number exceeds 50 characters");
+        }
+        currentSequence = next;
+        sequencePeriod = period;
+        return number;
     }
 }
