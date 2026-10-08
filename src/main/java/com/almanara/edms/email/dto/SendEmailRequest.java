@@ -13,5 +13,5 @@ public record SendEmailRequest(
         @NotNull Map<String, Object> variables, // placeholder → value
         UUID documentId, // optional attachment
         String format, // PDF or EXCEL
-        String sender // optional override default sender
+        String sender // ignored: mail is always sent from the configured default mailbox
 ) {}

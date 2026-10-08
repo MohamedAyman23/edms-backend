@@ -158,7 +158,7 @@ public final class WordRunTextUtil {
                 int localEnd = end - runStart[firstRunIdx];
                 String before = firstText.substring(0, localStart);
                 String after = firstText.substring(Math.min(localEnd, firstText.length()));
-                firstRun.setText(before + replacement + after, 0);
+                writeText(firstRun, before + replacement + after);
             } else {
                 XWPFRun lastRun = runs.get(lastRunIdx);
                 String lastText = lastRun.getText(0);
@@ -168,15 +168,40 @@ public final class WordRunTextUtil {
                 int localEnd = end - runStart[lastRunIdx];
                 String before = firstText.substring(0, localStart);
                 String after = lastText.substring(Math.min(localEnd, lastText.length()));
-                firstRun.setText(before + replacement + after, 0);
+                writeText(firstRun, before + replacement + after);
 
                 // Only the intermediate/spanned runs disappear — every run
                 // outside [firstRunIdx, lastRunIdx] keeps its own formatting.
+                // removeRun() also updates the paragraph's run list, and
+                // getRuns() is an unmodifiable view of it, so it must not be
+                // mutated here.
                 for (int i = lastRunIdx; i > firstRunIdx; i--) {
                     paragraph.removeRun(i);
-                    runs.remove(i);
                 }
             }
         }
+    }
+
+    /**
+     * Writes {@code text} into the run: characters that are not valid in XML are dropped (POI would otherwise write
+     * them as '?'), and every line break becomes a real Word break, because a newline inside {@code w:t} renders as a
+     * space.
+     */
+    static void writeText(XWPFRun run, String text) {
+        String[] lines = sanitize(text).replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        run.setText(lines[0], 0);
+        for (int i = 1; i < lines.length; i++) {
+            run.addBreak();
+            run.setText(lines[i], run.getCTR().sizeOfTArray());
+        }
+    }
+
+    /** Removes everything XML 1.0 does not allow (control characters, U+FFFE/U+FFFF, unpaired surrogates). */
+    static String sanitize(String text) {
+        StringBuilder clean = new StringBuilder(text.length());
+        text.codePoints().filter(cp -> cp == 0x9 || cp == 0xA || cp == 0xD || (cp >= 0x20 && cp <= 0xD7FF)
+                || (cp >= 0xE000 && cp <= 0xFFFD) || (cp >= 0x10000 && cp <= 0x10FFFF))
+                .forEach(clean::appendCodePoint);
+        return clean.toString();
     }
 }

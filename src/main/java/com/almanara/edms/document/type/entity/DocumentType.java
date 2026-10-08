@@ -51,6 +51,8 @@ public class DocumentType extends BaseEntity {
     private ResetPolicy resetPolicy = ResetPolicy.NEVER;
 
     /** Template used first when generating a document of this type (must belong to this type). */
+    // Not serialised: the audit trail snapshots entities outside a session, where a lazy proxy can't be read.
+    @com.fasterxml.jackson.annotation.JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "default_template_id")
     private Template defaultTemplate;

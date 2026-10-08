@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.almanara.edms.company.CompanyRepository;
 import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
@@ -47,8 +49,8 @@ public class DocumentDataResolver {
         private final CompanyRepository companyRepository;
 
         public List<TableData> resolve(GeneratedDocument document) {
-                List<DocumentSelection> selections = selectionRepository.findByGeneratedDocumentId(document.getId());
-                List<TableData> tables = new ArrayList<>(dataFetcherService.fetchTables(selections));
+                List<DocumentSelection> selections = selectionRepository.findByGeneratedDocumentIdAndActiveTrue(document.getId());
+                List<TableData> tables = new ArrayList<>(selectionTables(selections));
 
                 if (document.getShipment() != null) {
                         Set<String> covered = new HashSet<>();
@@ -60,6 +62,27 @@ public class DocumentDataResolver {
                                         tables.add(table);
                                 }
                         }
+                }
+                return tables;
+        }
+
+        /**
+         * The selections' rows. A selection with relation fields (items.productName) also loads its child rows;
+         * a flat selection is exactly the plain fetch.
+         */
+        private List<TableData> selectionTables(List<DocumentSelection> selections) {
+                List<TableData> tables = new ArrayList<>();
+                for (DocumentSelection selection : selections) {
+                        Class<?> entityClass = dataFetcherService.resolveEntityClass(selection.getTableName());
+                        if (entityClass == null) {
+                                throw new DocumentGenerationException("Unknown data table: " + selection.getTableName());
+                        }
+                        List<Map<String, Object>> rows = RelationRegistry.hasRelationFields(selection.getFieldNames())
+                                        ? dataFetcherService.fetchWithRelations(selection.getTableName(), entityClass,
+                                                        selection.getRowIds(), selection.getFieldNames())
+                                        : dataFetcherService.fetchData(entityClass, selection.getRowIds(),
+                                                        selection.getFieldNames());
+                        tables.add(new TableData(selection.getTableName(), rows));
                 }
                 return tables;
         }

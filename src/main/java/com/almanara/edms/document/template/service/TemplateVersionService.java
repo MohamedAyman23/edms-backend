@@ -17,8 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.document.engine.dto.AnalyzedTemplate;
 import com.almanara.edms.document.engine.dto.DocumentContext;
+import com.almanara.edms.document.engine.exception.TemplateResourceLimitException;
 import com.almanara.edms.document.engine.parser.ExcelTemplateAnalyzer;
 import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
+import com.almanara.edms.document.engine.renderer.PoiResourceLimits;
 import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
 import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.engine.service.SampleDataFactory;
@@ -70,6 +72,11 @@ public class TemplateVersionService {
 
         if (request.sourceType() == TemplateVersion.SourceType.DESIGNER) {
             validateDefinitionFields(request.definition());
+        }
+
+        // A client-supplied storageKey must be a server-generated key of this template's document type.
+        if (request.storageKey() != null && !request.storageKey().isBlank()) {
+            TemplateStorageKeys.requireFor(request.storageKey(), template.getDocumentType().getId());
         }
 
         int nextVersion = versionRepository.findMaxVersionNumber(templateId).orElse(0) + 1;
@@ -192,6 +199,7 @@ public class TemplateVersionService {
         if (version.getStorageKey() == null) {
             throw new IllegalStateException("Template has no storage key.");
         }
+        TemplateStorageKeys.require(version.getStorageKey());
         FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
         try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(file.content()))) {
             AnalyzedTemplate analyzed = analyzer.analyze(workbook);
@@ -201,6 +209,9 @@ public class TemplateVersionService {
             validateExcelStructure(preview);
             return preview;
         } catch (IOException e) {
+            if (PoiResourceLimits.isLimitViolation(e)) {
+                throw new TemplateResourceLimitException("Excel template exceeds the allowed size limits.", e);
+            }
             throw new RuntimeException("Failed to build Excel preview", e);
         }
     }
@@ -209,6 +220,7 @@ public class TemplateVersionService {
         if (version.getStorageKey() == null) {
             throw new IllegalStateException("Template has no storage key.");
         }
+        TemplateStorageKeys.require(version.getStorageKey());
         FileDownloadResponse file = fileStorageService.downloadFile(version.getStorageKey());
         DocumentContext sampleContext = sampleDataFactory.buildSampleContextFromWord(
                 file.content(), version.getTemplate().getDocumentType());

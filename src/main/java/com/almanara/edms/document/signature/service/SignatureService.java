@@ -111,6 +111,14 @@ public class SignatureService
                 || !(mime.equalsIgnoreCase("image/png") || mime.equalsIgnoreCase("image/jpeg"))) {
             throw new IllegalArgumentException("Signature must be a PNG or JPEG image.");
         }
+        // The declared type is only a claim: the bytes must be a PNG/JPEG of that type and of a sane size.
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("Signature image could not be read.");
+        }
+        SignatureImageValidator.validate(content, mime);
 
         // FileStorageService.uploadFile(MultipartFile, pathPrefix) handles file-size
         // validation, sanitized UUID-suffixed naming, and the actual R2 upload.
@@ -290,6 +298,23 @@ public class SignatureService
             return null;
         }
         return repository.findById(signatureId)
+                .filter(signature -> signature.isActive() && signature.getStorageKey() != null)
+                .orElse(null);
+    }
+
+    /**
+     * Owner-scoped variant of {@link #resolveForStamping(UUID)} for signatures that a user supplies
+     * per generation (request override, {@code _signatureId}). Only the owner's own active signature
+     * is returned; a foreign, inactive or missing signature yields {@code null}, so a guessed UUID
+     * does not confirm existence.
+     */
+    @Transactional(readOnly = true)
+    public Signature resolveForStamping(UUID signatureId, String ownerUsername) {
+        if (signatureId == null || ownerUsername == null || ownerUsername.isBlank()) {
+            return null;
+        }
+        return repository.findByIdAndOwnerUsernameAndActiveTrue(signatureId,
+                ownerUsername.trim().toLowerCase(Locale.ROOT))
                 .filter(signature -> signature.isActive() && signature.getStorageKey() != null)
                 .orElse(null);
     }

@@ -92,7 +92,6 @@ services:
     environment:
       # Spring Profile
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
-      NUMBERING_TIME_ZONE: ${NUMBERING_TIME_ZONE:-UTC}
 
       # ============================================================
       # FORCE FLYWAY & JPA SETTINGS (Highest Priority)

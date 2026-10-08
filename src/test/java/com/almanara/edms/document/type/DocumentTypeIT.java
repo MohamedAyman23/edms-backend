@@ -120,15 +120,15 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
         publishTemplate(typeId, "t", 1);
 
         CLOCK.set(Instant.parse("2026-01-31T23:59:59Z"));
-        assertThat(newDocument(typeId)).isEqualTo(code + "202601001");
-        assertThat(newDocument(typeId)).isEqualTo(code + "202601002");
+        assertThat(newDocument(typeId)).isEqualTo(code + "2601001");
+        assertThat(newDocument(typeId)).isEqualTo(code + "2601002");
 
         CLOCK.set(Instant.parse("2026-02-01T00:00:00Z"));
-        assertThat(newDocument(typeId)).isEqualTo(code + "202602001"); // month part present and counter reset
-        assertThat(newDocument(typeId)).isEqualTo(code + "202602002");
+        assertThat(newDocument(typeId)).isEqualTo(code + "2602001"); // month part present and counter reset
+        assertThat(newDocument(typeId)).isEqualTo(code + "2602002");
 
         CLOCK.set(Instant.parse("2027-01-15T12:00:00Z"));              // same month number, next year
-        assertThat(newDocument(typeId)).isEqualTo(code + "202701001");
+        assertThat(newDocument(typeId)).isEqualTo(code + "2701001");
     }
 
     @Test

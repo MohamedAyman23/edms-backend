@@ -9,6 +9,7 @@ public record RoleResponse(
     String name,
     String description,
     Set<PermissionResponse> permissions,
+    boolean hrAssignable,          // Indicates if the role can be assigned by HR
     boolean active,
     Instant createdAt,
     Instant updatedAt,

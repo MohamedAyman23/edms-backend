@@ -45,6 +45,17 @@ public class ExcelTemplateMetadataService {
                 if (metadata == null) {
                         throw new IllegalArgumentException("Metadata cannot be null.");
                 }
+                // A block the renderer cannot find would only fail at generation time, after the template was
+                // published: refuse it here instead of persisting it.
+                for (ExcelTemplateBlock block : metadata.blocks() == null ? List.<ExcelTemplateBlock>of()
+                                : metadata.blocks()) {
+                        String blockSheet = block.sheet();
+                        if (blockSheet == null || blockSheet.isBlank() || METADATA_SHEET.equals(blockSheet)
+                                        || workbook.getSheet(blockSheet) == null) {
+                                throw new IllegalArgumentException(
+                                                "Repeating block sheet not found in the template: " + blockSheet);
+                        }
+                }
 
                 Sheet sheet = workbook.getSheet(METADATA_SHEET);
                 if (sheet == null) {

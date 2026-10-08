@@ -4,7 +4,9 @@ import com.almanara.edms.audit.entity.AuditLog;
 import com.almanara.edms.audit.repository.AuditLogRepository;
 import com.almanara.edms.common.entity.BaseEntity;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -18,6 +20,8 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -28,6 +32,17 @@ public class AuditLogService {
     private final AuditLogRepository auditLogRepository;
     private final AsyncAuditLogWriter asyncAuditLogWriter;
     private final ObjectMapper objectMapper;
+
+    private static final String REDACTED = "[REDACTED]";
+
+    /**
+     * Property names (lower-cased) whose values are never written to the audit trail.
+     * Applied to every audited request/entity at any depth, so a new secret-bearing field
+     * is covered without touching the DTO. Keep in sync with the V16 cleanup migration.
+     */
+    private static final Set<String> SENSITIVE_KEYS = Set.of(
+            "password", "newpassword", "passwordhash", "tokenhash", "token",
+            "secret", "secretkey", "accesskey", "clientsecret");
 
     /**
      * Convenience method to log an action with entity details.
@@ -65,10 +80,10 @@ public class AuditLogService {
 
         try {
             if (oldValue != null) {
-                auditLog.setOldValue(objectMapper.writeValueAsString(oldValue));
+                auditLog.setOldValue(toRedactedJson(oldValue));
             }
             if (newValue != null) {
-                auditLog.setNewValue(objectMapper.writeValueAsString(newValue));
+                auditLog.setNewValue(toRedactedJson(newValue));
             }
         } catch (JacksonException e) {
             log.warn("Failed to serialize audit values: {}", e.getMessage());
@@ -109,6 +124,30 @@ public class AuditLogService {
         }
 
         return auditLog;
+    }
+
+    /** Serializes {@code value} with every {@link #SENSITIVE_KEYS} property value replaced by a marker. */
+    private String toRedactedJson(Object value) {
+        JsonNode tree = objectMapper.valueToTree(value);
+        redact(tree);
+        return objectMapper.writeValueAsString(tree);
+    }
+
+    private static void redact(JsonNode node) {
+        if (node.isObject()) {
+            ObjectNode object = (ObjectNode) node;
+            for (String name : List.copyOf(object.propertyNames())) {
+                if (SENSITIVE_KEYS.contains(name.toLowerCase(Locale.ROOT))) {
+                    object.put(name, REDACTED);
+                } else {
+                    redact(object.get(name));
+                }
+            }
+        } else if (node.isArray()) {
+            for (JsonNode element : node) {
+                redact(element);
+            }
+        }
     }
 
     // Query methods

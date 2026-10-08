@@ -9,6 +9,8 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
@@ -21,6 +23,7 @@ import com.almanara.edms.finance.document.entity.FinancialDocument;
 import com.almanara.edms.finance.document.mapper.FinancialDocumentMapper;
 import com.almanara.edms.finance.document.repository.FinancialDocumentRepository;
 import com.almanara.edms.finance.settings.service.FinanceSettingsService;
+import com.almanara.edms.finance.summary.service.FinanceSummaryService;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.NoResultException;
@@ -75,6 +78,7 @@ public class FinancialDocumentService {
     private final GeneratedDocumentRepository generatedDocumentRepository;
     private final DocumentSelectionRepository documentSelectionRepository;
     private final FinanceSettingsService financeSettingsService;
+    private final FinanceSummaryService financeSummaryService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -89,6 +93,10 @@ public class FinancialDocumentService {
      * Runs in its own transaction (REQUIRES_NEW) so a failure here
      * cannot roll back the generation that already succeeded. If it
      * throws, the caller logs and moves on.
+     *
+     * After a NEW row is committed, the finance dashboard summary is
+     * recalculated (best-effort, in its own transaction) so it does not
+     * stay at its old totals.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<FinancialDocumentResponse> recordFromGeneratedDocument(UUID documentId) {
@@ -127,7 +135,7 @@ public class FinancialDocumentService {
         }
 
         List<DocumentSelection> selections = documentSelectionRepository
-                .findByGeneratedDocumentId(documentId);
+                .findByGeneratedDocumentIdAndActiveTrue(documentId);
 
         FinancialExtraction extracted = extractFinancialData(role, selections);
         if (extracted == null) {
@@ -161,7 +169,33 @@ public class FinancialDocumentService {
                 documentId, role, extracted.amount(), extracted.currency(),
                 baseAmount, baseCurrency);
 
+        refreshSummaryAfterCommit();
+
         return Optional.of(mapper.toResponse(saved));
+    }
+
+    /**
+     * The summary aggregates over committed rows, so it must run after this transaction commits, and a
+     * failure there must not affect the recording (after-commit exceptions are only logged).
+     */
+    private void refreshSummaryAfterCommit() {
+        Runnable refresh = () -> {
+            try {
+                financeSummaryService.recalculate();
+            } catch (Exception e) {
+                log.warn("Finance summary refresh failed after recording a financial document: {}", e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    refresh.run();
+                }
+            });
+        } else {
+            refresh.run();
+        }
     }
 
     // ==================== Read API ====================

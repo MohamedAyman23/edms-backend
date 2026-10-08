@@ -11,6 +11,8 @@ import java.util.UUID;
 
 public interface TemplateVersionRepository extends BaseRepository<TemplateVersion, UUID> {
 
+    boolean existsByTemplateId(UUID templateId);
+
     @Query("SELECT MAX(tv.versionNumber) FROM TemplateVersion tv WHERE tv.template.id = :templateId")
     Optional<Integer> findMaxVersionNumber(@Param("templateId") UUID templateId);
 

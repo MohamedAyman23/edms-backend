@@ -1,6 +1,7 @@
 package com.almanara.edms.email.service;
 
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
+import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.entity.EmailTemplate;
@@ -18,7 +19,6 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Collections;
 import java.util.Map;
-import java.util.Base64;
 
 @Slf4j
 @Service
@@ -53,10 +53,9 @@ public class GraphEmailService {
             String subject = replacePlaceholders(template.getSubject(), request.variables());
             String bodyHtml = replacePlaceholders(template.getBody(), request.variables());
 
-            // 3. Determine sender
-            String sender = (request.sender() != null && !request.sender().isBlank())
-                    ? request.sender()
-                    : defaultSenderEmail;
+            // 3. Sender: always the configured default mailbox. A client-supplied request.sender() is ignored,
+            // so nobody can send as another mailbox.
+            String sender = defaultSenderEmail;
 
             // 4. Build message
             Message message = new Message();
@@ -85,8 +84,12 @@ public class GraphEmailService {
                 try {
                     GeneratedDocument doc = generatedDocumentRepository.findById(request.documentId())
                             .orElseThrow(() -> new RuntimeException("Document not found: " + request.documentId()));
+                    // Its file may have been invalidated (selections changed) after the request was authorized.
+                    if (doc.getFileSize() == null) {
+                        throw new IllegalStateException("Document has no generated file: " + request.documentId());
+                    }
 
-                    FileDownloadResponse file = fileStorageService.downloadFile(doc.getStorageKey());
+                    FileDownloadResponse file = fileStorageService.downloadFile(GeneratedDocumentStorageKeys.require(doc.getStorageKey()));
 
                     String mimeType = (request.format() != null && "EXCEL".equalsIgnoreCase(request.format()))
                             ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -96,7 +99,7 @@ public class GraphEmailService {
                     FileAttachment fileAttachment = new FileAttachment();
                     fileAttachment.setName(doc.getFileName());
                     fileAttachment.setContentType(mimeType);
-                    fileAttachment.setContentBytes(Base64.getEncoder().encode(file.content()));
+                    fileAttachment.setContentBytes(file.content());
                     fileAttachment.setOdataType("#microsoft.graph.fileAttachment");
 
                     message.setAttachments(Collections.singletonList(fileAttachment));

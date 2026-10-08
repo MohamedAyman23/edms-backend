@@ -4,19 +4,24 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
+import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
 import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.document.signature.entity.Signature;
 import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.template.entity.TemplateVersion;
+import com.almanara.edms.document.template.service.TemplateStorageKeys;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
@@ -36,8 +41,10 @@ public class DocumentEngineService {
         private final ExcelTemplateRenderer excelTemplateRenderer;
         private final FileStorageService fileStorageService;
         private final GeneratedDocumentService generatedDocumentService;
-        private final DocumentDataResolver documentDataResolver;
+        private final DocumentSelectionRepository documentSelectionRepository;
         private final WordFileTemplateRenderer wordFileTemplateRenderer;
+        private final DataFetcherService dataFetcherService;
+        private final DocumentDataResolver documentDataResolver;
 
         /**
          * Generates a document for the given ID and format.
@@ -48,19 +55,63 @@ public class DocumentEngineService {
          * @throws IllegalStateException If the generated content is invalid or missing for the specified format.
          */
         public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue) {
+                return generateDocument(documentId, formatValue, null);
+        }
+
+        /**
+         * Generates a document, stamping {@code signatureOverride} when given
+         * instead of the signature resolved from the document/template.
+         */
+        public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
+                        UUID signatureOverride) {
+                return generateDocument(documentId, formatValue, signatureOverride, null);
+        }
+
+        /**
+         * Generates a document on behalf of {@code requester} (the user who asked for it). A supplied
+         * signature override or {@code _signatureId} must belong to the requester; otherwise generation
+         * fails with {@link IllegalArgumentException} before anything is rendered or stamped. With no
+         * requester only the template's pinned signature is stamped.
+         */
+        public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
+                        UUID signatureOverride, String requester) {
+                return generate(documentId, formatValue, signatureOverride, requester, null);
+        }
+
+        /**
+         * Generates a document for generation attempt {@code attempt} (its queued message's): the file is neither
+         * uploaded nor stored once the document has moved on to another attempt.
+         */
+        public GeneratedDocumentResponse generateDocument(UUID documentId, String formatValue,
+                        UUID signatureOverride, String requester, int attempt) {
+                return generate(documentId, formatValue, signatureOverride, requester, attempt);
+        }
+
+        /** @param requestedAttempt the attempt to generate for, or null for the document's current one */
+        private GeneratedDocumentResponse generate(UUID documentId, String formatValue,
+                        UUID signatureOverride, String requester, Integer requestedAttempt) {
                 DocumentFormat format = DocumentFormat.fromString(formatValue);
                 log.info("Starting document generation for: {} (format: {})", documentId, format);
 
-                RenderedDocument rendered = transactionService.loadAndRender(documentId, format);
-
                 // Load doc + its template version once
                 GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
+                int attempt = requestedAttempt != null ? requestedAttempt : doc.getGenerationAttempts();
                 TemplateVersion templateVersion = doc.getTemplateVersion();
                 if (templateVersion == null) {
                         throw new IllegalStateException(
                                         "No template version associated with document " + documentId);
                 }
                 TemplateVersion.SourceType sourceType = templateVersion.getSourceType();
+                // The file this generation replaces (a requeued document keeps its previous storage reference).
+                String previousStorageKey = doc.getStorageKey();
+
+                // Never read a template object whose key is not a server-generated template key.
+                TemplateStorageKeys.require(templateVersion.getStorageKey());
+
+                // Authorization first: nothing is rendered or stamped for a foreign signature.
+                Signature sig = resolveSignatureForStamping(doc, templateVersion, signatureOverride, requester);
+
+                RenderedDocument rendered = transactionService.loadAndRender(documentId, format);
 
                 // ---- 1. Render the template in its NATIVE shape ----
                 byte[] renderedNative;
@@ -74,33 +125,27 @@ public class DocumentEngineService {
                                                         "PDF and Designer templates are no longer accepted (PDF is derived).");
                 }
 
-                // ---- 2. Resolve + stamp the signature ----
-                // Priority: per-generation override > template version's pinned signature.
-                UUID signatureId = resolveSignatureIdForDocument(doc, templateVersion);
-                if (signatureId != null) {
-                        Signature sig = signatureService.resolveForStamping(signatureId);
-                        if (sig == null) {
-                                log.warn("Signature {} was not found or is inactive — skipping.", signatureId);
+                // ---- 2. Stamp the resolved signature ----
+                if (sig != null) {
+                        UUID signatureId = sig.getId();
+                        FileDownloadResponse sigDownload = fileStorageService.downloadFile(sig.getStorageKey());
+                        if (sigDownload == null) {
+                                log.warn("Signature {} image (storage key '{}') could not be downloaded — skipping.",
+                                                signatureId, sig.getStorageKey());
                         } else {
-                                FileDownloadResponse sigDownload = fileStorageService.downloadFile(sig.getStorageKey());
-                                if (sigDownload == null) {
-                                        log.warn("Signature {} image (storage key '{}') could not be downloaded — skipping.",
-                                                        signatureId, sig.getStorageKey());
-                                } else {
-                                        byte[] sigImage = sigDownload.content();
-                                        try {
-                                                renderedNative = switch (sourceType) {
-                                                        case UPLOADED_EXCEL -> signatureStamper.stampExcel(renderedNative, sigImage);
-                                                        case UPLOADED_WORD -> signatureStamper.stampWord(renderedNative, sigImage);
-                                                        default -> renderedNative;
-                                                };
-                                                log.info("Stamped signature {} onto document {}", signatureId, documentId);
-                                        } catch (IOException e) {
-                                                throw new RuntimeException(
-                                                                "Failed to stamp signature " + signatureId + " onto document "
-                                                                                + documentId,
-                                                                e);
-                                        }
+                                byte[] sigImage = sigDownload.content();
+                                try {
+                                        renderedNative = switch (sourceType) {
+                                                case UPLOADED_EXCEL -> signatureStamper.stampExcel(renderedNative, sigImage);
+                                                case UPLOADED_WORD -> signatureStamper.stampWord(renderedNative, sigImage);
+                                                default -> renderedNative;
+                                        };
+                                        log.info("Stamped signature {} onto document {}", signatureId, documentId);
+                                } catch (IOException e) {
+                                        throw new RuntimeException(
+                                                        "Failed to stamp signature " + signatureId + " onto document "
+                                                                        + documentId,
+                                                        e);
                                 }
                         }
                 }
@@ -133,26 +178,19 @@ public class DocumentEngineService {
                 String formatFolder;
 
                 if (wantsPdf && (templateIsExcel || templateIsWord)) {
-                        // PDF conversion path. The source extension matters for LibreOffice —
-                        // it needs to know whether to invoke the Calc or Writer filter. For
-                        // Excel we read the extension off the storage key so that an .xlsm /
-                        // .xltx / .xltm template still converts correctly; for Word, only
-                        // .docx is accepted so we can hard-code it.
-                        String srcExt = templateIsExcel
-                                        ? resolveExcelSourceExtension(templateVersion.getStorageKey())
-                                        : "docx";
+                        // PDF conversion path. The renderer always emits a plain XLSX workbook
+                        // (macros stripped, whatever the template's extension), so LibreOffice is
+                        // told "xlsx" for Excel; for Word only .docx is accepted.
+                        String srcExt = templateIsExcel ? "xlsx" : "docx";
                         fileContent = conversionService.toPdf(renderedNative, srcExt);
                         fileExtension = ".pdf";
                         mimeType = "application/pdf";
                         formatFolder = "pdf";
                 } else if (templateIsExcel) {
-                        // Native Excel output — preserve the template's original extension
-                        // (.xlsx / .xlsm / .xltx / .xltm) and pick the matching MIME type, so
-                        // a macro-enabled template doesn't get silently renamed to .xlsx.
+                        // Native Excel output is always a plain XLSX: the renderer strips macros, so
+                        // an .xlsm/.xltm/.xltx template must not keep its macro/template extension.
                         fileContent = renderedNative;
-                        String storageKey = templateVersion.getStorageKey();
-                        String ext = getExtensionFromStorageKey(storageKey);
-                        fileExtension = ext.isBlank() ? ".xlsx" : ext;
+                        fileExtension = ".xlsx";
                         mimeType = getMimeTypeForExtension(fileExtension);
                         formatFolder = "excel";
                 } else {
@@ -169,11 +207,40 @@ public class DocumentEngineService {
 
                 String customKey = "generated/" + formatFolder + "/" + finalFileName;
 
+                // The key is the document's, shared by every attempt: an attempt the document has moved on from must
+                // not upload over the file of a newer one. (Read afresh: the document may have changed while this
+                // rendered; persisting checks again under the optimistic lock.)
+                int currentAttempt = generatedDocumentService.getEntityOrThrow(documentId).getGenerationAttempts();
+                if (currentAttempt != attempt) {
+                        throw new GenerationSupersededException("Document " + documentId + " moved on to generation"
+                                        + " attempt " + currentAttempt + "; the file of attempt " + attempt
+                                        + " is discarded before it is uploaded.");
+                }
+
                 FileUploadResponse uploadResponse = fileStorageService.uploadFileWithKey(
                                 fileContent, customKey, mimeType);
 
-                GeneratedDocumentResponse response = transactionService.persistGeneratedFile(
-                                documentId, uploadResponse, mimeType);
+                GeneratedDocumentResponse response;
+                try {
+                        response = transactionService.persistGeneratedFile(documentId, attempt, uploadResponse,
+                                        mimeType);
+                } catch (GenerationSupersededException e) {
+                        // The document moved on while rendering: its file stays, the object just uploaded goes.
+                        discardUploadIfSuperseded(documentId, uploadResponse.storageKey());
+                        throw e;
+                } catch (OptimisticLockingFailureException e) {
+                        // A concurrent change (a cancel, a delete, a duplicate delivery completing first) won the
+                        // write. When it took the document out of generation, end like any superseded generation;
+                        // otherwise keep the conflict so the retry runs as before.
+                        if (!discardUploadIfSuperseded(documentId, uploadResponse.storageKey())) {
+                                throw e;
+                        }
+                        throw new GenerationSupersededException("Document " + documentId
+                                        + " changed while its file was persisted; the generated file is discarded.");
+                }
+
+                // Only now, with the new file stored and persisted, is the replaced object safe to remove.
+                deleteReplacedFile(previousStorageKey, uploadResponse.storageKey(), documentId);
 
                 log.info("Document generated successfully: {} (version: {}) -> stored as {}",
                                 response.documentNumber(), response.documentVersion(), customKey);
@@ -181,16 +248,95 @@ public class DocumentEngineService {
         }
 
         /**
+         * When the document no longer awaits this generation, deletes the object this attempt uploaded unless the
+         * document now points at it (a duplicate delivery may have completed it under the same key). Compared with the
+         * document as it is now, never as it was before rendering. Best-effort: a failed read or delete is logged.
+         *
+         * @return true when the document is no longer generating; false when it still is or could not be read
+         */
+        private boolean discardUploadIfSuperseded(UUID documentId, String uploadedKey) {
+                DocumentGenerationTransactionService.CurrentDocument current;
+                try {
+                        current = transactionService.currentDocument(documentId);
+                } catch (RuntimeException e) {
+                        log.warn("Could not re-read document {} after its generation was rejected: {}", documentId,
+                                        e.getMessage());
+                        return false;
+                }
+                if (current.generating()) {
+                        return false;
+                }
+                deleteReplacedFile(uploadedKey, current.storageKey(), documentId);
+                return true;
+        }
+
+        /**
+         * Deletes the object a successful generation replaced. Best-effort (the document is already COMPLETED),
+         * and only for a real generated file ({@code generated/...}) other than the new one: never the
+         * placeholder of a first generation, the new key itself, or anything outside the generated area.
+         */
+        private void deleteReplacedFile(String previousKey, String newKey, UUID documentId) {
+                if (previousKey == null || previousKey.equals(newKey)
+                                || !GeneratedDocumentStorageKeys.isGenerated(previousKey)) {
+                        return;
+                }
+                try {
+                        fileStorageService.deleteFile(previousKey);
+                        log.info("Deleted replaced file of document {}: {}", documentId, previousKey);
+                } catch (Exception e) {
+                        log.warn("Could not delete replaced file of document {} ({}): {}", documentId, previousKey,
+                                        e.getMessage());
+                }
+        }
+
+        /**
+         * Rejects, as a permanent failure, a signature override or {@code _signatureId} that the
+         * requester does not own. Called by the worker before generation so the failure is final.
+         */
+        public void validateSignatureAccess(UUID documentId, UUID signatureOverride, String requester) {
+                GeneratedDocument doc = generatedDocumentService.getEntityOrThrow(documentId);
+                TemplateVersion templateVersion = doc.getTemplateVersion();
+                if (templateVersion == null) {
+                        return; // reported by validateBeforeGeneration
+                }
+                resolveSignatureForStamping(doc, templateVersion, signatureOverride, requester);
+        }
+
+        /**
          * Resolves which signature (if any) to stamp on this document.
          *
          * Priority:
-         *   1. Per-generation override, read from the document's runtimeValues
-         *      (key {@code "_signatureId"}), if present.
-         *   2. The template version's pinned signature.
-         *   3. Null — no signature stamped.
+         *   1. Per-generation override (message signatureId).
+         *   2. The document's runtimeValues {@code "_signatureId"}, if present and well-formed.
+         *   3. The template version's pinned signature (validated against the template author when pinned).
+         *   4. Null — no signature stamped.
+         *
+         * Cases 1 and 2 are user-supplied and must belong to {@code requester}; otherwise
+         * {@link IllegalArgumentException} is thrown (permanent failure, never silently skipped).
          */
-        private UUID resolveSignatureIdForDocument(GeneratedDocument doc,
-                        TemplateVersion templateVersion) {
+        private Signature resolveSignatureForStamping(GeneratedDocument doc, TemplateVersion templateVersion,
+                        UUID signatureOverride, String requester) {
+                UUID requested = signatureOverride != null ? signatureOverride : runtimeSignatureId(doc);
+                if (requested != null) {
+                        Signature owned = signatureService.resolveForStamping(requested, requester);
+                        if (owned == null) {
+                                throw new IllegalArgumentException(
+                                                "Signature not found or not owned by the requesting user: " + requested);
+                        }
+                        return owned;
+                }
+                if (templateVersion.getSignature() == null) {
+                        return null;
+                }
+                UUID pinnedId = templateVersion.getSignature().getId();
+                Signature pinned = signatureService.resolveForStamping(pinnedId);
+                if (pinned == null) {
+                        log.warn("Signature {} was not found or is inactive — skipping.", pinnedId);
+                }
+                return pinned;
+        }
+
+        private UUID runtimeSignatureId(GeneratedDocument doc) {
                 var rv = doc.getRuntimeValues();
                 if (rv != null) {
                         String raw = rv.get("_signatureId");
@@ -202,47 +348,10 @@ public class DocumentEngineService {
                                 }
                         }
                 }
-                return templateVersion.getSignature() != null
-                                ? templateVersion.getSignature().getId()
-                                : null;
+                return null;
         }
 
         // ---------- Helper Methods ----------
-
-        /**
-         * Extracts the file extension from a storage key, including the leading dot.
-         * Returns an empty string when the storage key has no extension.
-         *
-         * Example: "templates/excel/{docTypeId}/Packing_List_<uuid>.xlsm" -> ".xlsm"
-         */
-        private String getExtensionFromStorageKey(String storageKey) {
-                if (storageKey == null || storageKey.isBlank()) {
-                        return "";
-                }
-                int lastSlash = storageKey.lastIndexOf('/');
-                String fileName = lastSlash >= 0 ? storageKey.substring(lastSlash + 1) : storageKey;
-                int dot = fileName.lastIndexOf('.');
-                if (dot < 0 || dot == fileName.length() - 1) {
-                        return "";
-                }
-                return fileName.substring(dot);
-        }
-
-        /**
-         * Maps an Excel storage key to the extension LibreOffice needs for PDF conversion.
-         * Falls back to "xlsx" if the storage key has no extension or the extension
-         * is not one LibreOffice recognises.
-         */
-        private String resolveExcelSourceExtension(String storageKey) {
-                String ext = getExtensionFromStorageKey(storageKey).toLowerCase();
-                if (ext.startsWith(".")) {
-                        ext = ext.substring(1);
-                }
-                return switch (ext) {
-                        case "xlsx", "xlsm", "xltx", "xltm" -> ext;
-                        default -> "xlsx";
-                };
-        }
 
         /**
          * Returns the MIME type for a given file extension. Accepts the extension
@@ -329,12 +438,44 @@ public class DocumentEngineService {
                                         + " (sourceType=" + sourceType + ")");
                 }
 
-                DocumentFormat.fromString(format);
+                TemplateStorageKeys.require(templateVersion.getStorageKey());
+
+                // A native format must match the uploaded template type (PDF is derived from either): known before
+                // anything is loaded or rendered, so it fails permanently here instead of after rendering.
+                DocumentFormat requested = DocumentFormat.fromString(format);
+                if (requested == DocumentFormat.EXCEL && sourceType != TemplateVersion.SourceType.UPLOADED_EXCEL) {
+                        throw new IllegalArgumentException("EXCEL was requested but template version "
+                                        + templateVersion.getId() + " is not an uploaded Excel template.");
+                }
+                if (requested == DocumentFormat.WORD && sourceType != TemplateVersion.SourceType.UPLOADED_WORD) {
+                        throw new IllegalArgumentException("WORD was requested but template version "
+                                        + templateVersion.getId() + " is not an uploaded Word template.");
+                }
 
                 // Unsynced documents render from their snapshot; synced ones need a shipment or selections.
-                if (doc.isSynced() && !documentDataResolver.hasSource(doc)) {
+                boolean hasSource = doc.isSynced()
+                                ? documentDataResolver.hasSource(doc)
+                                : doc.getDataSnapshot() != null;
+                if (!hasSource) {
                         throw new IllegalArgumentException("No shipment or selections found for document: " + documentId +
                                         ". Cannot generate. Link a shipment or add selections first.");
+                }
+
+                // Selected rows that no longer exist / are inactive are a permanent failure, never dropped.
+                for (var selection : documentSelectionRepository.findByGeneratedDocumentIdAndActiveTrue(documentId)) {
+                        Class<?> entityClass = dataFetcherService.resolveEntityClass(selection.getTableName());
+                        if (entityClass == null) {
+                                continue; // reported when the data is loaded
+                        }
+                        // Persisted selections can predate the limit: reject them before any fetch or render work.
+                        dataFetcherService.requireWithinRowLimit(
+                                        selection.getRowIds() == null ? 0 : selection.getRowIds().size(),
+                                        selection.getTableName());
+                        int missing = dataFetcherService.countMissingRows(entityClass, selection.getRowIds());
+                        if (missing > 0) {
+                                throw new IllegalArgumentException("Selected rows are missing or inactive for table "
+                                                + selection.getTableName() + ": " + missing);
+                        }
                 }
 
                 log.debug("Validation passed for document {}", documentId);

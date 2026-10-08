@@ -10,7 +10,15 @@ import java.util.UUID;
 
 public interface DocumentSelectionRepository extends BaseRepository<DocumentSelection, UUID> {
 
+  /**
+   * Every selection of a document, soft-deleted ones included: what a file generated before a selection was deleted
+   * may still contain. For deciding who may read a document's data; new work uses
+   * {@link #findByGeneratedDocumentIdAndActiveTrue}.
+   */
   List<DocumentSelection> findByGeneratedDocumentId(UUID generatedDocumentId);
+
+  /** The document's current selections: what a generation, its validation and its financial record read. */
+  List<DocumentSelection> findByGeneratedDocumentIdAndActiveTrue(UUID generatedDocumentId);
 
   void deleteByGeneratedDocumentId(UUID generatedDocumentId);
 

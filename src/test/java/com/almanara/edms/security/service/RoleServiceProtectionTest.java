@@ -37,7 +37,7 @@ class RoleServiceProtectionTest {
     @Test
     void administratorCannotBeUpdatedDeletedOrRepermissioned() {
         stored("ADMINISTRATOR");
-        assertThatThrownBy(() -> service.update(id, new RoleRequest("ADMINISTRATOR", "x", null)))
+        assertThatThrownBy(() -> service.update(id, new RoleRequest("ADMINISTRATOR", "x", null, null)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("protected");
         assertThatThrownBy(() -> service.delete(id)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> service.purge(id)).isInstanceOf(IllegalStateException.class);

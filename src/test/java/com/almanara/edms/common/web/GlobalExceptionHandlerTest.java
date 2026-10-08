@@ -30,12 +30,12 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void disabledAccountReturns401() {
+    void disabledAccountLooksLikeBadCredentials() {
         ResponseEntity<ApiError> response = handler.handleAuthentication(
                 new DisabledException("User is disabled"), request);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(response.getBody().message()).isEqualTo("User account is disabled");
+        assertThat(response.getBody().message()).isEqualTo("Invalid username or password"); // no account-state oracle
     }
 
     @Test

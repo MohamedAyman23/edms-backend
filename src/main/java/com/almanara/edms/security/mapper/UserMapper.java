@@ -10,6 +10,7 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.Named;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -30,10 +31,11 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "passwordHash", ignore = true) // handled in service
-    @Mapping(target = "roles", ignore = true) // handled in service
+    @Mapping(target = "roles", ignore = true)        // handled in service
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "tokensValidAfter", ignore = true)
     User toEntity(UserRequest request);
 
     @Override
@@ -45,12 +47,12 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "passwordHash", ignore = true) // handled in service
-    @Mapping(target = "roles", ignore = true) // handled in service
+    @Mapping(target = "roles", ignore = true)        // handled in service
     @Mapping(target = "enabled", ignore = true)
     @Mapping(target = "accountNonLocked", ignore = true)
-    // userStatus has no effect on sign-in (use PATCH /users/{id}/status); ignoring it
-    // stops an update that omits it from nulling the NOT NULL column.
-    @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "tokensValidAfter", ignore = true)
+    // userStatus is optional in the request and NOT NULL on the entity: omitting it must keep the current value
+    @Mapping(target = "userStatus", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(UserRequest request, @MappingTarget User entity);
 
     @Named("toRoleResponses")
@@ -62,7 +64,8 @@ public interface UserMapper extends EntityMapper<User, UserResponse, UserRequest
                         r.getId(),
                         r.getName(),
                         r.getDescription(),
-                        null, // avoid recursion
+                        null, // permissions intentionally omitted — they are not needed in the user response
+                        r.isHrAssignable(),
                         r.isActive(),
                         r.getCreatedAt(),
                         r.getUpdatedAt(),

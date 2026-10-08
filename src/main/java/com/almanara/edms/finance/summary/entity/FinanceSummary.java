@@ -17,9 +17,9 @@ import lombok.Setter;
  * per tenant when SaaS lands).
  *
  * Read by the dashboard instead of running SUM over payments and
- * financial_documents on every page load. Kept in sync by
- * FinanceSummaryService.recalculate(), which is invoked whenever
- * a payment, expense, or financial document changes.
+ * financial_documents on every page load. Refreshed by
+ * FinanceSummaryService.recalculate(), which runs after a new financial
+ * document is recorded and on the manual POST /recalculate endpoint.
  */
 @Getter
 @Setter

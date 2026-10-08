@@ -22,6 +22,13 @@ public interface OrderRepository extends BaseRepository<Order, UUID> {
     boolean existsByCustomerIdAndActiveTrue(UUID customerId);
 
     /**
+     * True if ANY order row exists, including soft-deleted ones (deleted orders
+     * still carry money history). Used to guard base-currency changes.
+     */
+    @Query("SELECT CASE WHEN COUNT(o) > 0 THEN true ELSE false END FROM Order o")
+    boolean existsAnyOrder();
+
+    /**
      * Full order read.
      *
      * Loads:
@@ -85,4 +92,15 @@ public interface OrderRepository extends BaseRepository<Order, UUID> {
             @Param("customerId") UUID customerId,
             Pageable pageable
     );
+
+    /**
+     * Order + items + products + customer, for UPDATE.
+     * Excludes soft-deleted orders: a deleted order must not be editable.
+     */
+    @Query("SELECT o FROM Order o " +
+            "LEFT JOIN FETCH o.items i " +
+            "LEFT JOIN FETCH i.product " +
+            "JOIN FETCH o.customer " +
+            "WHERE o.id = :id AND o.active = true")
+    Optional<Order> findByIdWithItems(@Param("id") UUID id);
 }

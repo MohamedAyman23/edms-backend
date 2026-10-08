@@ -2,13 +2,23 @@ package com.almanara.edms.file.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.validation.annotation.Validated;
+
+import jakarta.validation.constraints.NotBlank;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.file-storage.provider", havingValue = "r2", matchIfMissing = true)
+@Validated
 @ConfigurationProperties(prefix = "app.r2")
 public class R2StorageProperties {
+    // Required, no defaults anywhere: a missing value must stop startup instead of falling back to a shared key.
+    @NotBlank
     private String endpoint;
+    @NotBlank
     private String accessKey;
+    @NotBlank
     private String secretKey;
+    @NotBlank
     private String bucketName;
     private String region = "auto";
     private boolean pathStyleAccess = true;

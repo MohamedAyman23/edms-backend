@@ -2,11 +2,11 @@ package com.almanara.edms.document.numbering;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
-import java.util.Objects;
-import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -23,27 +23,67 @@ import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
 import com.almanara.edms.document.type.DocumentTypeRepository;
 import com.almanara.edms.document.type.entity.DocumentType;
 
-import lombok.RequiredArgsConstructor;
+import jakarta.persistence.EntityManager;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class NumberingService {
+
+    /**
+     * Issues the next sequence value in one atomic, row-locked statement.
+     * current_sequence holds the last number issued; sequence_start is the
+     * first number to issue and wins when it is above the counter. A
+     * period-based policy restarts at sequence_start when the stored period
+     * differs from the requested one.
+     */
+    static final String NEXT_SEQUENCE_SQL = """
+            UPDATE numbering_configurations
+            SET current_sequence = CASE
+                    WHEN reset_policy <> 'NEVER' AND current_period IS DISTINCT FROM CAST(:period AS VARCHAR)
+                        THEN sequence_start
+                    ELSE GREATEST(current_sequence + 1, sequence_start)
+                END,
+                current_period = CAST(:period AS VARCHAR)
+            WHERE id = :id
+            RETURNING current_sequence
+            """;
 
     private final NumberingConfigurationRepository configurationRepository;
     private final NumberingConfigurationMapper configurationMapper;
     private final AuditLogService auditLogService;
     private final DocumentTypeRepository documentTypeRepository;
-    private final Clock numberingClock;
+    private final EntityManager entityManager;
+    private final Clock clock;
+    private final String numberingZone;
 
+    // Explicit (not Lombok-generated) so @Value lands on the constructor
+    // parameter; Lombok does not copy field annotations to its constructor.
+    public NumberingService(NumberingConfigurationRepository configurationRepository,
+            NumberingConfigurationMapper configurationMapper,
+            AuditLogService auditLogService,
+            DocumentTypeRepository documentTypeRepository,
+            EntityManager entityManager,
+            Clock clock,
+            @Value("${app.numbering.zone:Africa/Cairo}") String numberingZone) {
+        this.configurationRepository = configurationRepository;
+        this.configurationMapper = configurationMapper;
+        this.auditLogService = auditLogService;
+        this.documentTypeRepository = documentTypeRepository;
+        this.entityManager = entityManager;
+        this.clock = clock;
+        this.numberingZone = numberingZone;
+    }
 
     /**
      * Generates the next number for the specified document type.
+     * <p>
+     * Runs in the caller's transaction: the configuration row stays locked
+     * until it commits, and a rollback returns the number, so numbering is
+     * gap-free per document type.
      * @param documentTypeCode The code of the document type for which to generate the next number.
      * @return The generated number.
      * @throws ResourceNotFoundException If the document type or numbering configuration is not found.
-     * @throws RuntimeException If there is an error during the number generation process.
      */
     @Transactional
     public String generateNextNumber(String documentTypeCode) {
@@ -53,25 +93,33 @@ public class NumberingService {
             throw new ResourceNotFoundException("Document type not found: " + documentTypeCode);
         }
 
-        NumberingConfiguration config = configurationRepository.findForUpdateByDocumentTypeCode(documentTypeCode)
+        NumberingConfiguration config = configurationRepository.findByDocumentTypeCode(documentTypeCode)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Numbering configuration not found for document type: " + documentTypeCode));
 
-        // The document type owns the scheme (prefix, padding, reset policy ...); refresh our copy under the lock.
-        config.adoptScheme(config.getDocumentType());
+        // The document type owns the scheme; refresh our copy before the SQL below reads it from the row.
+        NumberingConfiguration.ResetPolicy policyBefore = config.getResetPolicy();
+        if (config.adoptScheme(config.getDocumentType())) {
+            configurationRepository.saveAndFlush(config);
+            if (config.getResetPolicy() != policyBefore) {
+                configurationRepository.clearCurrentPeriod(config.getId());
+            }
+        }
 
-        long previousSequence = config.getCurrentSequence();
-        // Read the clock after acquiring the lock, including when a request
-        // waited across midnight for another allocation to commit.
-        String generatedNumber = config.allocateNumber(LocalDate.now(numberingClock));
-        configurationRepository.save(config);
+        LocalDate issueDate = LocalDate.now(clock.withZone(ZoneId.of(numberingZone)));
+        long sequence = ((Number) entityManager.createNativeQuery(NEXT_SEQUENCE_SQL, Long.class)
+                .setParameter("period", config.periodOf(issueDate))
+                .setParameter("id", config.getId())
+                .getSingleResult()).longValue();
+
+        String generatedNumber = config.formatNumber(sequence, issueDate);
 
         try {
             auditLogService.logAction(
                     "Numbering",
                     documentTypeCode,
                     "GENERATE",
-                    "Previous sequence: " + previousSequence,
+                    "Previous sequence: " + (config.getCurrentSequence()),
                     "Generated number: " + generatedNumber);
         } catch (Exception e) {
             log.warn("Failed to audit number generation: {}", e.getMessage());
@@ -82,11 +130,9 @@ public class NumberingService {
     }
 
     /**
-     * Sets a document type's numbering scheme and keeps its counter row in step. This is the one place
-     * the scheme is written; {@code DocumentTypeService} calls it. Clearing the prefix removes the scheme
-     * (the counter row is deactivated), which is only possible before any number has been issued.
-     *
-     * @throws IllegalStateException if numbers were already issued and the scheme would change
+     * Sets a document type's numbering scheme and keeps its counter row in step. The one place the scheme is
+     * written ({@code DocumentTypeService} calls it). Clearing the prefix removes the scheme (the counter row is
+     * deactivated). Changing an existing scheme is refused once numbers have been issued.
      */
     @Transactional
     public void configureScheme(DocumentType type, String prefix, String suffix, Integer padding,
@@ -97,24 +143,21 @@ public class NumberingService {
         long newStart = sequenceStart != null ? sequenceStart : type.getNumberingSequenceStart();
         NumberingConfiguration.ResetPolicy newPolicy = resetPolicy != null ? resetPolicy : type.getResetPolicy();
 
-        boolean changed = !Objects.equals(newPrefix, type.getNumberingPrefix())
-                || !Objects.equals(newSuffix, type.getNumberingSuffix())
+        boolean changed = !java.util.Objects.equals(newPrefix, type.getNumberingPrefix())
+                || !java.util.Objects.equals(newSuffix, type.getNumberingSuffix())
                 || newPadding != type.getNumberingPadding()
                 || newStart != type.getNumberingSequenceStart()
                 || newPolicy != type.getResetPolicy();
 
         NumberingConfiguration counter = type.getId() == null ? null
-                : configurationRepository.findForUpdateByDocumentTypeId(type.getId()).orElse(null);
+                : configurationRepository.findByDocumentTypeId(type.getId()).orElse(null);
         if (changed && counter != null && counter.getCurrentSequence() > 0) {
             throw new IllegalStateException(
                     "Cannot change the numbering scheme of a document type that has issued numbers; "
                             + "create a new document type with a distinct prefix instead");
         }
-        if (newPrefix != null) {
-            // Fail early, with a clear message, on schemes that could never produce a valid number.
-            if (newPrefix.length() + (newSuffix == null ? 0 : newSuffix.length()) + 6 + newPadding > 50) {
-                throw new IllegalArgumentException("Numbering scheme is too long: document numbers are limited to 50 characters");
-            }
+        if (newPrefix != null && newPrefix.length() + (newSuffix == null ? 0 : newSuffix.length()) + 6 + newPadding > 50) {
+            throw new IllegalArgumentException("Numbering scheme is too long: document numbers are limited to 50 characters");
         }
 
         type.setNumberingPrefix(newPrefix);
@@ -130,6 +173,7 @@ public class NumberingService {
             }
             return;
         }
+        NumberingConfiguration.ResetPolicy previous = counter == null ? null : counter.getResetPolicy();
         if (counter == null) {
             counter = new NumberingConfiguration();
             counter.setDocumentType(type);
@@ -137,7 +181,10 @@ public class NumberingService {
         }
         counter.setActive(true);
         counter.adoptScheme(type);
-        configurationRepository.save(counter);
+        NumberingConfiguration saved = configurationRepository.saveAndFlush(counter);
+        if (previous != null && previous != newPolicy) {
+            configurationRepository.clearCurrentPeriod(saved.getId());
+        }
     }
 
     // ==================== CRUD METHODS ====================
@@ -197,13 +244,21 @@ public class NumberingService {
         entity.setDocumentType(documentTypeRepository.getReferenceById(request.documentTypeId()));
 
         entity.setCurrentSequence(0L);
+        if (entity.getSequenceStart() == null) {
+            entity.setSequenceStart(1L);
+        }
+        if (entity.getPadding() == null) {
+            entity.setPadding(6);
+        }
+        if (entity.getResetPolicy() == null) {
+            entity.setResetPolicy(NumberingConfiguration.ResetPolicy.NEVER);
+        }
 
-        entity.setSequenceStart(request.sequenceStart() == null ? 1L : request.sequenceStart());
-        entity.setPadding(request.padding() == null ? 6 : request.padding());
+        if (request.sequenceStart() != null) {
+            entity.setSequenceStart(request.sequenceStart());
+        }
 
-        // Keep the document type (the source of truth) in step with the scheme just configured.
         entity.publishSchemeTo(entity.getDocumentType());
-
         NumberingConfiguration saved = configurationRepository.save(entity);
         log.info("Numbering configuration created for document type: {}", saved.getDocumentType().getCode());
 
@@ -222,38 +277,41 @@ public class NumberingService {
     public NumberingConfigurationResponse updateConfiguration(UUID id, NumberingConfigurationRequest request) {
         log.debug("Updating numbering configuration: {}", id);
 
-        NumberingConfiguration existing = configurationRepository.findForUpdateById(id)
+        NumberingConfiguration existing = configurationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
 
         validateDocumentTypeExists(request.documentTypeId());
 
-        NumberingConfigurationRequest effective = new NumberingConfigurationRequest(
-                request.documentTypeId(), request.prefix(),
-                request.suffix() == null ? existing.getSuffix() : request.suffix(),
-                request.sequenceStart() == null ? existing.getSequenceStart() : request.sequenceStart(),
-                request.padding() == null ? existing.getPadding() : request.padding(),
-                request.resetPolicy() == null ? existing.getResetPolicy().name() : request.resetPolicy());
-
-        if (existing.getCurrentSequence() > 0 && (
-                !Objects.equals(effective.documentTypeId(), existing.getDocumentType().getId())
-                || !Objects.equals(effective.prefix(), existing.getPrefix())
-                || !Objects.equals(effective.suffix(), existing.getSuffix())
-                || !Objects.equals(effective.sequenceStart(), existing.getSequenceStart())
-                || !Objects.equals(effective.padding(), existing.getPadding())
-                || configurationMapper.toResetPolicy(effective.resetPolicy()) != existing.getResetPolicy())) {
-            throw new IllegalStateException("Cannot change an issued numbering series; use a new document type and prefix");
-        }
-
-        if (!effective.documentTypeId().equals(existing.getDocumentType().getId())) {
+        if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
             validateDocumentTypeUniqueness(request.documentTypeId(), id);
             // Only re-resolve the association when it actually changes —
             // same managed-reference approach as createConfiguration.
             existing.setDocumentType(documentTypeRepository.getReferenceById(request.documentTypeId()));
         }
 
-        configurationMapper.updateEntityFromRequest(effective, existing);
+        NumberingConfiguration.ResetPolicy previousPolicy = existing.getResetPolicy();
+        NumberingConfiguration before = new NumberingConfiguration();
+        before.setPrefix(existing.getPrefix());
+        before.setSuffix(existing.getSuffix());
+        before.setPadding(existing.getPadding());
+        before.setSequenceStart(existing.getSequenceStart());
+        before.setResetPolicy(previousPolicy);
+        configurationMapper.updateEntityFromRequest(request, existing);
+        if (existing.getCurrentSequence() > 0 && (!java.util.Objects.equals(before.getPrefix(), existing.getPrefix())
+                || !java.util.Objects.equals(before.getSuffix(), existing.getSuffix())
+                || !java.util.Objects.equals(before.getPadding(), existing.getPadding())
+                || !java.util.Objects.equals(before.getSequenceStart(), existing.getSequenceStart())
+                || before.getResetPolicy() != existing.getResetPolicy())) {
+            throw new IllegalStateException("Cannot change an issued numbering series; use a new document type and prefix");
+        }
         existing.publishSchemeTo(existing.getDocumentType());
         NumberingConfiguration saved = configurationRepository.save(existing);
+
+        // A different reset policy uses a different period format; forget the
+        // stored period so the next number starts a fresh period at sequence_start.
+        if (saved.getResetPolicy() != previousPolicy) {
+            configurationRepository.clearCurrentPeriod(id);
+        }
         log.info("Numbering configuration updated for document type: {}", saved.getDocumentType().getCode());
 
         return configurationMapper.toResponse(saved);

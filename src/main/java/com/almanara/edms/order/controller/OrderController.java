@@ -8,12 +8,14 @@ import com.almanara.edms.order.dto.OrderRequest;
 import com.almanara.edms.order.dto.OrderResponse;
 import com.almanara.edms.order.service.OrderService;
 import jakarta.validation.Valid;
+import jakarta.validation.groups.Default;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -60,7 +62,7 @@ public class OrderController
     @PostMapping
     @PreAuthorize("hasAuthority('ORDER_CREATE')")
     public ResponseEntity<OrderResponse> create(
-            @Valid @RequestBody OrderRequest request) {
+            @Validated({Default.class, OrderRequest.CustomerRequired.class}) @RequestBody OrderRequest request) {
 
         return super.create(request);
     }
@@ -70,7 +72,7 @@ public class OrderController
     @PreAuthorize("hasAuthority('ORDER_UPDATE')")
     public ResponseEntity<OrderResponse> update(
             @PathVariable UUID id,
-            @Valid @RequestBody OrderRequest request) {
+            @Validated({Default.class, OrderRequest.CustomerRequired.class}) @RequestBody OrderRequest request) {
 
         return super.update(id, request);
     }
@@ -128,7 +130,9 @@ public class OrderController
     // GET BY ORDER NUMBER
     // =========================================================
 
-    @GetMapping("/{orderNumber}")
+    // Distinct literal prefix: "/{orderNumber}" is the same pattern as "/{id}", which made every
+    // GET /orders/{x} ambiguous.
+    @GetMapping("/by-number/{orderNumber}")
     @PreAuthorize("hasAuthority('ORDER_READ')")
     public ResponseEntity<OrderResponse> getByOrderNumber(
             @PathVariable String orderNumber) {

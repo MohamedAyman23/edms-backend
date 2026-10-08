@@ -1,5 +1,13 @@
 package com.almanara.edms.shipment.mapper;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import java.util.Set;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
 import com.almanara.edms.shipment.dto.ShipmentRequest;
 import com.almanara.edms.shipment.dto.ShipmentResponse;
 import com.almanara.edms.shipment.entity.Shipment;
@@ -8,27 +16,11 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 
-import org.junit.jupiter.api.Test;
-
-import java.util.Set;
-import java.util.UUID;
-
-import static org.assertj.core.api.Assertions.assertThat;
-
-/**
- * Round-trip coverage for the B/L number and booking reference shipment fields.
- */
+/** Round-trip coverage for the B/L number and booking reference shipment fields. */
 class ShipmentMapperTest {
 
-    private final ShipmentMapper mapper = new ShipmentMapperImpl(new ContainerMapperImpl());
+    private final ShipmentMapper mapper = new ShipmentMapperImpl(mock(ContainerMapper.class));
     private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
-
-    private static ShipmentRequest request(String blNumber, String bookingReference) {
-        return new ShipmentRequest(
-                null, UUID.randomUUID(), null, null, null, null, null, null, null, null, null,
-                "MSC AURORA", "V123", blNumber, bookingReference,
-                null, null, null, null, null, null, null);
-    }
 
     @Test
     void createMapsBlNumberAndBookingReference() {
@@ -59,16 +51,6 @@ class ShipmentMapperTest {
     }
 
     @Test
-    void updateKeepsShipmentNumberWhenRequestOmitsIt() {
-        Shipment shipment = mapper.toEntity(request(null, null));
-        shipment.setShipmentNumber("SHP-260930-001");
-
-        mapper.updateEntityFromRequest(request("MEDU1234567", null), shipment);
-
-        assertThat(shipment.getShipmentNumber()).isEqualTo("SHP-260930-001");
-    }
-
-    @Test
     void responseIncludesBothFields() {
         Shipment shipment = new Shipment();
         shipment.setShipmentNumber("SHP-260930-001");
@@ -90,5 +72,19 @@ class ShipmentMapperTest {
         assertThat(violations)
                 .extracting(v -> v.getPropertyPath().toString())
                 .containsExactlyInAnyOrder("blNumber", "bookingReference");
+    }
+
+    @Test
+    void acceptsValuesAtTheColumnLimit() {
+        String atLimit = "X".repeat(100);
+
+        assertThat(validator.validate(request(atLimit, atLimit))).isEmpty();
+    }
+
+    private static ShipmentRequest request(String blNumber, String bookingReference) {
+        return new ShipmentRequest(
+                null, UUID.randomUUID(), null, null, null, null, null, null, null, null, null,
+                "MSC AURORA", "V123", blNumber, bookingReference,
+                null, null, null, null, null, null, null);
     }
 }

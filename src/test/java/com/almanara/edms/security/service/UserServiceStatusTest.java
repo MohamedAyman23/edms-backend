@@ -25,7 +25,8 @@ class UserServiceStatusTest {
 
     private final UserRepository repository = mock(UserRepository.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
-    private final UserService service = new UserService(repository, mock(UserMapper.class), mock(RoleRepository.class), encoder);
+    private final UserService service = new UserService(repository, mock(UserMapper.class), mock(RoleRepository.class), encoder,
+            mock(com.almanara.edms.security.service.SessionRevocationService.class));
     private final UUID id = UUID.randomUUID();
 
     private User stored(String username) {

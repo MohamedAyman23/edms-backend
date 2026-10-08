@@ -22,9 +22,11 @@
 | `RABBITMQ_USER` | RabbitMQ username | `guest` |
 | `RABBITMQ_PASSWORD` | RabbitMQ password | `guest` |
 | `SPRING_PROFILES_ACTIVE` | Spring profile | `dev` |
-| `NUMBERING_TIME_ZONE` | Calendar timezone for monthly/yearly document numbering; identical on all replicas | `UTC` |
 
 ## R2 Storage Variables
+
+All four are required and have no defaults: the application refuses to start if any is missing or blank.
+Never commit real values; keep them in an untracked `.env` or your secret manager.
 
 | Variable | Description | Example |
 |----------|-------------|---------|

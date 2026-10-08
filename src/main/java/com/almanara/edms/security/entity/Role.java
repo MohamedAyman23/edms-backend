@@ -28,6 +28,18 @@ public class Role extends BaseEntity {
     @Column(name = "description", length = 300)
     private String description;
 
+    /**
+     * Whether this role may be granted by a caller who only holds
+     * onboarding-class permissions (EMPLOYEE_CREATE, etc.).
+     *
+     * Defaults to {@code false} so every new role — including every custom
+     * role — is DENIED for HR onboarding until an administrator explicitly
+     * opts it in. Privileged roles (ADMINISTRATOR, AUDITOR, …) must remain
+     * false.
+     */
+    @Column(name = "hr_assignable", nullable = false)
+    private boolean hrAssignable = false;
+
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
         name = "role_permissions",

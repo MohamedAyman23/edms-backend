@@ -89,10 +89,11 @@ public interface ShipmentMapper extends EntityMapper<Shipment, ShipmentResponse,
     @Mapping(target = "containers", ignore = true)
     @Mapping(target = "documents", ignore = true)
     @Mapping(target = "governmentFiles", ignore = true)
-    @Mapping(target = "status", source = "status", qualifiedByName = "toStatus")
+    // Status changes go only through PATCH /{id}/status (the transition graph lives in ShipmentService).
+    @Mapping(target = "status", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
-    // Number changes are validated and applied by ShipmentService.update; a
-    // request that omits it must not null out the existing number.
+    // Number changes are validated and applied by ShipmentService.update; a request that omits it must not
+    // null out the stored (NOT NULL) number.
     @Mapping(target = "shipmentNumber", ignore = true)
     void updateEntityFromRequest(ShipmentRequest request, @MappingTarget Shipment entity);
 

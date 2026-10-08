@@ -6,6 +6,8 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.DuplicateResourceException;
@@ -18,6 +20,7 @@ import com.almanara.edms.document.engine.service.DocumentDataResolver;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.generated.entity.GenerationStatus;
 import com.almanara.edms.document.numbering.NumberingService;
 import com.almanara.edms.document.template.entity.Template;
 import com.almanara.edms.document.template.entity.TemplateVersion;
@@ -102,6 +105,7 @@ public class GeneratedDocumentService
             }
             case PROCESSING -> {
                 if (target != GeneratedDocument.DocumentStatus.COMPLETED &&
+                        target != GeneratedDocument.DocumentStatus.FAILED &&
                         target != GeneratedDocument.DocumentStatus.CANCELLED) {
                     throw new InvalidStateTransitionException("Invalid transition from PROCESSING: " + target);
                 }
@@ -133,10 +137,37 @@ public class GeneratedDocumentService
                             ". Issued documents can only be archived.");
                 }
             }
+            case FAILED -> {
+                if (target != GeneratedDocument.DocumentStatus.DRAFT &&
+                        target != GeneratedDocument.DocumentStatus.CANCELLED) {
+                    throw new InvalidStateTransitionException("Invalid transition from FAILED: " + target);
+                }
+            }
             case CANCELLED -> throw new InvalidStateTransitionException("Cannot transition from CANCELLED state.");
             case ARCHIVED -> throw new InvalidStateTransitionException("Cannot transition from ARCHIVED state.");
             default -> throw new InvalidStateTransitionException("Unknown status: " + current);
         }
+    }
+
+    /**
+     * Transition rules for the client status endpoint. The generation states (PROCESSING, COMPLETED, FAILED)
+     * belong to the generation pipeline, and a document cannot enter the approval workflow without a
+     * generated file. The worker uses {@link #updateStatus} and the shared transition table instead.
+     */
+    private void validateClientTransition(GeneratedDocument doc, GeneratedDocument.DocumentStatus target) {
+        switch (target) {
+            case PROCESSING, COMPLETED, FAILED -> throw new InvalidStateTransitionException(
+                    "Status " + target + " is set by the system and cannot be requested.");
+            case PENDING_APPROVAL, APPROVED, ISSUED -> {
+                if (doc.getFileSize() == null) {
+                    throw new IllegalStateException("Document has not been generated yet: " + doc.getId());
+                }
+            }
+            default -> {
+                // DRAFT, CANCELLED, ARCHIVED: no extra client rule
+            }
+        }
+        validateStatusTransition(doc.getStatus(), target);
     }
 
     @Override
@@ -183,12 +214,10 @@ public class GeneratedDocumentService
         doc.setShipment(resolveShipment(request.shipmentId()));
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
 
-        if (request.fileName() == null || request.fileName().isBlank()) {
-            doc.setFileName(documentNumber + (format.equals("PDF") ? ".pdf" : ".xlsx"));
-        }
-        if (request.storageKey() == null || request.storageKey().isBlank()) {
-            doc.setStorageKey("documents/pending/" + documentNumber + (format.equals("PDF") ? ".pdf" : ".xlsx"));
-        }
+        // File metadata is server-owned: never taken from the request.
+        String extension = format.equals("PDF") ? ".pdf" : ".xlsx";
+        doc.setFileName(documentNumber + extension);
+        doc.setStorageKey("documents/pending/" + documentNumber + extension);
 
         // Save and force immediate flush to persist the foreign key
         GeneratedDocument saved = repository.save(doc);
@@ -220,9 +249,8 @@ public class GeneratedDocumentService
 
         GeneratedDocument existing = getOrThrow(id);
 
-        if (existing.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
-                existing.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED ||
-                existing.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
+        // Only DRAFT documents are editable; anything else is already generated, in flight, or in the workflow.
+        if (existing.getStatus() != GeneratedDocument.DocumentStatus.DRAFT) {
             throw new IllegalStateException("Cannot update document with status: " + existing.getStatus());
         }
 
@@ -275,7 +303,7 @@ public class GeneratedDocumentService
             throw new IllegalArgumentException("Invalid status: " + newStatus);
         }
 
-        validateStatusTransition(oldStatus, targetStatus);
+        validateClientTransition(doc, targetStatus);
         doc.setStatus(targetStatus);
         GeneratedDocument saved = repository.save(doc);
 
@@ -287,37 +315,126 @@ public class GeneratedDocumentService
         return mapper.toResponse(saved);
     }
 
+    // ==================== Regeneration (upload-and-replace) validation ====================
+
+    private static final Set<GeneratedDocument.DocumentStatus> REGENERATABLE_STATUSES = java.util.EnumSet.of(
+            GeneratedDocument.DocumentStatus.DRAFT,
+            GeneratedDocument.DocumentStatus.COMPLETED,
+            GeneratedDocument.DocumentStatus.FAILED);
+
+    private static final byte[] PDF_MAGIC = { '%', 'P', 'D', 'F' };
+    private static final byte[] ZIP_MAGIC = { 'P', 'K', 3, 4 };
+    private static final byte[] OLE_MAGIC = { (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1,
+            0x1A, (byte) 0xE1 };
+
+    /** The only formats a document file can be replaced with; folder and canonical mime are derived from it. */
+    private enum RegenerationFormat {
+        PDF("pdf", "pdf", "application/pdf", PDF_MAGIC),
+        XLSX("xlsx", "excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ZIP_MAGIC),
+        XLSM("xlsm", "excel", "application/vnd.ms-excel.sheet.macroEnabled.12", ZIP_MAGIC),
+        XLS("xls", "excel", "application/vnd.ms-excel", OLE_MAGIC),
+        DOCX("docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ZIP_MAGIC);
+
+        final String extension;
+        final String folder;
+        final String mimeType;
+        final byte[] magic;
+
+        RegenerationFormat(String extension, String folder, String mimeType, byte[] magic) {
+            this.extension = extension;
+            this.folder = folder;
+            this.mimeType = mimeType;
+            this.magic = magic;
+        }
+    }
+
+    private static RegenerationFormat validateRegenerationFile(byte[] content, String clientFileName,
+            String claimedMimeType) {
+        if (content == null || content.length == 0) {
+            throw new IllegalArgumentException("File content cannot be empty");
+        }
+        String extension = "";
+        if (clientFileName != null) {
+            int dot = clientFileName.lastIndexOf('.');
+            if (dot >= 0) {
+                extension = clientFileName.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            }
+        }
+        RegenerationFormat format = null;
+        for (RegenerationFormat candidate : RegenerationFormat.values()) {
+            if (candidate.extension.equals(extension)) {
+                format = candidate;
+            }
+        }
+        if (format == null) {
+            throw new IllegalArgumentException("Unsupported file type. Allowed: PDF, XLSX, XLSM, XLS, DOCX.");
+        }
+        if (claimedMimeType == null || !format.mimeType.equalsIgnoreCase(claimedMimeType.trim())) {
+            throw new IllegalArgumentException("The file extension does not match its content type.");
+        }
+        if (!startsWith(content, format.magic)) {
+            throw new IllegalArgumentException("The file content does not match its type.");
+        }
+        return format;
+    }
+
+    private static boolean startsWith(byte[] content, byte[] magic) {
+        if (content.length < magic.length) {
+            return false;
+        }
+        for (int i = 0; i < magic.length; i++) {
+            if (content[i] != magic[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Keeps only [A-Za-z0-9_-], replacing everything else with '_' and bounding the length. */
+    private static String sanitizeComponent(String value, String fallback, int maxLength) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        String cleaned = value.replaceAll("[^A-Za-z0-9_-]", "_");
+        return cleaned.length() > maxLength ? cleaned.substring(0, maxLength) : cleaned;
+    }
+
     @Transactional
     public GeneratedDocumentResponse regenerate(UUID id, byte[] newFileContent, String newFileName, String mimeType) {
         log.debug("Regenerating document: {}", id);
         GeneratedDocument doc = getOrThrow(id);
 
-        if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
-                doc.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED ||
-                doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED) {
+        // Only DRAFT / COMPLETED / FAILED documents can have their file replaced; checked before any upload.
+        if (!REGENERATABLE_STATUSES.contains(doc.getStatus())) {
             throw new IllegalStateException("Cannot regenerate document with status: " + doc.getStatus());
         }
 
+        // Validate the upload locally (extension, claimed content type and real content) before any storage call.
+        RegenerationFormat format = validateRegenerationFile(newFileContent, newFileName, mimeType);
+
         String oldVersion = doc.getDocumentVersion();
         String oldFileName = doc.getFileName();
+        String previousKey = doc.getStorageKey();
 
-        // Determine format folder from mimeType
-        String formatFolder = "application/pdf".equalsIgnoreCase(mimeType) ? "pdf" : "excel";
-        String pathPrefix = "generated/" + formatFolder + "/" + doc.getDocumentType().getCode().toLowerCase();
+        // The stored name and folder are built server-side: nothing from the client filename reaches them.
+        String serverFileName = sanitizeComponent(doc.getDocumentNumber(), "document", 100) + "." + format.extension;
+        String pathPrefix = "generated/" + format.folder + "/"
+                + sanitizeComponent(doc.getDocumentType().getCode().toLowerCase(), "doc", 50);
 
         FileUploadResponse uploadResponse = fileStorageService.uploadFile(
                 newFileContent,
-                newFileName != null ? newFileName : doc.getFileName(),
-                mimeType,
+                serverFileName,
+                format.mimeType,
                 pathPrefix);
 
-        doc.setFileName(uploadResponse.fileName());
+        doc.setFileName(serverFileName);
         doc.setStorageKey(uploadResponse.storageKey());
         doc.setFileSize(uploadResponse.size());
-        doc.setMimeType(mimeType);
+        doc.setMimeType(format.mimeType);
         doc.bumpMinorVersion();
 
         GeneratedDocument saved = repository.save(doc);
+        cleanUpReplacedFileAfterCompletion(id, previousKey, uploadResponse.storageKey());
 
         auditLogService.logAction("GeneratedDocument", id.toString(), "REGENERATE",
                 "Version: " + oldVersion + ", File: " + oldFileName,
@@ -326,6 +443,135 @@ public class GeneratedDocumentService
         log.info("Document regenerated: {} ({} → {})",
                 saved.getDocumentNumber(), oldVersion, saved.getDocumentVersion());
         return mapper.toResponse(saved);
+    }
+
+    /**
+     * Keeps storage in step with the regenerate's outcome, best-effort: once it commits, the file it replaced is
+     * deleted (only a server-generated key other than the new one, never a placeholder or foreign value); if it rolls
+     * back (e.g. a concurrent change won the write), the file it uploaded is deleted and the document keeps its own.
+     * Nothing is deleted before the outcome is known. Without a transaction the save is final, so the replaced file
+     * goes at once.
+     */
+    private void cleanUpReplacedFileAfterCompletion(UUID id, String previousKey, String newKey) {
+        Runnable deleteReplaced = () -> {
+            if (previousKey != null && !previousKey.equals(newKey)
+                    && GeneratedDocumentStorageKeys.isGenerated(previousKey)) {
+                deleteQuietly(id, previousKey, "replaced");
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteReplaced.run();
+                }
+
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        deleteQuietly(id, newKey, "uploaded but not kept");
+                    }
+                }
+            });
+        } else {
+            deleteReplaced.run();
+        }
+    }
+
+    private void deleteQuietly(UUID id, String key, String what) {
+        try {
+            fileStorageService.deleteFile(key);
+            log.info("Deleted the {} file of document {}: {}", what, id, key);
+        } catch (Exception e) {
+            log.warn("Could not delete the {} file of document {} ({}): {}", what, id, key, e.getMessage());
+        }
+    }
+
+    /**
+     * Moves a DRAFT or FAILED document to PROCESSING so its generation can be queued again. The caller must queue
+     * the generation message in the same transaction: if that fails, this change rolls back and the document is
+     * never left falsely PROCESSING. The flush below makes a concurrent requeue of the same document fail here
+     * (optimistic lock) instead of queueing a second generation.
+     *
+     * @return the saved document; its template version, selections, runtime values and identity are untouched
+     */
+    @Transactional
+    public GeneratedDocument requeueForGeneration(UUID id, String userId) {
+        GeneratedDocument doc = getOrThrow(id);
+        GeneratedDocument.DocumentStatus old = doc.getStatus();
+        if (old != GeneratedDocument.DocumentStatus.DRAFT && old != GeneratedDocument.DocumentStatus.FAILED) {
+            throw new IllegalStateException("Cannot requeue document with status: " + old);
+        }
+        if (doc.getTemplateVersion() == null) {
+            throw new IllegalStateException("No template version associated with document " + id);
+        }
+
+        // FAILED goes back to DRAFT and then into generation, both steps allowed by the normal transition table.
+        if (old == GeneratedDocument.DocumentStatus.FAILED) {
+            validateStatusTransition(old, GeneratedDocument.DocumentStatus.DRAFT);
+        }
+        validateStatusTransition(GeneratedDocument.DocumentStatus.DRAFT, GeneratedDocument.DocumentStatus.PROCESSING);
+
+        doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);
+        doc.setGenerationStatus(GenerationStatus.QUEUED);
+        doc.setGenerationError(null);
+        doc.setGenerationAttempts(doc.getGenerationAttempts() + 1); // a new attempt: older deliveries become stale
+        // The old file no longer counts as generated: the worker's existing-file shortcut (PROCESSING + file size +
+        // existing generated key) must not complete a requeued document without rendering. storageKey/fileName stay;
+        // a successful generation replaces them.
+        doc.setFileSize(null);
+        doc.setUpdatedBy(userId);
+        GeneratedDocument saved;
+        try {
+            saved = repository.saveAndFlush(doc);
+        } catch (org.springframework.dao.OptimisticLockingFailureException e) {
+            throw new IllegalStateException("Document is already being requeued: " + id);
+        }
+
+        auditLogService.logAction("GeneratedDocument", id.toString(), "REQUEUE", old.name(),
+                GeneratedDocument.DocumentStatus.PROCESSING.name());
+        return saved;
+    }
+
+    /**
+     * Records that the generation of a document has been queued (its outbox message is being written) as a new
+     * generation attempt.
+     *
+     * @return the attempt the queued message must carry
+     */
+    @Transactional
+    public int markGenerationQueued(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        doc.setGenerationStatus(GenerationStatus.QUEUED);
+        doc.setGenerationError(null);
+        doc.setGenerationAttempts(doc.getGenerationAttempts() + 1);
+        repository.save(doc);
+        return doc.getGenerationAttempts();
+    }
+
+    /**
+     * Marks a document whose generation failed as FAILED, keeping the error for diagnosis. Only a PROCESSING document
+     * still on {@code attempt} is touched, so a retried or duplicated call cannot produce a second transition and a
+     * late failure of an earlier attempt cannot fail a newer one.
+     *
+     * @param attempt the generation attempt that failed (its message's)
+     * @return true when the document was moved to FAILED, false when it was no longer PROCESSING on that attempt
+     */
+    @Transactional
+    public boolean markGenerationFailed(UUID id, int attempt, String error) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING || doc.getGenerationAttempts() != attempt) {
+            return false;
+        }
+        doc.setStatus(GeneratedDocument.DocumentStatus.FAILED);
+        doc.setGenerationStatus(GenerationStatus.FAILED);
+        doc.setGenerationError(error != null && error.length() > 1000 ? error.substring(0, 1000) : error);
+        doc.setUpdatedBy("system");
+        repository.save(doc);
+
+        auditLogService.logAction("GeneratedDocument", id.toString(), "STATUS_CHANGE",
+                GeneratedDocument.DocumentStatus.PROCESSING.name(), GeneratedDocument.DocumentStatus.FAILED.name());
+        return true;
     }
 
     @Transactional

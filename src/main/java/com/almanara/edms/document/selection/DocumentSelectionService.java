@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +35,7 @@ public class DocumentSelectionService
     private final DocumentSelectionMapper mapper;
     private final GeneratedDocumentRepository generatedDocumentRepository;
     private final DataFetcherService dataFetcherService;
+    private final DocumentDataAccess dataAccess;
 
     // ==================== BASE CLASS OVERRIDES ====================
 
@@ -82,8 +84,14 @@ public class DocumentSelectionService
 
     @Transactional
     public List<DocumentSelection> saveSelectionsFromRequests(UUID documentId, List<SelectionRequest> requests) {
-        GeneratedDocument doc = generatedDocumentRepository.findById(documentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        // Authorize every table and bound every selection before anything is deleted or saved.
+        requests.forEach(req -> {
+            validateTableName(req.tableName());
+            requireRelationAuthorities(req.tableName(), req.fieldNames());
+            dataFetcherService.requireWithinRowLimit(req.rowIds() == null ? 0 : req.rowIds().size(),
+                    req.tableName());
+        });
+        GeneratedDocument doc = documentForSelectionChange(documentId);
         repository.deleteByGeneratedDocumentId(documentId);
 
         List<DocumentSelection> selections = requests.stream().map(req -> {
@@ -103,15 +111,13 @@ public class DocumentSelectionService
 
     @Transactional
     public List<DocumentSelectionResponse> saveSelections(UUID documentId, List<DocumentSelectionRequest> requests) {
-        GeneratedDocument document = generatedDocumentRepository.findById(documentId)
-                .orElseThrow(() -> new ResourceNotFoundException("GeneratedDocument not found: " + documentId));
-
         for (DocumentSelectionRequest req : requests) {
             validateSelectionRequest(req);
             if (!req.generatedDocumentId().equals(documentId)) {
                 throw new IllegalArgumentException("All selections must belong to the same document");
             }
         }
+        GeneratedDocument document = documentForSelectionChange(documentId);
 
         repository.deleteByGeneratedDocumentId(documentId);
 
@@ -133,10 +139,44 @@ public class DocumentSelectionService
 
     // ==================== VALIDATION ====================
 
+    /** The document states whose selections may still change: no generation is running or done for them. */
+    private static final Set<GeneratedDocument.DocumentStatus> SELECTION_MUTABLE_STATUSES = java.util.EnumSet.of(
+            GeneratedDocument.DocumentStatus.DRAFT, GeneratedDocument.DocumentStatus.FAILED);
+
+    /**
+     * The document whose selections are about to change. Selections are what a generated file was built from, so
+     * they change only while the document is DRAFT or FAILED; a file it still has no longer matches them and stops
+     * counting as generated ({@code fileSize} cleared, as a requeue does), in the caller's transaction, so it rolls
+     * back with a failed change. A concurrent status change of a document with a file conflicts on its version.
+     *
+     * @throws IllegalStateException when the document is in any other state
+     */
+    private GeneratedDocument documentForSelectionChange(UUID documentId) {
+        GeneratedDocument document = generatedDocumentRepository.findById(documentId)
+                .orElseThrow(() -> new ResourceNotFoundException("GeneratedDocument not found: " + documentId));
+        if (!SELECTION_MUTABLE_STATUSES.contains(document.getStatus())) {
+            throw new IllegalStateException("Selections of a " + document.getStatus()
+                    + " document cannot be changed: " + documentId);
+        }
+        if (document.getFileSize() != null) {
+            document.setFileSize(null);
+        }
+        return document;
+    }
+
     private void validateTableName(String tableName) {
         if (!dataFetcherService.isTableRegistered(tableName)) {
             throw new InvalidFilterException("Table not registered for document selection: " + tableName);
         }
+        dataAccess.requireTableReadable(tableName);
+    }
+
+    /**
+     * A selection that reads related rows ({@code items.productName}) needs the read authority of each related table
+     * too, not only the parent's: the child data is exactly as sensitive as selecting it directly.
+     */
+    private void requireRelationAuthorities(String tableName, List<String> fieldNames) {
+        dataAccess.requireRelationsReadable(tableName, fieldNames);
     }
 
     private void validateSelectionRequest(DocumentSelectionRequest request) {
@@ -147,6 +187,12 @@ public class DocumentSelectionService
             throw new IllegalArgumentException("Field names cannot be empty");
         }
         validateTableName(request.tableName());
+        try {
+            requireRelationAuthorities(request.tableName(), request.fieldNames());
+        } catch (IllegalArgumentException e) {
+            throw new InvalidFilterException(e.getMessage());
+        }
+        dataFetcherService.requireWithinRowLimit(request.rowIds().size(), request.tableName());
 
         try {
             dataFetcherService.validateFieldNames(request.tableName(), request.fieldNames());
@@ -161,9 +207,7 @@ public class DocumentSelectionService
         log.debug("Creating document selection");
         validateSelectionRequest(request);
 
-        if (!generatedDocumentRepository.existsById(request.generatedDocumentId())) {
-            throw new ResourceNotFoundException("Generated document not found: " + request.generatedDocumentId());
-        }
+        documentForSelectionChange(request.generatedDocumentId());
 
         DocumentSelection entity = mapper.toEntity(request);
 
@@ -187,8 +231,11 @@ public class DocumentSelectionService
 
         DocumentSelection existing = getOrThrow(id);
 
-        if (!generatedDocumentRepository.existsById(request.generatedDocumentId())) {
-            throw new ResourceNotFoundException("Generated document not found: " + request.generatedDocumentId());
+        // both the document it leaves and the one it joins (usually the same) change selections
+        UUID currentDocumentId = existing.getGeneratedDocument().getId();
+        documentForSelectionChange(currentDocumentId);
+        if (!currentDocumentId.equals(request.generatedDocumentId())) {
+            documentForSelectionChange(request.generatedDocumentId());
         }
 
         mapper.updateEntityFromRequest(request, existing);
@@ -207,18 +254,48 @@ public class DocumentSelectionService
     @Transactional
     public void delete(UUID id) {
         log.debug("Soft-deleting document selection: {}", id);
+        documentForSelectionChange(getOrThrow(id).getGeneratedDocument().getId());
         super.delete(id);
         log.info("Document selection soft-deleted successfully: {}", id);
     }
 
+    /**
+     * Purging removes a selection for good, so it is a selection change like any other: its document must be DRAFT
+     * or FAILED, and a file it has stops counting as generated.
+     */
+    @Override
+    @Transactional
+    public void purge(UUID id) {
+        repository.findById(id)
+                .ifPresent(selection -> documentForSelectionChange(selection.getGeneratedDocument().getId()));
+        super.purge(id);
+    }
+
     // ==================== QUERY METHODS ====================
+
+    /** A selection's row ids are selected data: reading it needs the authorities of everything it reads. */
+    @Override
+    @Transactional(readOnly = true)
+    public DocumentSelectionResponse findById(UUID id) {
+        DocumentSelection selection = getOrThrow(id);
+        dataAccess.requireSelectionReadable(selection);
+        return enrichOne(selection);
+    }
+
+    /** Listings show only selections of tables the caller can read. */
+    @Override
+    protected Specification<DocumentSelection> listRestriction() {
+        Set<String> readable = dataAccess.readableTables();
+        return (root, query, cb) -> readable.isEmpty() ? cb.disjunction() : root.get("tableName").in(readable);
+    }
 
     @Transactional(readOnly = true)
     public DocumentSelectionsByDocumentResponse getSelectionsByDocumentId(UUID documentId) {
         if (!generatedDocumentRepository.existsById(documentId)) {
             throw new ResourceNotFoundException("GeneratedDocument not found: " + documentId);
         }
-        List<DocumentSelection> selections = repository.findByGeneratedDocumentId(documentId);
+        List<DocumentSelection> selections = repository.findByGeneratedDocumentIdAndActiveTrue(documentId);
+        selections.forEach(dataAccess::requireSelectionReadable); // the selected row ids are the selected data
         List<DocumentSelectionResponse> responses = selections.stream()
                 .map(mapper::toResponse)
                 .collect(Collectors.toList());
@@ -227,6 +304,7 @@ public class DocumentSelectionService
 
     @Transactional
     public void deleteSelectionsByDocumentId(UUID documentId) {
+        documentForSelectionChange(documentId);
         repository.deleteByGeneratedDocumentId(documentId);
         // Audit is handled by AuditAspect
     }

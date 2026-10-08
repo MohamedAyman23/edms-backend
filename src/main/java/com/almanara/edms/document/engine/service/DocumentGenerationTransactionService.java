@@ -1,6 +1,7 @@
 package com.almanara.edms.document.engine.service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -13,12 +14,16 @@ import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
+import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.document.engine.exception.DocumentNotFoundException;
+import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.generated.GeneratedDocumentMapper;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.generated.entity.GenerationStatus;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
+import com.almanara.edms.document.selection.entity.DocumentSelection;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.finance.document.service.FinancialDocumentService;
 
@@ -32,9 +37,10 @@ public class DocumentGenerationTransactionService {
 
         private final GeneratedDocumentRepository generatedDocumentRepository;
         private final DocumentSelectionRepository documentSelectionRepository;
-        private final DocumentDataResolver documentDataResolver;
+        private final DataFetcherService dataFetcherService;
         private final GeneratedDocumentMapper generatedDocumentMapper;
         private final FinancialDocumentService financialDocumentService;
+        private final DocumentDataResolver documentDataResolver;
 
         /**
          * Loads and renders a document.
@@ -64,12 +70,12 @@ public class DocumentGenerationTransactionService {
                         throw new DocumentGenerationException("Generation only allowed for DRAFT or PROCESSING.");
                 }
 
-                // Synced documents read the parent data live; unsynced ones render from
-                // the frozen snapshot taken when they were unsynced.
+                // Synced documents read the parent data live (their selections plus their shipment);
+                // unsynced ones render from the snapshot frozen when they were unsynced.
                 List<TableData> tables;
                 if (document.isSynced()) {
                         tables = documentDataResolver.resolve(document);
-                        log.info(" Resolved {} tables for document {}", tables.size(), documentId);
+                        tables.forEach(t -> log.info(" TableData for {}: {} rows", t.tableName(), t.rows().size()));
                 } else {
                         tables = document.getDataSnapshot() != null ? document.getDataSnapshot() : List.of();
                         log.info(" Using frozen snapshot ({} tables) for unsynced document {}", tables.size(),
@@ -94,9 +100,23 @@ public class DocumentGenerationTransactionService {
                                 tables,
                                 runtimeValues);
 
-                log.info(" DocumentContext tables: {}", tables);
+                log.info(" DocumentContext built: {} tables", tables.size());
 
                 return new RenderedDocument(documentId, document.getDocumentType().getCode(), context);
+        }
+
+        /** A document as it is now: whether it still awaits its generation, and the file it currently points at. */
+        public record CurrentDocument(boolean generating, String storageKey) {
+        }
+
+        /** Reads the document afresh (deleted ones included), e.g. after its persist lost to a concurrent change. */
+        @Transactional(readOnly = true)
+        public CurrentDocument currentDocument(UUID documentId) {
+                GeneratedDocument document = generatedDocumentRepository.findById(documentId)
+                                .orElseThrow(() -> new DocumentNotFoundException(documentId));
+                return new CurrentDocument(document.isActive()
+                                && document.getStatus() == GeneratedDocument.DocumentStatus.PROCESSING,
+                                document.getStorageKey());
         }
 
         /**
@@ -109,12 +129,30 @@ public class DocumentGenerationTransactionService {
          * back the generation that already succeeded. If it fails, the
          * document is still marked COMPLETED with its file, and the
          * admin can trigger a re-record manually.
+         *
+         * Only an active PROCESSING document still on generation {@code attempt} is completed. One cancelled, deleted,
+         * requeued or otherwise moved on while it rendered is left untouched, without a financial record; a change
+         * committed while this runs is caught by the optimistic lock.
+         *
+         * @param attempt the generation attempt the file was rendered for
+         * @throws GenerationSupersededException when the document is no longer an active PROCESSING document on that
+         *                                       attempt
          */
         @Transactional
-        public GeneratedDocumentResponse persistGeneratedFile(UUID documentId, FileUploadResponse upload,
+        public GeneratedDocumentResponse persistGeneratedFile(UUID documentId, int attempt, FileUploadResponse upload,
                         String mimeType) {
                 GeneratedDocument document = generatedDocumentRepository.findById(documentId)
                                 .orElseThrow(() -> new DocumentNotFoundException(documentId));
+                if (!document.isActive() || document.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
+                        throw new GenerationSupersededException("Document " + documentId + " is no longer generating ("
+                                        + (document.isActive() ? document.getStatus() : "deleted")
+                                        + "); the generated file is discarded.");
+                }
+                if (document.getGenerationAttempts() != attempt) {
+                        throw new GenerationSupersededException("Document " + documentId + " is generating attempt "
+                                        + document.getGenerationAttempts() + ", not " + attempt
+                                        + "; the generated file is discarded.");
+                }
 
                 document.setFileName(upload.fileName());
                 document.setStorageKey(upload.storageKey());
@@ -122,9 +160,13 @@ public class DocumentGenerationTransactionService {
                 document.setMimeType(mimeType);
                 document.bumpMinorVersion();
                 document.setStatus(GeneratedDocument.DocumentStatus.COMPLETED);
+                document.setGenerationStatus(GenerationStatus.COMPLETED);
+                document.setGenerationError(null);
 
+                // Flushed now so a concurrent change (a cancel) fails the optimistic lock here, before the financial
+                // record below commits in its own transaction.
                 GeneratedDocumentResponse response = generatedDocumentMapper
-                                .toResponse(generatedDocumentRepository.save(document));
+                                .toResponse(generatedDocumentRepository.saveAndFlush(document));
 
                 // Financial recording is best-effort: it runs in its own transaction (REQUIRES_NEW)
                 // so a failure there cannot roll back the generation that already succeeded.

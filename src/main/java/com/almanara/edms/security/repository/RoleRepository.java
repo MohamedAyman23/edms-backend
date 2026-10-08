@@ -2,8 +2,11 @@ package com.almanara.edms.security.repository;
 
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.security.entity.Role;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+
+import jakarta.persistence.LockModeType;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -11,6 +14,14 @@ import java.util.UUID;
 public interface RoleRepository extends BaseRepository<Role, UUID> {
 
     Optional<Role> findByName(String name);
+
+    /**
+     * Same lookup, but takes a row lock held until the transaction ends. Used to serialise
+     * bootstrap registration: concurrent callers queue here instead of both seeing "no users yet".
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Role r WHERE r.name = :name")
+    Optional<Role> findByNameForUpdate(@Param("name") String name);
 
     boolean existsByName(String name);
 

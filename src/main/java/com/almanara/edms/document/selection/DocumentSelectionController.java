@@ -69,6 +69,23 @@ public class DocumentSelectionController
         return super.delete(id);
     }
 
+    @Override
+    @GetMapping("/deleted")
+    @PreAuthorize("hasAuthority('DOCUMENT_VIEW_DELETED')")
+    public ResponseEntity<PageResponse<DocumentSelectionResponse>> listDeleted(
+            @RequestParam(required = false) List<String> filter,
+            @RequestParam(required = false) String search,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return super.listDeleted(filter, search, pageable);
+    }
+
+    @Override
+    @DeleteMapping("/{id}/purge")
+    @PreAuthorize("hasAuthority('DOCUMENT_PURGE')")
+    public ResponseEntity<Void> purge(@PathVariable UUID id) {
+        return super.purge(id);
+    }
+
     @GetMapping("/by-document/{documentId}")
     @PreAuthorize("hasAuthority('DOCUMENT_READ')")
     public ResponseEntity<DocumentSelectionsByDocumentResponse> getSelectionsByDocument(

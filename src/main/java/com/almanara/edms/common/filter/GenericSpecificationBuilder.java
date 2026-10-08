@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.springframework.data.jpa.domain.Specification;
@@ -31,7 +32,7 @@ import jakarta.persistence.criteria.Root;
  */
 public final class GenericSpecificationBuilder<T> {
 
-    private static final Pattern FILTER_PATTERN = Pattern.compile("^([a-zA-Z0-9_]+):([a-zA-Z]+):(.+)$");
+    private static final Pattern FILTER_PATTERN = Pattern.compile("^([a-zA-Z0-9_.]+):([a-zA-Z]+):(.+)$");
 
     private final List<SearchCriteria> criteriaList = new ArrayList<>();
     private final Set<String> allowedFilterFields;
@@ -107,7 +108,7 @@ public final class GenericSpecificationBuilder<T> {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private Predicate buildPredicate(Root<T> root, CriteriaBuilder cb, SearchCriteria criteria) {
-        Path<?> path = root.get(criteria.key());
+        Path<?> path = resolvePath(root, criteria.key());
         Class<?> type = path.getJavaType();
 
         if (criteria.operation() == SearchOperation.IN) {
@@ -132,10 +133,23 @@ public final class GenericSpecificationBuilder<T> {
         };
     }
 
+    /**
+     * Resolves a whitelisted field name to a path. A dotted name such as {@code customer.id} walks the
+     * relation ({@code root.get("customer").get("id")}); Criteria's {@code get()} does not split on dots itself.
+     */
+    private Path<?> resolvePath(Root<T> root, String key) {
+        Path<?> path = root;
+        for (String part : key.split("\\.")) {
+            path = path.get(part);
+        }
+        return path;
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private Object convert(Class<?> type, String raw) {
         try {
             if (type.equals(String.class)) return raw;
+            if (type.equals(UUID.class)) return UUID.fromString(raw);
             if (type.equals(Boolean.class) || type.equals(boolean.class)) return Boolean.valueOf(raw);
             if (type.equals(Integer.class) || type.equals(int.class)) return Integer.valueOf(raw);
             if (type.equals(Long.class) || type.equals(long.class)) return Long.valueOf(raw);

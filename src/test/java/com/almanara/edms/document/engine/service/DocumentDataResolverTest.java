@@ -16,7 +16,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.quality.Strictness;
+import org.mockito.junit.jupiter.MockitoSettings;
 
+import com.almanara.edms.company.CompanyRepository;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
@@ -26,12 +29,13 @@ import com.almanara.edms.shipment.entity.Shipment;
 import com.almanara.edms.shipment.repository.ShipmentRepository;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class DocumentDataResolverTest {
 
     @Mock DocumentSelectionRepository selectionRepository;
     @Mock ShipmentRepository shipmentRepository;
     @Mock DataFetcherService dataFetcherService;
-    @Mock com.almanara.edms.company.CompanyRepository companyRepository;
+    @Mock CompanyRepository companyRepository;
     @InjectMocks DocumentDataResolver resolver;
 
     private final UUID docId = UUID.randomUUID();
@@ -48,33 +52,35 @@ class DocumentDataResolverTest {
         container.setId(UUID.randomUUID());
         shipment.getContainers().add(container);
         lenient().when(shipmentRepository.findById(shipment.getId())).thenReturn(Optional.of(shipment));
+        lenient().when(companyRepository.findByActiveTrue()).thenReturn(Optional.empty());
         lenient().doReturn(Object.class).when(dataFetcherService).resolveEntityClass(any());
         lenient().when(dataFetcherService.getBasicFields(any())).thenReturn(List.of("id"));
         lenient().when(dataFetcherService.fetchData(any(), any(), any()))
                 .thenAnswer(inv -> List.of(Map.of("id", "row")));
     }
 
+    private DocumentSelection selection(String table) {
+        DocumentSelection selection = new DocumentSelection();
+        selection.setTableName(table);
+        selection.setRowIds(List.of(UUID.randomUUID()));
+        selection.setFieldNames(List.of("name"));
+        return selection;
+    }
+
     @Test
     void documentWithoutShipmentResolvesOnlyItsSelections() {
-        List<TableData> picked = List.of(new TableData("customers", List.of(Map.of("name", "ACME"))));
-        when(selectionRepository.findByGeneratedDocumentId(docId)).thenReturn(List.of());
-        when(dataFetcherService.fetchTables(List.of())).thenReturn(picked);
+        when(selectionRepository.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of(selection("customers")));
 
-        assertThat(resolver.resolve(doc)).isEqualTo(picked);
+        assertThat(resolver.resolve(doc)).extracting(TableData::tableName).containsExactly("customers");
     }
 
     @Test
     void shipmentTablesAreAddedAndSelectionsTakePrecedence() {
         doc.setShipment(shipment);
-        DocumentSelection selection = new DocumentSelection();
-        selection.setTableName("Shipments");
-        when(selectionRepository.findByGeneratedDocumentId(docId)).thenReturn(List.of(selection));
-        TableData picked = new TableData("Shipments", List.of(Map.of("vessel", "PICKED")));
-        when(dataFetcherService.fetchTables(List.of(selection))).thenReturn(List.of(picked));
+        when(selectionRepository.findByGeneratedDocumentIdAndActiveTrue(docId)).thenReturn(List.of(selection("Shipments")));
 
         List<TableData> tables = resolver.resolve(doc);
 
-        assertThat(tables).contains(picked);
         // the explicit selection wins; only the shipment's containers come from the FK
         assertThat(tables).extracting(TableData::tableName).containsExactly("Shipments", "containers");
     }

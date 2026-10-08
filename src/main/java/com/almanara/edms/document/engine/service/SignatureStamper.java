@@ -15,15 +15,17 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.util.Units;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.usermodel.Document;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFRun;
-import org.apache.poi.xwpf.usermodel.XWPFTable;
-import org.apache.poi.xwpf.usermodel.XWPFTableCell;
-import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 import org.springframework.stereotype.Service;
+
+import com.almanara.edms.document.engine.renderer.WordParagraphs;
+import com.almanara.edms.document.signature.service.SignatureImageValidator;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -60,6 +62,8 @@ public class SignatureStamper {
      *         or {@code excelBytes} unchanged if no token was present
      */
     public byte[] stampExcel(byte[] excelBytes, byte[] signatureImage) throws IOException {
+        // Stored signatures may predate upload validation: never hand an unchecked image to POI/LibreOffice.
+        int[] imageSize = SignatureImageValidator.validatedDimensions(signatureImage);
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(excelBytes));
             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 
@@ -100,10 +104,15 @@ public class SignatureStamper {
 
                         Drawing<?> drawing = sheet.createDrawingPatriarch();
                         ClientAnchor anchor = helper.createClientAnchor();
-                        anchor.setCol1(cell.getColumnIndex());
-                        anchor.setRow1(cell.getRowIndex());
-                        anchor.setCol2(cell.getColumnIndex() + EXCEL_ANCHOR_COL_SPAN);
-                        anchor.setRow2(cell.getRowIndex() + EXCEL_ANCHOR_ROW_SPAN);
+                        CellRangeAddress box = targetBox(sheet, cell);
+                        if (!(wb instanceof XSSFWorkbook)
+                                || !fitInto(anchor, sheet, box, imageSize[0], imageSize[1])) {
+                            // Offsets below are EMU (XSSF only); otherwise the image fills the box as before.
+                            anchor.setCol1(box.getFirstColumn());
+                            anchor.setRow1(box.getFirstRow());
+                            anchor.setCol2(box.getLastColumn() + 1);
+                            anchor.setRow2(box.getLastRow() + 1);
+                        }
 
                         drawing.createPicture(anchor, pictureIdx);
                         stamped = true;
@@ -120,27 +129,101 @@ public class SignatureStamper {
         }
     }
 
+    /**
+     * The signature area: the merged region holding the token, or else the default box of
+     * {@value #EXCEL_ANCHOR_COL_SPAN} columns × {@value #EXCEL_ANCHOR_ROW_SPAN} rows starting at the token cell.
+     */
+    private static CellRangeAddress targetBox(Sheet sheet, Cell cell) {
+        for (CellRangeAddress merged : sheet.getMergedRegions()) {
+            if (merged.isInRange(cell.getRowIndex(), cell.getColumnIndex())) {
+                return merged;
+            }
+        }
+        return new CellRangeAddress(cell.getRowIndex(), cell.getRowIndex() + EXCEL_ANCHOR_ROW_SPAN - 1,
+                cell.getColumnIndex(), cell.getColumnIndex() + EXCEL_ANCHOR_COL_SPAN - 1);
+    }
+
+    /**
+     * Anchors the image scaled to fit the box (aspect ratio kept) and centred in it, measured from the actual column
+     * widths and row heights, in EMU. False when the box has no area.
+     */
+    private static boolean fitInto(ClientAnchor anchor, Sheet sheet, CellRangeAddress box, int imageWidth,
+            int imageHeight) {
+        long[] widths = new long[box.getLastColumn() - box.getFirstColumn() + 1];
+        for (int i = 0; i < widths.length; i++) {
+            widths[i] = Math.round(sheet.getColumnWidthInPixels(box.getFirstColumn() + i) * Units.EMU_PER_PIXEL);
+        }
+        long[] heights = new long[box.getLastRow() - box.getFirstRow() + 1];
+        for (int i = 0; i < heights.length; i++) {
+            Row row = sheet.getRow(box.getFirstRow() + i);
+            float points = row != null ? row.getHeightInPoints() : sheet.getDefaultRowHeightInPoints();
+            heights[i] = Math.round(points * Units.EMU_PER_POINT);
+        }
+        long boxWidth = sum(widths);
+        long boxHeight = sum(heights);
+        if (boxWidth <= 0 || boxHeight <= 0) {
+            return false;
+        }
+        double scale = Math.min((double) boxWidth / imageWidth, (double) boxHeight / imageHeight);
+        long width = Math.min(boxWidth, (long) Math.floor(imageWidth * scale));
+        long height = Math.min(boxHeight, (long) Math.floor(imageHeight * scale));
+        long left = (boxWidth - width) / 2;
+        long top = (boxHeight - height) / 2;
+
+        long[] start = locate(widths, left, false);
+        long[] end = locate(widths, left + width, true);
+        anchor.setCol1(box.getFirstColumn() + (int) start[0]);
+        anchor.setDx1((int) start[1]);
+        anchor.setCol2(box.getFirstColumn() + (int) end[0]);
+        anchor.setDx2((int) end[1]);
+        start = locate(heights, top, false);
+        end = locate(heights, top + height, true);
+        anchor.setRow1(box.getFirstRow() + (int) start[0]);
+        anchor.setDy1((int) start[1]);
+        anchor.setRow2(box.getFirstRow() + (int) end[0]);
+        anchor.setDy2((int) end[1]);
+        return true;
+    }
+
+    /**
+     * {index, offset} of a position within consecutive sizes. An end position on a boundary stays in the cell before
+     * it, so the anchor never reaches past the box.
+     */
+    private static long[] locate(long[] sizes, long position, boolean end) {
+        long offset = position;
+        for (int i = 0; i < sizes.length; i++) {
+            if (offset < sizes[i] || (end && offset <= sizes[i]) || i == sizes.length - 1) {
+                return new long[] { i, Math.min(offset, sizes[i]) };
+            }
+            offset -= sizes[i];
+        }
+        return new long[] { sizes.length - 1, sizes[sizes.length - 1] };
+    }
+
+    private static long sum(long[] values) {
+        long total = 0;
+        for (long value : values) {
+            total += value;
+        }
+        return total;
+    }
+
     // ==================== Word ====================
 
     public byte[] stampWord(byte[] docxBytes, byte[] signatureImage) throws IOException {
+        SignatureImageValidator.validate(signatureImage);
         try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(docxBytes));
             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 
             int pictureType = detectWordPictureType(signatureImage);
             boolean stamped = false;
 
-            // Body paragraphs
-            stamped |= replaceInParagraphs(doc.getParagraphs(), signatureImage, pictureType);
-
-            // Table cells
-            for (XWPFTable table : doc.getTables()) {
-                for (XWPFTableRow row : table.getRows()) {
-                    for (XWPFTableCell cell : row.getTableCells()) {
-                        stamped |= replaceInParagraphs(
-                                cell.getParagraphs(), signatureImage, pictureType);
-                    }
-                }
-            }
+            // Every paragraph the renderer fills tokens in: body, tables (nested too), headers, footers, text
+            // boxes and block content controls.
+            boolean[] found = { false };
+            WordParagraphs.forEach(doc,
+                    paragraph -> found[0] |= replaceInParagraphs(List.of(paragraph), signatureImage, pictureType));
+            stamped |= found[0];
 
             if (!stamped) {
                 log.debug("No {} token found in Word — returning unchanged.", SIGNATURE_TOKEN);
