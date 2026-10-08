@@ -153,7 +153,7 @@ public class ShippingTermService
     @Override
     @Cacheable(
             value = "shippingTerms",
-            key = "T(java.util.Objects).hash(#filters, #search, #pageable)",
+            key = "T(com.almanara.edms.common.cache.ListCacheKey).of(#filters, #search, #pageable)",
             unless = "#result == null")
     public PageResponse<ShippingTermResponse> findAll(
             List<String> filters, String search, org.springframework.data.domain.Pageable pageable) {

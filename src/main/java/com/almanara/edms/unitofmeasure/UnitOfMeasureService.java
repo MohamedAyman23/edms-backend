@@ -179,7 +179,7 @@ public class UnitOfMeasureService
     @Override
     @Cacheable(
             value = "unitPages",
-            key = "T(java.util.Objects).hash(#filters, #search, #pageable)",
+            key = "T(com.almanara.edms.common.cache.ListCacheKey).of(#filters, #search, #pageable)",
             unless = "#result == null")
     public PageResponse<UnitOfMeasureResponse> findAll(
             List<String> filters, String search, Pageable pageable) {

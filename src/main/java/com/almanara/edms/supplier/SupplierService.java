@@ -246,7 +246,7 @@ public class SupplierService extends AbstractCrudService<Supplier, UUID, Supplie
     @Override
     @Cacheable(
             value = "suppliers",
-            key = "T(java.util.Objects).hash(#filters, #search, #pageable)",
+            key = "T(com.almanara.edms.common.cache.ListCacheKey).of(#filters, #search, #pageable)",
             unless = "#result == null")
     public PageResponse<SupplierResponse> findAll(
             List<String> filters, String search, org.springframework.data.domain.Pageable pageable) {

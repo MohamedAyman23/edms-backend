@@ -475,7 +475,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     }
 
     @Override
-    @Cacheable(value = "shipmentList", key = "T(java.util.Objects).hash(#filters, #search, #pageable)", unless = "#result == null")
+    @Cacheable(value = "shipmentList", key = "T(com.almanara.edms.common.cache.ListCacheKey).of(#filters, #search, #pageable)", unless = "#result == null")
     public PageResponse<ShipmentResponse> findAll(List<String> filters, String search, Pageable pageable) {
         // Validate sort fields
         validateSort(pageable.getSort());
