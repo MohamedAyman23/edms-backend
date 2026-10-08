@@ -384,6 +384,16 @@ public class GeneratedDocumentService
         return mapper.toResponse(saved);
     }
 
+    /** What the document renders from right now: live data while synced, the frozen snapshot after. */
+    @Transactional(readOnly = true)
+    public List<TableData> getData(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.isSynced()) {
+            return documentDataResolver.resolve(doc);
+        }
+        return doc.getDataSnapshot() != null ? doc.getDataSnapshot() : List.of();
+    }
+
     public List<TableData> getSnapshot(UUID id) {
         GeneratedDocument doc = getOrThrow(id);
         if (doc.isSynced()) {

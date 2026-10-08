@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.company.CompanyRepository;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
@@ -43,6 +44,7 @@ public class DocumentDataResolver {
         private final DocumentSelectionRepository selectionRepository;
         private final ShipmentRepository shipmentRepository;
         private final DataFetcherService dataFetcherService;
+        private final CompanyRepository companyRepository;
 
         public List<TableData> resolve(GeneratedDocument document) {
                 List<DocumentSelection> selections = selectionRepository.findByGeneratedDocumentId(document.getId());
@@ -86,6 +88,8 @@ public class DocumentDataResolver {
                 add(tables, "shipping_terms", idOf(shipment.getShippingTerm()));
                 add(tables, "shipping_lines", idOf(shipment.getShippingLine()));
                 add(tables, "freight_forwarders", idOf(shipment.getFreightForwarder()));
+                // The exporter (single-tenant): the active company profile.
+                companyRepository.findByActiveTrue().ifPresent(c -> add(tables, "companies", List.of(c.getId())));
                 return tables;
         }
 

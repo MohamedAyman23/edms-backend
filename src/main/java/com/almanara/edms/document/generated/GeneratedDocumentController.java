@@ -120,6 +120,12 @@ public class GeneratedDocumentController
         return ResponseEntity.ok(service.unsync(id));
     }
 
+    @GetMapping("/{id}/data")
+    @PreAuthorize("hasAuthority('DOCUMENT_READ')")
+    public ResponseEntity<List<TableData>> getData(@PathVariable UUID id) {
+        return ResponseEntity.ok(service.getData(id));
+    }
+
     @GetMapping("/{id}/snapshot")
     @PreAuthorize("hasAuthority('DOCUMENT_READ')")
     public ResponseEntity<List<TableData>> getSnapshot(@PathVariable UUID id) {

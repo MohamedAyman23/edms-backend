@@ -31,6 +31,7 @@ class DocumentDataResolverTest {
     @Mock DocumentSelectionRepository selectionRepository;
     @Mock ShipmentRepository shipmentRepository;
     @Mock DataFetcherService dataFetcherService;
+    @Mock com.almanara.edms.company.CompanyRepository companyRepository;
     @InjectMocks DocumentDataResolver resolver;
 
     private final UUID docId = UUID.randomUUID();

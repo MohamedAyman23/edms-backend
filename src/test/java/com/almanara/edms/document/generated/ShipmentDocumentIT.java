@@ -75,6 +75,9 @@ class ShipmentDocumentIT extends EdmsApiIntegrationTest {
                 "generatedDocumentId", docId, "tableName", "customers",
                 "rowIds", List.of(customerId), "fieldNames", List.of("companyName")))).expect(200);
 
+        // While synced, /data is live
+        assertThat(table(get("/documents/" + docId + "/data").expect(200).body(), "containers").get("rows")).hasSize(2);
+
         // The shipment changes while the document is still synced: the snapshot must see the new value.
         jdbc.update("update edms.shipments set vessel = 'MSC LIVE' where id = ?", shipmentId);
 
@@ -90,6 +93,10 @@ class ShipmentDocumentIT extends EdmsApiIntegrationTest {
         JsonNode customerRow = table(snapshot, "customers").get("rows").get(0);
         assertThat(customerRow.propertyNames()).containsExactly("companyName"); // the selection's fields, not the full row
         assertThat(table(snapshot, "consignees")).isNull(); // shipment has none
+
+        // GET /data is the single read for an editor: frozen now, with the exporter company alongside
+        JsonNode data = get("/documents/" + docId + "/data").expect(200).body();
+        assertThat(table(data, "shipments").get("rows").get(0).get("vessel").asString()).isEqualTo("MSC LIVE");
 
         // After unsync, later shipment changes no longer reach the document.
         jdbc.update("update edms.shipments set vessel = 'MSC AFTER UNSYNC' where id = ?", shipmentId);
