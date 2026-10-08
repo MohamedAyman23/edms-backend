@@ -116,7 +116,8 @@ public class PasswordResetService {
         try {
             String resetLink = frontendUrl + "/reset-password?token=" + rawToken;
             // The "password_reset" template must only use fullName + resetLink (raw token variable removed).
-            graphEmailService.sendEmailFromTemplate(
+            // F6: fullName is stored user data; escape it (and resetLink) for the HTML body.
+            graphEmailService.sendHtmlEscapedEmailFromTemplate(
                     new SendEmailRequest(
                             email,
                             "password_reset",

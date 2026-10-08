@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.util.HtmlUtils;
 
 import java.util.List;
 import java.util.Collections;
@@ -42,6 +43,19 @@ public class GraphEmailService {
      * Send an email using a template, with optional document attachment.
      */
     public void sendEmailFromTemplate(SendEmailRequest request) {
+        send(request, false);
+    }
+
+    /**
+     * F6: like {@link #sendEmailFromTemplate}, but every variable value is HTML-escaped before it is inserted into
+     * the HTML body, so it renders as text and cannot break out of a quoted attribute. The subject is plain text
+     * and gets the raw values. Use for variables that come from stored user data (e.g. password reset).
+     */
+    public void sendHtmlEscapedEmailFromTemplate(SendEmailRequest request) {
+        send(request, true);
+    }
+
+    private void send(SendEmailRequest request, boolean escapeBodyVariables) {
         log.info("Sending email to {} using template {}", request.to(), request.templateName());
 
         try {
@@ -50,8 +64,8 @@ public class GraphEmailService {
                     .orElseThrow(() -> new RuntimeException("Email template not found: " + request.templateName()));
 
             // 2. Replace placeholders
-            String subject = replacePlaceholders(template.getSubject(), request.variables());
-            String bodyHtml = replacePlaceholders(template.getBody(), request.variables());
+            String subject = replacePlaceholders(template.getSubject(), request.variables(), false);
+            String bodyHtml = replacePlaceholders(template.getBody(), request.variables(), escapeBodyVariables);
 
             // 3. Sender: always the configured default mailbox. A client-supplied request.sender() is ignored,
             // so nobody can send as another mailbox.
@@ -131,13 +145,16 @@ public class GraphEmailService {
 
     // ==================== PRIVATE HELPERS ====================
 
-    private String replacePlaceholders(String content, Map<String, Object> variables) {
+    private String replacePlaceholders(String content, Map<String, Object> variables, boolean escapeHtml) {
         if (variables == null || content == null)
             return content;
         String result = content;
         for (Map.Entry<String, Object> entry : variables.entrySet()) {
             String placeholder = "{{" + entry.getKey() + "}}";
             String value = entry.getValue() != null ? entry.getValue().toString() : "";
+            if (escapeHtml) {
+                value = HtmlUtils.htmlEscape(value, "UTF-8"); // escapes only & < > " '
+            }
             result = result.replace(placeholder, value);
         }
         return result;

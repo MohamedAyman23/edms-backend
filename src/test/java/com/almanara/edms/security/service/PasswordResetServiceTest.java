@@ -50,7 +50,8 @@ class PasswordResetServiceTest {
         service.createResetToken("jane@example.test");
 
         ArgumentCaptor<SendEmailRequest> sent = ArgumentCaptor.forClass(SendEmailRequest.class);
-        verify(graphEmailService).sendEmailFromTemplate(sent.capture());
+        verify(graphEmailService).sendHtmlEscapedEmailFromTemplate(sent.capture());
+        verify(graphEmailService, never()).sendEmailFromTemplate(any());
         SendEmailRequest request = sent.getValue();
 
         assertThat(request.to()).isEqualTo("jane@example.test");
@@ -73,5 +74,6 @@ class PasswordResetServiceTest {
         service.createResetToken("nobody@example.test");
 
         verify(graphEmailService, never()).sendEmailFromTemplate(any());
+        verify(graphEmailService, never()).sendHtmlEscapedEmailFromTemplate(any());
     }
 }
