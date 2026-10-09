@@ -7,6 +7,7 @@ import org.springframework.validation.annotation.Validated;
 import jakarta.validation.constraints.NotBlank;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.file-storage.provider", havingValue = "r2", matchIfMissing = true)
 @Validated
 @ConfigurationProperties(prefix = "app.r2")
 public class R2StorageProperties {

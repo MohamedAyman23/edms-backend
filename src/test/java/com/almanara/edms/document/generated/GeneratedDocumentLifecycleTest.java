@@ -37,7 +37,9 @@ class GeneratedDocumentLifecycleTest {
     private final GeneratedDocumentMapper mapper = Mappers.getMapper(GeneratedDocumentMapper.class);
     private final GeneratedDocumentService service = new GeneratedDocumentService(repository, mapper,
             mock(FileStorageService.class), audit, mock(NumberingService.class), mock(DocumentTypeRepository.class),
-            mock(TemplateVersionRepository.class));
+            mock(TemplateVersionRepository.class),
+            mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class),
+            mock(com.almanara.edms.shipment.repository.ShipmentRepository.class));
 
     private final UUID id = UUID.randomUUID();
     private final UUID typeId = UUID.randomUUID();
@@ -64,7 +66,7 @@ class GeneratedDocumentLifecycleTest {
 
     private GeneratedDocumentRequest request() {
         return new GeneratedDocumentRequest("HACKED-9", typeId, null, null, null, null, null, null,
-                Map.of("k", "new"));
+                Map.of("k", "new"), null);
     }
 
     private void assertNotSaved(DocumentStatus status) {

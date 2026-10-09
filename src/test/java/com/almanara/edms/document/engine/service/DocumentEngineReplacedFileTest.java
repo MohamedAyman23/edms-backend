@@ -46,7 +46,7 @@ class DocumentEngineReplacedFileTest {
     private final DocumentEngineService engine = new DocumentEngineService(mock(DocumentConversionService.class),
             mock(SignatureStamper.class), mock(SignatureService.class), tx, excelRenderer, storage, documents,
             mock(DocumentSelectionRepository.class), mock(WordFileTemplateRenderer.class),
-            mock(DataFetcherService.class));
+            mock(DataFetcherService.class), mock(DocumentDataResolver.class));
 
     private final UUID docId = UUID.randomUUID();
     private GeneratedDocument doc;

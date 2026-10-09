@@ -151,9 +151,9 @@ class ActuatorAuthorizationTest {
 
     @Test
     void anonymousCallerCannotReadMetricsOrInfo() throws Exception {
-        mvc.perform(get("/actuator/prometheus")).andExpect(status().isForbidden())
+        mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized())
                 .andExpect(content().string(""));
-        mvc.perform(get("/actuator/info")).andExpect(status().isForbidden());
+        mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
     }
 
     @Test

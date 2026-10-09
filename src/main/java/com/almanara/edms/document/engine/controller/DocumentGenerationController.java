@@ -69,7 +69,8 @@ public class DocumentGenerationController {
                                 null, // fileSize
                                 null, // mimeType
                                 request.format(), // template format (EXCEL/WORD)
-                                request.runtimeValues());
+                                request.runtimeValues(),
+                                request.shipmentId());
                 var docResponse = documentService.create(createReq);
                 UUID docId = docResponse.id();
 

@@ -44,7 +44,7 @@ class DocumentEngineSignatureTest {
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
     private final DocumentEngineService engine = new DocumentEngineService(mock(DocumentConversionService.class),
             stamper, signatures, tx, excelRenderer, storage, documents, mock(DocumentSelectionRepository.class),
-            mock(WordFileTemplateRenderer.class), mock(DataFetcherService.class));
+            mock(WordFileTemplateRenderer.class), mock(DataFetcherService.class), mock(DocumentDataResolver.class));
 
     private final UUID docId = UUID.randomUUID();
     private final UUID requestedId = UUID.randomUUID();

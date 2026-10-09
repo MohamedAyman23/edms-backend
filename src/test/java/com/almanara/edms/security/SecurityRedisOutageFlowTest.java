@@ -250,8 +250,8 @@ class SecurityRedisOutageFlowTest {
     }
 
     @Test
-    void protectedEndpointWithoutTokenKeepsTheExistingForbidden() throws Exception {
-        mvc.perform(get("/api/v1/test/ping")).andExpect(status().isForbidden());
+    void protectedEndpointWithoutTokenIsUnauthorized() throws Exception {
+        mvc.perform(get("/api/v1/test/ping")).andExpect(status().isUnauthorized());
     }
 
     @Test

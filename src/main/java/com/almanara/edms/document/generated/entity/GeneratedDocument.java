@@ -3,11 +3,16 @@ package com.almanara.edms.document.generated.entity;
 import com.almanara.edms.common.entity.BaseEntity;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.type.entity.DocumentType;
+import com.almanara.edms.shipment.entity.Shipment;
+import com.almanara.edms.document.engine.dto.TableData;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.util.List;
 import java.util.Map;
 
 @Getter
@@ -27,6 +32,11 @@ public class GeneratedDocument extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "template_version_id")
     private TemplateVersion templateVersion;
+
+    /** Parent shipment; synced documents resolve shipment data through it. Null for documents not tied to one. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "shipment_id")
+    private Shipment shipment;
 
     @Column(name = "status", nullable = false, length = 20)
     @Enumerated(EnumType.STRING)
@@ -60,6 +70,18 @@ public class GeneratedDocument extends BaseEntity {
     @Convert(converter = RuntimeValuesConverter.class)
     @Column(name = "runtime_values", columnDefinition = "TEXT")
     private Map<String, String> runtimeValues;
+
+    /**
+     * True while the document's data is read live from the records it selects.
+     * Once false (one-way, see GeneratedDocumentService#unsync) the document
+     * renders from {@link #dataSnapshot} instead.
+     */
+    @Column(name = "synced", nullable = false)
+    private boolean synced = true;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "data_snapshot", columnDefinition = "jsonb")
+    private List<TableData> dataSnapshot;
 
     public enum DocumentStatus {
         DRAFT,

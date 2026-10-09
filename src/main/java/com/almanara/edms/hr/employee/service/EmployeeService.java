@@ -16,6 +16,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -104,7 +106,11 @@ public class EmployeeService
 
     @Override
     protected Set<String> searchableFields() {
-        return Set.of("employeeCode", "firstName", "lastName", "email", "phone", "nationalId");
+        // National ID is only searchable for callers who may see it; otherwise a
+        // search would confirm whose ID it is.
+        return canReadSensitive()
+                ? Set.of("employeeCode", "firstName", "lastName", "email", "phone", "nationalId")
+                : Set.of("employeeCode", "firstName", "lastName", "email", "phone");
     }
 
     @Override
@@ -172,6 +178,17 @@ public class EmployeeService
         return enrich(List.of(entity)).get(0);
     }
 
+    // ==================== Sensitive HR fields ====================
+
+    /** Gates base salary, national ID, bank name/account and social insurance number. */
+    public static final String SENSITIVE_AUTHORITY = "EMPLOYEE_SENSITIVE_READ";
+
+    static boolean canReadSensitive() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> SENSITIVE_AUTHORITY.equals(a.getAuthority()));
+    }
+
     private EmployeeResponse buildResponse(
             Employee e,
             Map<UUID, String> departmentNames,
@@ -180,9 +197,12 @@ public class EmployeeService
             Map<UUID, String> usernames) {
 
         EmployeeResponse base = mapper.toResponse(e);
+        // Without EMPLOYEE_SENSITIVE_READ these are null, and @JsonInclude(NON_NULL)
+        // on EmployeeResponse leaves them out of the JSON entirely.
+        boolean sensitive = canReadSensitive();
         return new EmployeeResponse(
                 base.id(), base.employeeCode(),
-                base.firstName(), base.lastName(), base.fullNameAr(), base.nationalId(),
+                base.firstName(), base.lastName(), base.fullNameAr(), sensitive ? base.nationalId() : null,
                 base.dateOfBirth(), base.gender(), base.nationality(), base.maritalStatus(),
                 base.phone(), base.email(), base.address(),
                 base.emergencyContactName(), base.emergencyContactPhone(),
@@ -194,8 +214,10 @@ public class EmployeeService
                 base.managerId(),
                 e.getManagerId() != null ? managerNames.get(e.getManagerId()) : null,
                 base.workLocation(),
-                base.baseSalary(), base.salaryCurrency(),
-                base.bankName(), base.bankAccount(), base.socialInsuranceNumber(),
+                sensitive ? base.baseSalary() : null, base.salaryCurrency(),
+                sensitive ? base.bankName() : null,
+                sensitive ? base.bankAccount() : null,
+                sensitive ? base.socialInsuranceNumber() : null,
                 base.userId(),
                 e.getUserId() != null ? usernames.get(e.getUserId()) : null,
                 base.status(), base.terminationDate(), base.terminationReason(),
@@ -256,7 +278,24 @@ public class EmployeeService
                     "National ID already exists: " + request.nationalId());
         }
 
+        // Callers who can't see the sensitive fields receive them as absent, so a
+        // normal edit would send them back empty; keep the stored values instead.
+        boolean sensitive = canReadSensitive();
+        var keptSalary = existing.getBaseSalary();
+        String keptNationalId = existing.getNationalId();
+        String keptBankName = existing.getBankName();
+        String keptBankAccount = existing.getBankAccount();
+        String keptSocialInsurance = existing.getSocialInsuranceNumber();
+
         mapper.updateEntityFromRequest(request, existing);
+
+        if (!sensitive) {
+            existing.setBaseSalary(keptSalary);
+            existing.setNationalId(keptNationalId);
+            existing.setBankName(keptBankName);
+            existing.setBankAccount(keptBankAccount);
+            existing.setSocialInsuranceNumber(keptSocialInsurance);
+        }
 
         if (request.status() != null && !request.status().isBlank()) {
             existing.setStatus(Employee.EmployeeStatus.valueOf(request.status().toUpperCase()));

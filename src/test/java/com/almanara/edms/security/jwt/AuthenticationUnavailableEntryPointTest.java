@@ -35,12 +35,12 @@ class AuthenticationUnavailableEntryPointTest {
     }
 
     @Test
-    void withoutTheAttributeTheDefaultForbiddenIsKept() throws Exception {
+    void withoutTheAttributeAnUnauthenticatedRequestGets401() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/orders");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         entryPoint.commence(request, response, new InsufficientAuthenticationException("anonymous"));
 
-        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(response.getStatus()).isEqualTo(401);
     }
 }

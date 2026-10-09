@@ -57,7 +57,7 @@ class DocumentGenerationCompletionGuardTest {
     private final FinancialDocumentService finance = mock(FinancialDocumentService.class);
     private final DocumentGenerationTransactionService tx = new DocumentGenerationTransactionService(repository,
             mock(DocumentSelectionRepository.class), mock(DataFetcherService.class),
-            mock(GeneratedDocumentMapper.class), finance);
+            mock(GeneratedDocumentMapper.class), finance, mock(DocumentDataResolver.class));
     private final FileUploadResponse upload = new FileUploadResponse("Invoice_N1.pdf", NEW_KEY, null, "x", 7L, "ok");
 
     @ParameterizedTest
@@ -145,7 +145,7 @@ class DocumentGenerationCompletionGuardTest {
     private final DocumentEngineService engine = new DocumentEngineService(mock(DocumentConversionService.class),
             mock(SignatureStamper.class), mock(SignatureService.class), engineTx, excelRenderer, storage, documents,
             mock(DocumentSelectionRepository.class), mock(WordFileTemplateRenderer.class),
-            mock(DataFetcherService.class));
+            mock(DataFetcherService.class), mock(DocumentDataResolver.class));
 
     private static final String UPLOADED_KEY = "generated/excel/Invoice_N2.xlsx";
 

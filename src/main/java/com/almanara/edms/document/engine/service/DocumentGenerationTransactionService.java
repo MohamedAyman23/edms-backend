@@ -40,6 +40,7 @@ public class DocumentGenerationTransactionService {
         private final DataFetcherService dataFetcherService;
         private final GeneratedDocumentMapper generatedDocumentMapper;
         private final FinancialDocumentService financialDocumentService;
+        private final DocumentDataResolver documentDataResolver;
 
         /**
          * Loads and renders a document.
@@ -69,27 +70,16 @@ public class DocumentGenerationTransactionService {
                         throw new DocumentGenerationException("Generation only allowed for DRAFT or PROCESSING.");
                 }
 
-                List<DocumentSelection> selections = documentSelectionRepository.findByGeneratedDocumentIdAndActiveTrue(documentId);
-                log.info(" Found {} selections for document {}", selections.size(), documentId);
-
-                List<TableData> tables = new ArrayList<>();
-                for (DocumentSelection selection : selections) {
-                        Class<?> entityClass = dataFetcherService.resolveEntityClass(selection.getTableName());
-                        if (entityClass == null) {
-                                throw new DocumentGenerationException(
-                                                "Unknown data table: " + selection.getTableName());
-                        }
-                        // A selection with relation fields (items.productName) also loads its child rows;
-                        // a flat selection is exactly the plain fetch.
-                        List<Map<String, Object>> rows = RelationRegistry.hasRelationFields(selection.getFieldNames())
-                                        ? dataFetcherService.fetchWithRelations(selection.getTableName(), entityClass,
-                                                        selection.getRowIds(), selection.getFieldNames())
-                                        : dataFetcherService.fetchData(
-                                                        entityClass,
-                                                        selection.getRowIds(),
-                                                        selection.getFieldNames());
-                        tables.add(new TableData(selection.getTableName(), rows));
-                        log.info(" TableData for {}: {} rows", selection.getTableName(), rows.size());
+                // Synced documents read the parent data live (their selections plus their shipment);
+                // unsynced ones render from the snapshot frozen when they were unsynced.
+                List<TableData> tables;
+                if (document.isSynced()) {
+                        tables = documentDataResolver.resolve(document);
+                        tables.forEach(t -> log.info(" TableData for {}: {} rows", t.tableName(), t.rows().size()));
+                } else {
+                        tables = document.getDataSnapshot() != null ? document.getDataSnapshot() : List.of();
+                        log.info(" Using frozen snapshot ({} tables) for unsynced document {}", tables.size(),
+                                        documentId);
                 }
 
                 // Optional, per-generation user input persisted on the GeneratedDocument row

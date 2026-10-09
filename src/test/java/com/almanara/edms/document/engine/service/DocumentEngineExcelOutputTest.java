@@ -43,7 +43,7 @@ class DocumentEngineExcelOutputTest {
     private final DocumentEngineService engine = new DocumentEngineService(conversion, mock(SignatureStamper.class),
             mock(SignatureService.class), tx, excelRenderer, storage, documents,
             mock(DocumentSelectionRepository.class), mock(WordFileTemplateRenderer.class),
-            mock(DataFetcherService.class));
+            mock(DataFetcherService.class), mock(DocumentDataResolver.class));
 
     private final UUID docId = UUID.randomUUID();
     private final TemplateVersion template = new TemplateVersion();

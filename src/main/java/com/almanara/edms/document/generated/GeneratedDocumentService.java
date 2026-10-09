@@ -1,5 +1,6 @@
 package com.almanara.edms.document.generated;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -14,14 +15,19 @@ import com.almanara.edms.common.exception.InvalidStateTransitionException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
+import com.almanara.edms.document.engine.dto.TableData;
+import com.almanara.edms.document.engine.service.DocumentDataResolver;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentRequest;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.generated.entity.GenerationStatus;
 import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.template.entity.Template;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.template.repository.TemplateVersionRepository;
 import com.almanara.edms.document.type.DocumentTypeRepository;
+import com.almanara.edms.shipment.entity.Shipment;
+import com.almanara.edms.shipment.repository.ShipmentRepository;
 import com.almanara.edms.document.type.entity.DocumentType;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
@@ -42,6 +48,8 @@ public class GeneratedDocumentService
     private final NumberingService numberingService;
     private final DocumentTypeRepository documentTypeRepository;
     private final TemplateVersionRepository templateVersionRepository;
+    private final DocumentDataResolver documentDataResolver;
+    private final ShipmentRepository shipmentRepository;
 
     @Override
     protected BaseRepository<GeneratedDocument, UUID> repository() {
@@ -170,14 +178,18 @@ public class GeneratedDocumentService
         DocumentType documentType = documentTypeRepository.findById(request.documentTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Document type not found: " + request.documentTypeId()));
 
-        // Determine format from request – default to PDF if not provided
+        // Format from the request; otherwise the type's default template's format; otherwise PDF.
         String format = (request.format() != null && !request.format().isBlank())
                 ? request.format().toUpperCase()
-                : "PDF";
+                : documentType.getDefaultTemplate() != null
+                        ? documentType.getDefaultTemplate().getFormat().toUpperCase()
+                        : "PDF";
 
-        // Fetch the latest published template version for this document type and format
-        TemplateVersion templateVersion = templateVersionRepository
-                .findLatestPublishedVersionByDocumentTypeAndFormat(documentType.getId(), format)
+        // The type's default template wins when it has a published version in this format;
+        // otherwise the latest published version for this document type and format.
+        TemplateVersion templateVersion = defaultTemplateVersion(documentType, format)
+                .or(() -> templateVersionRepository
+                        .findLatestPublishedVersionByDocumentTypeAndFormat(documentType.getId(), format))
                 .orElseThrow(() -> new IllegalStateException(
                         "No published template found for format: " + format + ". Please publish a template first."));
 
@@ -199,6 +211,7 @@ public class GeneratedDocumentService
         doc.setDocumentNumber(documentNumber);
         doc.setDocumentType(documentType);
         doc.setTemplateVersion(templateVersion);   // critical
+        doc.setShipment(resolveShipment(request.shipmentId()));
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
 
         // File metadata is server-owned: never taken from the request.
@@ -246,6 +259,15 @@ public class GeneratedDocumentService
         }
 
         mapper.updateEntityFromRequest(request, existing);
+        // An omitted shipmentId leaves the link alone. Re-pointing is only meaningful
+        // while synced: an unsynced document renders from its frozen snapshot.
+        if (request.shipmentId() != null) {
+            if (!existing.isSynced()) {
+                throw new IllegalStateException(
+                        "Document is unsynced and renders from its snapshot; its shipment can no longer change.");
+            }
+            existing.setShipment(resolveShipment(request.shipmentId()));
+        }
         GeneratedDocument saved = repository.save(existing);
         log.info("Generated document updated: {}", saved.getDocumentNumber());
 
@@ -566,5 +588,96 @@ public class GeneratedDocumentService
                 old.name(), newStatus.name());
 
         return mapper.toResponse(saved);
+    }
+
+    private java.util.Optional<TemplateVersion> defaultTemplateVersion(DocumentType documentType, String format) {
+        Template template = documentType.getDefaultTemplate();
+        if (template == null || !template.isActive() || !format.equalsIgnoreCase(template.getFormat())) {
+            return java.util.Optional.empty();
+        }
+        TemplateVersion published = template.getPublishedVersion();
+        return published != null && "PUBLISHED".equals(published.getStatus().name())
+                ? java.util.Optional.of(published) : java.util.Optional.empty();
+    }
+
+    private Shipment resolveShipment(UUID shipmentId) {
+        if (shipmentId == null) {
+            return null;
+        }
+        return shipmentRepository.findById(shipmentId)
+                .filter(Shipment::isActive)
+                .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + shipmentId));
+    }
+
+    /**
+     * One-way: stops the document following its source records. The data it
+     * currently resolves to is copied into the snapshot and used from then on.
+     */
+    @Transactional
+    public GeneratedDocumentResponse unsync(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        requireEditable(doc, "unsync");
+        if (!doc.isSynced()) {
+            throw new IllegalStateException("Document is already unsynced: " + doc.getDocumentNumber());
+        }
+
+        doc.setDataSnapshot(documentDataResolver.resolve(doc));
+        doc.setSynced(false);
+        GeneratedDocument saved = repository.save(doc);
+
+        auditLogService.logAction("GeneratedDocument", id.toString(), "UNSYNC", "synced=true", "synced=false");
+        log.info("Document unsynced: {}", saved.getDocumentNumber());
+        return mapper.toResponse(saved);
+    }
+
+    /** What the document renders from right now: live data while synced, the frozen snapshot after. */
+    @Transactional(readOnly = true)
+    public List<TableData> getData(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.isSynced()) {
+            return documentDataResolver.resolve(doc);
+        }
+        return doc.getDataSnapshot() != null ? doc.getDataSnapshot() : List.of();
+    }
+
+    public List<TableData> getSnapshot(UUID id) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.isSynced()) {
+            throw new IllegalStateException("Document is synced and has no snapshot: " + doc.getDocumentNumber());
+        }
+        return doc.getDataSnapshot();
+    }
+
+    /** Replaces the frozen snapshot of an unsynced document. Source records are untouched. */
+    @Transactional
+    public GeneratedDocumentResponse updateSnapshot(UUID id, List<TableData> snapshot) {
+        GeneratedDocument doc = getOrThrow(id);
+        requireEditable(doc, "edit the snapshot of");
+        if (doc.isSynced()) {
+            throw new IllegalStateException(
+                    "Document is synced; unsync it before editing its data: " + doc.getDocumentNumber());
+        }
+
+        doc.setDataSnapshot(snapshot);
+        GeneratedDocument saved = repository.save(doc);
+        auditLogService.logAction("GeneratedDocument", id.toString(), "SNAPSHOT_UPDATE", null, null);
+        return mapper.toResponse(saved);
+    }
+
+    /** Replaces the values typed in for the document's {{runtime:...}} tokens. */
+    @Transactional
+    public GeneratedDocumentResponse updateRuntimeValues(UUID id, java.util.Map<String, String> values) {
+        GeneratedDocument doc = getOrThrow(id);
+        requireEditable(doc, "edit the typed values of");
+        doc.setRuntimeValues(values);
+        return mapper.toResponse(repository.save(doc));
+    }
+
+    private void requireEditable(GeneratedDocument doc, String action) {
+        if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
+                doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED ||
+                doc.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
+            throw new IllegalStateException("Cannot " + action + " document with status: " + doc.getStatus());
+        }
     }
 }

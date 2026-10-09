@@ -44,6 +44,7 @@ public class DocumentEngineService {
         private final DocumentSelectionRepository documentSelectionRepository;
         private final WordFileTemplateRenderer wordFileTemplateRenderer;
         private final DataFetcherService dataFetcherService;
+        private final DocumentDataResolver documentDataResolver;
 
         /**
          * Generates a document for the given ID and format.
@@ -451,10 +452,13 @@ public class DocumentEngineService {
                                         + templateVersion.getId() + " is not an uploaded Word template.");
                 }
 
-                boolean hasSelections = documentSelectionRepository.existsByGeneratedDocumentId(documentId);
-                if (!hasSelections) {
-                        throw new IllegalArgumentException("No selections found for document: " + documentId +
-                                        ". Cannot generate. Add selections first.");
+                // Unsynced documents render from their snapshot; synced ones need a shipment or selections.
+                boolean hasSource = doc.isSynced()
+                                ? documentDataResolver.hasSource(doc)
+                                : doc.getDataSnapshot() != null;
+                if (!hasSource) {
+                        throw new IllegalArgumentException("No shipment or selections found for document: " + documentId +
+                                        ". Cannot generate. Link a shipment or add selections first.");
                 }
 
                 // Selected rows that no longer exist / are inactive are a permanent failure, never dropped.

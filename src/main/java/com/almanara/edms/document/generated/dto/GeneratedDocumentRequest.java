@@ -15,5 +15,7 @@ public record GeneratedDocumentRequest(
     Long fileSize,
     @Size(max = 100) String mimeType,
     @Size(max = 10) String format,
-    Map<String, String> runtimeValues
+    Map<String, String> runtimeValues,
+    /** Optional parent shipment. */
+    UUID shipmentId
 ) {}

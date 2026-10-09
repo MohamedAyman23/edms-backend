@@ -32,7 +32,8 @@ class DocumentEngineSelectionValidationTest {
     private final DocumentEngineService engine = new DocumentEngineService(mock(DocumentConversionService.class),
             mock(SignatureStamper.class), mock(SignatureService.class),
             mock(DocumentGenerationTransactionService.class), mock(ExcelTemplateRenderer.class),
-            mock(FileStorageService.class), documents, selections, mock(WordFileTemplateRenderer.class), fetcher);
+            mock(FileStorageService.class), documents, selections, mock(WordFileTemplateRenderer.class), fetcher,
+            new DocumentDataResolver(selections, mock(com.almanara.edms.shipment.repository.ShipmentRepository.class), fetcher, mock(com.almanara.edms.company.CompanyRepository.class)));
 
     private final UUID docId = UUID.randomUUID();
     private final UUID rowId = UUID.randomUUID();
@@ -43,6 +44,7 @@ class DocumentEngineSelectionValidationTest {
         template.setSourceType(TemplateVersion.SourceType.UPLOADED_EXCEL);
         template.setStorageKey("templates/excel/11111111-1111-1111-1111-111111111111/t_22222222-2222-2222-2222-222222222222.xlsx");
         GeneratedDocument doc = new GeneratedDocument();
+        doc.setId(docId);
         doc.setStatus(GeneratedDocument.DocumentStatus.PROCESSING);
         doc.setTemplateVersion(template);
         when(documents.getEntityOrThrow(docId)).thenReturn(doc);

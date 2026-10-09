@@ -54,7 +54,9 @@ class GeneratedDocumentStorageProtectionTest {
     private final DocumentTypeRepository types = mock(DocumentTypeRepository.class);
     private final TemplateVersionRepository templates = mock(TemplateVersionRepository.class);
     private final GeneratedDocumentService service = new GeneratedDocumentService(repository, mapper, storage,
-            mock(AuditLogService.class), mock(NumberingService.class), types, templates);
+            mock(AuditLogService.class), mock(NumberingService.class), types, templates,
+            mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class),
+            mock(com.almanara.edms.shipment.repository.ShipmentRepository.class));
 
     private final UUID typeId = UUID.randomUUID();
     private DocumentType type;
@@ -69,7 +71,7 @@ class GeneratedDocumentStorageProtectionTest {
 
     private GeneratedDocumentRequest hostileRequest() {
         return new GeneratedDocumentRequest("DOC-1", typeId, null, "evil.pdf", "templates/originals/secret.xlsx",
-                999L, "text/evil", "PDF", Map.of());
+                999L, "text/evil", "PDF", Map.of(), null);
     }
 
     // ---------- mapper ----------
@@ -169,8 +171,8 @@ class GeneratedDocumentStorageProtectionTest {
     private GeneratedDocumentController controllerFor(String key) {
         GeneratedDocumentService docs = mock(GeneratedDocumentService.class);
         when(docs.findById(any(UUID.class))).thenReturn(new GeneratedDocumentResponse(UUID.randomUUID(), "DOC-1",
-                typeId, "INV", "Invoice", UUID.randomUUID(), "COMPLETED", "a.pdf", key, 10L, "application/pdf",
-                "V1.0", true, null, null, null, null));
+                typeId, "INV", "Invoice", UUID.randomUUID(), null, null, "COMPLETED", "a.pdf", key, 10L,
+                "application/pdf", "V1.0", true, null, true, null, null, null, null));
         lastDocs = docs;
         return new GeneratedDocumentController(docs, storage, new DocumentDataAccess(new DataFetcherService(),
                 selections));

@@ -40,7 +40,9 @@ class GeneratedDocumentRequeueTest {
     private final FileStorageService storage = mock(FileStorageService.class);
     private final GeneratedDocumentService service = new GeneratedDocumentService(repository,
             Mappers.getMapper(GeneratedDocumentMapper.class), storage, audit,
-            mock(NumberingService.class), mock(DocumentTypeRepository.class), mock(TemplateVersionRepository.class));
+            mock(NumberingService.class), mock(DocumentTypeRepository.class), mock(TemplateVersionRepository.class),
+            mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class),
+            mock(com.almanara.edms.shipment.repository.ShipmentRepository.class));
 
     private final UUID id = UUID.randomUUID();
     private DocumentType type;

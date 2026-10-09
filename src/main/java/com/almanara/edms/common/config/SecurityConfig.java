@@ -48,7 +48,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         .requestMatchers("/actuator/prometheus", "/actuator/info").hasAuthority("SYSTEM_METRICS_READ")
                         .anyRequest().authenticated())
-                // 503 when the token blacklist is unavailable; otherwise the default 403 is unchanged
+                // 503 when the token blacklist is unavailable; otherwise missing, expired or invalid token → 401,
+                // so clients can tell "sign in again / refresh" apart from "not permitted".
                 .exceptionHandling(eh -> eh.authenticationEntryPoint(authenticationEntryPoint))
                 .authenticationProvider(authenticationProvider())
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
@@ -63,6 +64,7 @@ public class SecurityConfig {
         configuration.setAllowedOrigins(Arrays.asList(origins));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("*"));
+        configuration.setExposedHeaders(Arrays.asList("Content-Disposition")); // so downloads keep their file name
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 

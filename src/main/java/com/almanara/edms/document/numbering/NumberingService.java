@@ -21,6 +21,7 @@ import com.almanara.edms.document.numbering.dto.NumberingConfigurationRequest;
 import com.almanara.edms.document.numbering.dto.NumberingConfigurationResponse;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
 import com.almanara.edms.document.type.DocumentTypeRepository;
+import com.almanara.edms.document.type.entity.DocumentType;
 
 import jakarta.persistence.EntityManager;
 import lombok.extern.slf4j.Slf4j;
@@ -96,6 +97,15 @@ public class NumberingService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Numbering configuration not found for document type: " + documentTypeCode));
 
+        // The document type owns the scheme; refresh our copy before the SQL below reads it from the row.
+        NumberingConfiguration.ResetPolicy policyBefore = config.getResetPolicy();
+        if (config.adoptScheme(config.getDocumentType())) {
+            configurationRepository.saveAndFlush(config);
+            if (config.getResetPolicy() != policyBefore) {
+                configurationRepository.clearCurrentPeriod(config.getId());
+            }
+        }
+
         LocalDate issueDate = LocalDate.now(clock.withZone(ZoneId.of(numberingZone)));
         long sequence = ((Number) entityManager.createNativeQuery(NEXT_SEQUENCE_SQL, Long.class)
                 .setParameter("period", config.periodOf(issueDate))
@@ -114,6 +124,64 @@ public class NumberingService {
 
         log.info("Generated document number: {} for type: {}", generatedNumber, documentTypeCode);
         return generatedNumber;
+    }
+
+    /**
+     * Sets a document type's numbering scheme and keeps its counter row in step. The one place the scheme is
+     * written ({@code DocumentTypeService} calls it). Clearing the prefix removes the scheme (the counter row is
+     * deactivated). Changing an existing scheme is refused once numbers have been issued.
+     */
+    @Transactional
+    public void configureScheme(DocumentType type, String prefix, String suffix, Integer padding,
+            Long sequenceStart, NumberingConfiguration.ResetPolicy resetPolicy) {
+        String newPrefix = prefix == null || prefix.isBlank() ? null : prefix.trim();
+        String newSuffix = suffix == null || suffix.isBlank() ? null : suffix.trim();
+        int newPadding = padding != null ? padding : type.getNumberingPadding();
+        long newStart = sequenceStart != null ? sequenceStart : type.getNumberingSequenceStart();
+        NumberingConfiguration.ResetPolicy newPolicy = resetPolicy != null ? resetPolicy : type.getResetPolicy();
+
+        boolean changed = !java.util.Objects.equals(newPrefix, type.getNumberingPrefix())
+                || !java.util.Objects.equals(newSuffix, type.getNumberingSuffix())
+                || newPadding != type.getNumberingPadding()
+                || newStart != type.getNumberingSequenceStart()
+                || newPolicy != type.getResetPolicy();
+
+        NumberingConfiguration counter = type.getId() == null ? null
+                : configurationRepository.findByDocumentTypeId(type.getId()).orElse(null);
+        if (changed && counter != null && counter.getCurrentSequence() > 0) {
+            throw new IllegalStateException(
+                    "Cannot change the numbering scheme of a document type that has issued numbers; "
+                            + "create a new document type with a distinct prefix instead");
+        }
+        if (newPrefix != null && newPrefix.length() + (newSuffix == null ? 0 : newSuffix.length()) + 6 + newPadding > 50) {
+            throw new IllegalArgumentException("Numbering scheme is too long: document numbers are limited to 50 characters");
+        }
+
+        type.setNumberingPrefix(newPrefix);
+        type.setNumberingSuffix(newSuffix);
+        type.setNumberingPadding(newPadding);
+        type.setNumberingSequenceStart(newStart);
+        type.setResetPolicy(newPolicy);
+
+        if (newPrefix == null) {
+            if (counter != null && counter.isActive()) {
+                counter.setActive(false);
+                configurationRepository.save(counter);
+            }
+            return;
+        }
+        NumberingConfiguration.ResetPolicy previous = counter == null ? null : counter.getResetPolicy();
+        if (counter == null) {
+            counter = new NumberingConfiguration();
+            counter.setDocumentType(type);
+            counter.setCurrentSequence(0L);
+        }
+        counter.setActive(true);
+        counter.adoptScheme(type);
+        NumberingConfiguration saved = configurationRepository.saveAndFlush(counter);
+        if (previous != null && previous != newPolicy) {
+            configurationRepository.clearCurrentPeriod(saved.getId());
+        }
     }
 
     // ==================== CRUD METHODS ====================
@@ -173,11 +241,21 @@ public class NumberingService {
         entity.setDocumentType(documentTypeRepository.getReferenceById(request.documentTypeId()));
 
         entity.setCurrentSequence(0L);
+        if (entity.getSequenceStart() == null) {
+            entity.setSequenceStart(1L);
+        }
+        if (entity.getPadding() == null) {
+            entity.setPadding(6);
+        }
+        if (entity.getResetPolicy() == null) {
+            entity.setResetPolicy(NumberingConfiguration.ResetPolicy.NEVER);
+        }
 
         if (request.sequenceStart() != null) {
             entity.setSequenceStart(request.sequenceStart());
         }
 
+        entity.publishSchemeTo(entity.getDocumentType());
         NumberingConfiguration saved = configurationRepository.save(entity);
         log.info("Numbering configuration created for document type: {}", saved.getDocumentType().getCode());
 
@@ -209,7 +287,21 @@ public class NumberingService {
         }
 
         NumberingConfiguration.ResetPolicy previousPolicy = existing.getResetPolicy();
+        NumberingConfiguration before = new NumberingConfiguration();
+        before.setPrefix(existing.getPrefix());
+        before.setSuffix(existing.getSuffix());
+        before.setPadding(existing.getPadding());
+        before.setSequenceStart(existing.getSequenceStart());
+        before.setResetPolicy(previousPolicy);
         configurationMapper.updateEntityFromRequest(request, existing);
+        if (existing.getCurrentSequence() > 0 && (!java.util.Objects.equals(before.getPrefix(), existing.getPrefix())
+                || !java.util.Objects.equals(before.getSuffix(), existing.getSuffix())
+                || !java.util.Objects.equals(before.getPadding(), existing.getPadding())
+                || !java.util.Objects.equals(before.getSequenceStart(), existing.getSequenceStart())
+                || before.getResetPolicy() != existing.getResetPolicy())) {
+            throw new IllegalStateException("Cannot change an issued numbering series; use a new document type and prefix");
+        }
+        existing.publishSchemeTo(existing.getDocumentType());
         NumberingConfiguration saved = configurationRepository.save(existing);
 
         // A different reset policy uses a different period format; forget the

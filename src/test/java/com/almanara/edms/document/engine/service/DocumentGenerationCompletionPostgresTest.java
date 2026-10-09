@@ -63,7 +63,7 @@ class DocumentGenerationCompletionPostgresTest {
     @Configuration
     @EntityScan("com.almanara.edms")
     @EnableJpaRepositories(basePackages = "com.almanara.edms")
-    @Import({ JpaAuditingConfig.class, DocumentGenerationTransactionService.class, GeneratedDocumentMapperImpl.class,
+    @Import({ JpaAuditingConfig.class, DocumentGenerationTransactionService.class, DocumentDataResolver.class, GeneratedDocumentMapperImpl.class,
             FinancialDocumentService.class, FinancialDocumentMapperImpl.class, FinanceSettingsService.class,
             FinanceSettingsMapperImpl.class, FinanceSummaryService.class, FinanceSummaryMapperImpl.class,
             FinanceMoneyRecordProbes.class })

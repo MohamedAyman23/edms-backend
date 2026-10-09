@@ -269,6 +269,74 @@ public class TemplateMappingService {
         return new CreateFromMappingResponse(versionMapper.toResponse(savedVersion), validation);
     }
 
+    /**
+     * Opens a stored version's file so it can be checked: every non-blank cell with its location, which
+     * of them hold tokens, and the validation result for those tokens.
+     */
+    @Transactional(readOnly = true)
+    public com.almanara.edms.document.template.dto.TemplateVersionAnalysis describeVersion(UUID versionId)
+            throws IOException {
+        TemplateVersion version = versionRepository.findById(versionId)
+                .orElseThrow(() -> new com.almanara.edms.common.exception.ResourceNotFoundException(
+                        "Template version not found: " + versionId));
+        if (version.getStorageKey() == null || version.getStorageKey().isBlank()) {
+            throw new IllegalStateException("This version has no file attached.");
+        }
+        byte[] bytes = fileStorageService.downloadFile(version.getStorageKey()).content();
+        var cells = new ArrayList<com.almanara.edms.document.template.dto.TemplateVersionAnalysis.TemplateCell>();
+        switch (version.getSourceType()) {
+            case UPLOADED_EXCEL -> {
+                try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+                    var formatter = new org.apache.poi.ss.usermodel.DataFormatter();
+                    for (Sheet sheet : workbook) {
+                        for (Row row : sheet) {
+                            for (Cell cell : row) {
+                                String text = formatter.formatCellValue(cell);
+                                if (text == null || text.isBlank()) {
+                                    continue;
+                                }
+                                cells.add(new com.almanara.edms.document.template.dto.TemplateVersionAnalysis.TemplateCell(
+                                        sheet.getSheetName() + "!"
+                                                + new CellReference(row.getRowNum(), cell.getColumnIndex()).formatAsString(),
+                                        text, text.contains("{{")));
+                            }
+                        }
+                    }
+                    return new com.almanara.edms.document.template.dto.TemplateVersionAnalysis("EXCEL",
+                            buildSheetInfos(workbook), cells, excelAnalyzer.analyze(workbook).validation());
+                }
+            }
+            case UPLOADED_WORD -> {
+                for (DetectedText text : wordAnalyzer.extractAllTexts(bytes)) {
+                    cells.add(new com.almanara.edms.document.template.dto.TemplateVersionAnalysis.TemplateCell(
+                            text.location(), text.text(), text.text().contains("{{")));
+                }
+                return new com.almanara.edms.document.template.dto.TemplateVersionAnalysis("WORD", List.of(), cells,
+                        wordAnalyzer.validate(bytes));
+            }
+            default -> throw new IllegalStateException("Only uploaded Excel and Word versions can be opened.");
+        }
+    }
+
+    /** A version's file (as stored, or rendered with sample data) plus a download name. */
+    public record VersionFile(byte[] bytes, String fileName) {}
+
+    @Transactional(readOnly = true)
+    public VersionFile versionFile(UUID versionId, boolean preview, java.util.function.Function<UUID, byte[]> renderer) {
+        TemplateVersion version = versionRepository.findById(versionId)
+                .orElseThrow(() -> new com.almanara.edms.common.exception.ResourceNotFoundException(
+                        "Template version not found: " + versionId));
+        if (version.getStorageKey() == null || version.getStorageKey().isBlank()) {
+            throw new IllegalStateException("This version has no file attached.");
+        }
+        String extension = version.getSourceType() == TemplateVersion.SourceType.UPLOADED_WORD ? ".docx" : ".xlsx";
+        String name = version.getTemplate().getName() + "-v" + version.getVersionNumber()
+                + (preview ? "-preview" : "") + extension;
+        byte[] bytes = preview ? renderer.apply(versionId)
+                : fileStorageService.downloadFile(version.getStorageKey()).content();
+        return new VersionFile(bytes, name);
+    }
+
     // ---------- Helper: Extension and MIME ---------- //
 
     private String getExtensionFromFileId(String fileId) {

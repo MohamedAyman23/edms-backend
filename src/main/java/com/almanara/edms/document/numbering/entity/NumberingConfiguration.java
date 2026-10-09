@@ -46,6 +46,38 @@ public class NumberingConfiguration extends BaseEntity {
     }
 
     /**
+     * The document type owns the numbering scheme; this row keeps the counter plus a copy of the scheme.
+     * A type without a scheme (legacy rows) leaves this row's own values alone.
+     *
+     * @return true if anything changed
+     */
+    public boolean adoptScheme(DocumentType type) {
+        if (type == null || !type.hasNumberingScheme()) {
+            return false;
+        }
+        boolean changed = !java.util.Objects.equals(prefix, type.getNumberingPrefix())
+                || !java.util.Objects.equals(suffix, type.getNumberingSuffix())
+                || !java.util.Objects.equals(padding, type.getNumberingPadding())
+                || !java.util.Objects.equals(sequenceStart, type.getNumberingSequenceStart())
+                || resetPolicy != type.getResetPolicy();
+        prefix = type.getNumberingPrefix();
+        suffix = type.getNumberingSuffix();
+        padding = type.getNumberingPadding();
+        sequenceStart = type.getNumberingSequenceStart();
+        resetPolicy = type.getResetPolicy();
+        return changed;
+    }
+
+    /** Pushes this row's scheme onto the document type (used by the legacy numbering-configuration API). */
+    public void publishSchemeTo(DocumentType type) {
+        type.setNumberingPrefix(prefix);
+        type.setNumberingSuffix(suffix == null || suffix.isBlank() ? null : suffix);
+        type.setNumberingPadding(padding);
+        type.setNumberingSequenceStart(sequenceStart);
+        type.setResetPolicy(resetPolicy);
+    }
+
+    /**
      * Formats an already-issued sequence value. Each reset period carries its
      * own marker so numbers from different periods never collide:
      * YEARLY appends {@code yy}, MONTHLY appends {@code yyMM}.

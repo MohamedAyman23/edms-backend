@@ -17,6 +17,8 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "documentTypeCode", source = "documentType.code")
     @Mapping(target = "documentTypeName", source = "documentType.name")
     @Mapping(target = "templateVersionId", source = "templateVersion.id")
+    @Mapping(target = "shipmentId", source = "shipment.id")
+    @Mapping(target = "shipmentNumber", source = "shipment.shipmentNumber")
 
     GeneratedDocumentResponse toResponse(GeneratedDocument entity);
 
@@ -31,6 +33,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "documentVersion", ignore = true)
     @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "templateVersion", ignore = true)
+    @Mapping(target = "shipment", ignore = true)
     @Mapping(target = "status", ignore = true)
     @Mapping(target = "generationStatus", ignore = true)
     @Mapping(target = "generationAttempts", ignore = true)
@@ -42,6 +45,8 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "fileSize", ignore = true)
     @Mapping(target = "mimeType", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "synced", ignore = true)
+    @Mapping(target = "dataSnapshot", ignore = true)
     GeneratedDocument toEntity(GeneratedDocumentRequest request);
 
     @Override
@@ -55,6 +60,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "documentVersion", ignore = true)
     @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "templateVersion", ignore = true)
+    @Mapping(target = "shipment", ignore = true)
     @Mapping(target = "status", ignore = true)
     @Mapping(target = "generationStatus", ignore = true)
     @Mapping(target = "generationAttempts", ignore = true)
@@ -67,5 +73,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "documentNumber", ignore = true) // allocated by the numbering service; immutable
     // ===== CHANGED: Removed "ignore = true" so MapStruct maps it =====
     @Mapping(target = "runtimeValues", source = "runtimeValues")
+    @Mapping(target = "synced", ignore = true)
+    @Mapping(target = "dataSnapshot", ignore = true)
     void updateEntityFromRequest(GeneratedDocumentRequest request, @MappingTarget GeneratedDocument entity);
 }

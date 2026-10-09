@@ -3,7 +3,12 @@ package com.almanara.edms.document.type;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.document.common.DocumentCodeGenerator;
+import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.numbering.entity.NumberingConfiguration.ResetPolicy;
+import com.almanara.edms.document.template.entity.Template;
+import com.almanara.edms.document.template.repository.TemplateRepository;
 import com.almanara.edms.document.type.dto.DocumentTypeRequest;
 import com.almanara.edms.document.type.dto.DocumentTypeResponse;
 import com.almanara.edms.document.type.entity.DocumentType;
@@ -23,6 +28,8 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
     private final DocumentTypeRepository repository;
     private final DocumentTypeMapper mapper;
     private final DocumentCodeGenerator codeGenerator;
+    private final NumberingService numberingService;
+    private final TemplateRepository templateRepository;
 
     // ==================== BASE CLASS OVERRIDES ====================
 
@@ -57,7 +64,7 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
 
     @Override
     protected String referencedElsewhereMessage(UUID id) {
-        return "Cannot delete or purge document type – it has active numbering configurations, templates, or generated documents.";
+        return "Cannot delete or purge document type – numbers have been issued from it, or it has templates or generated documents.";
     }
 
     // ==================== UNIQUENESS VALIDATION (active‑only) ====================
@@ -88,6 +95,7 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
         DocumentType entity = mapper.toEntity(request);
         entity.setCode(code);
         DocumentType saved = repository.save(entity);
+        applyNumberingAndTemplate(saved, request);
 
         // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
@@ -107,10 +115,41 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
         }
 
         mapper.updateEntityFromRequest(request, existing);
+        applyNumberingAndTemplate(existing, request);
         DocumentType saved = repository.save(existing);
 
         // Audit is handled by AuditAspect
         return mapper.toResponse(saved);
+    }
+
+    // ==================== NUMBERING SCHEME + DEFAULT TEMPLATE ====================
+
+    private void applyNumberingAndTemplate(DocumentType type, DocumentTypeRequest request) {
+        numberingService.configureScheme(type, request.numberingPrefix(), request.numberingSuffix(),
+                request.numberingPadding(), request.numberingSequenceStart(), parseResetPolicy(request.resetPolicy()));
+
+        if (request.defaultTemplateId() == null) {
+            type.setDefaultTemplate(null);
+            return;
+        }
+        Template template = templateRepository.findById(request.defaultTemplateId())
+                .filter(Template::isActive)
+                .orElseThrow(() -> new ResourceNotFoundException("Template not found: " + request.defaultTemplateId()));
+        if (!template.getDocumentType().getId().equals(type.getId())) {
+            throw new IllegalArgumentException("The default template must be a template of this document type.");
+        }
+        type.setDefaultTemplate(template);
+    }
+
+    private static ResetPolicy parseResetPolicy(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return ResetPolicy.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid reset policy: " + value + ". Must be one of NEVER, YEARLY, MONTHLY.");
+        }
     }
 
     // ==================== DELETE (uses base implementation with reference guard) ====================

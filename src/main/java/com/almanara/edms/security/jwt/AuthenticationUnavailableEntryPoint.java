@@ -6,7 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
-import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.stereotype.Component;
 
 import com.almanara.edms.common.dto.ApiError;
@@ -19,14 +19,14 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Answers 503 (ApiError JSON) when the request is unauthenticated only because the token blacklist could not be
- * checked; otherwise keeps Spring Security's default 403. Writes the body directly: sendError would re-dispatch to
- * /error, which is itself secured and would turn the answer back into a 403.
+ * checked; otherwise answers 401 for a missing, expired or invalid token. Writes the body directly: sendError would
+ * re-dispatch to /error, which is itself secured and would turn the answer back into a 403.
  */
 @Component
 @RequiredArgsConstructor
 public class AuthenticationUnavailableEntryPoint implements AuthenticationEntryPoint {
 
-    private final AuthenticationEntryPoint fallback = new Http403ForbiddenEntryPoint();
+    private final AuthenticationEntryPoint fallback = new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED);
     private final JsonMapper jsonMapper;
 
     @Override

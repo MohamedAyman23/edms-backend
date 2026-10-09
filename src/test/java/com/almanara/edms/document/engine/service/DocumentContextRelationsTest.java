@@ -34,7 +34,8 @@ class DocumentContextRelationsTest {
     private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
     private final DataFetcherService fetcher = mock(DataFetcherService.class);
     private final DocumentGenerationTransactionService tx = new DocumentGenerationTransactionService(documents,
-            selections, fetcher, mock(GeneratedDocumentMapper.class), mock(FinancialDocumentService.class));
+            selections, fetcher, mock(GeneratedDocumentMapper.class), mock(FinancialDocumentService.class),
+            new DocumentDataResolver(selections, mock(com.almanara.edms.shipment.repository.ShipmentRepository.class), fetcher, mock(com.almanara.edms.company.CompanyRepository.class)));
     private final UUID docId = UUID.randomUUID();
 
     private void givenSelection(List<String> fieldNames) {
@@ -42,6 +43,7 @@ class DocumentContextRelationsTest {
         when(type.getCode()).thenReturn("INV");
         when(type.getName()).thenReturn("Invoice");
         GeneratedDocument doc = new GeneratedDocument();
+        doc.setId(docId);
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
         doc.setDocumentNumber("N1");
         doc.setDocumentType(type);

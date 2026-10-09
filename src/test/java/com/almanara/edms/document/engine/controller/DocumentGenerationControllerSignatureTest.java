@@ -54,7 +54,7 @@ class DocumentGenerationControllerSignatureTest {
     }
 
     private UnifiedDocumentGenerationRequest request(UUID signature) {
-        return new UnifiedDocumentGenerationRequest(UUID.randomUUID(), "EXCEL", List.of(), null, false, signature);
+        return new UnifiedDocumentGenerationRequest(UUID.randomUUID(), "EXCEL", List.of(), null, false, signature, null);
     }
 
     @Test
@@ -71,8 +71,8 @@ class DocumentGenerationControllerSignatureTest {
     void ownSignatureIsAccepted() {
         when(signatures.resolveForStamping(signatureId, "alice")).thenReturn(new Signature());
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
-                UUID.randomUUID(), "N1", UUID.randomUUID(), "INV", "Invoice", null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, null, null, null));
+                UUID.randomUUID(), "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
+                "V1.0", true, null, true, null, null, null, null));
 
         assertThat(controller.generateUnified(request(signatureId)).getStatusCode().value()).isEqualTo(202);
         verify(outbox).saveOutboxMessage(any(), any(), any());
@@ -81,8 +81,8 @@ class DocumentGenerationControllerSignatureTest {
     @Test
     void noSignatureNeedsNoOwnershipCheck() {
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
-                UUID.randomUUID(), "N1", UUID.randomUUID(), "INV", "Invoice", null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, null, null, null));
+                UUID.randomUUID(), "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
+                "V1.0", true, null, true, null, null, null, null));
 
         assertThat(controller.generateUnified(request(null)).getStatusCode().value()).isEqualTo(202);
         verifyNoInteractions(signatures);
@@ -93,8 +93,8 @@ class DocumentGenerationControllerSignatureTest {
     void aNewGenerationIsMarkedQueuedWithItsMoveToProcessing() {
         UUID docId = UUID.randomUUID();
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
-                docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, null, null, null));
+                docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
+                "V1.0", true, null, true, null, null, null, null));
 
         controller.generateUnified(request(null));
 
@@ -111,8 +111,8 @@ class DocumentGenerationControllerSignatureTest {
     void aNewGenerationQueuesItsMessageForTheAttemptJustStarted() {
         UUID docId = UUID.randomUUID();
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
-                docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, null, null, null));
+                docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
+                "V1.0", true, null, true, null, null, null, null));
         when(documents.markGenerationQueued(docId)).thenReturn(1);
 
         controller.generateUnified(request(null));

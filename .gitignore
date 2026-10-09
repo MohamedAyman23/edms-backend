@@ -55,3 +55,4 @@ target/generated-sources/
 *.7z
 *.tar
 *.gz
+local-storage/

@@ -6,6 +6,7 @@ import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.security.dto.UserRequest;
 import com.almanara.edms.security.dto.UserResponse;
+import com.almanara.edms.security.dto.UserStatusRequest;
 import com.almanara.edms.security.entity.Permission;
 import com.almanara.edms.security.entity.Role;
 import com.almanara.edms.security.entity.User;
@@ -189,8 +190,37 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         return mapper.toResponse(saved);
     }
 
-    // ==================== DELETE (soft) ====================
+    // ==================== ACCOUNT STATUS ====================
 
+    /**
+     * Enables, disables or locks a sign-in without touching the rest of the user record (no password needed).
+     * Disabled and locked users are refused at login and every session is revoked at once. Changing your own
+     * status is refused so an administrator can't lock themselves out.
+     */
+    @Transactional
+    public UserResponse changeAccountStatus(UUID id, UserStatusRequest.AccountStatus status, String currentUsername) {
+        User user = getOrThrow(id);
+        // Compared by stable id, not username (usernames can change).
+        if (user.getId().equals(PermissionGrantGuard.currentUserId())) {
+            throw new IllegalStateException("You can't change the status of your own account.");
+        }
+        switch (status) {
+            case ENABLED -> {
+                user.setEnabled(true);
+                user.setAccountNonLocked(true);
+            }
+            case DISABLED -> user.setEnabled(false);
+            case LOCKED -> user.setAccountNonLocked(false);
+        }
+        User saved = repository.save(user);
+        if (status != UserStatusRequest.AccountStatus.ENABLED) {
+            sessionRevocationService.revokeAllSessions(saved.getId());
+        }
+        log.info("User {} account status set to {} by {}", saved.getUsername(), status, currentUsername);
+        return mapper.toResponse(saved);
+    }
+
+    // ==================== DELETE (soft) ====================
     @Override
     @Transactional
     public void delete(UUID id) {

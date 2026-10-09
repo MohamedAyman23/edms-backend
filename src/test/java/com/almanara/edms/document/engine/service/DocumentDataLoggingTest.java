@@ -95,13 +95,15 @@ class DocumentDataLoggingTest {
         DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
         DataFetcherService fetcher = mock(DataFetcherService.class);
         DocumentGenerationTransactionService tx = new DocumentGenerationTransactionService(documents, selections,
-                fetcher, mock(GeneratedDocumentMapper.class), mock(FinancialDocumentService.class));
+                fetcher, mock(GeneratedDocumentMapper.class), mock(FinancialDocumentService.class),
+                new DocumentDataResolver(selections, mock(com.almanara.edms.shipment.repository.ShipmentRepository.class), fetcher, mock(com.almanara.edms.company.CompanyRepository.class)));
 
         UUID docId = UUID.randomUUID();
         DocumentType type = mock(DocumentType.class);
         when(type.getCode()).thenReturn("INV");
         when(type.getName()).thenReturn("Invoice");
         GeneratedDocument doc = new GeneratedDocument();
+        doc.setId(docId);
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
         doc.setDocumentNumber("N1");
         doc.setDocumentType(type);
