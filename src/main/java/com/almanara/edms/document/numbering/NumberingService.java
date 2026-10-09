@@ -349,6 +349,11 @@ public class NumberingService {
         validateDocumentTypeExists(request.documentTypeId());
 
         if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
+            // An issued series stays with its document type, or the old type could restart and repeat its numbers.
+            if (configurationRepository.hasIssuedNumbers(id)) {
+                throw new IllegalStateException(
+                        "Cannot move a numbering configuration that has issued numbers to another document type");
+            }
             validateDocumentTypeUniqueness(request.documentTypeId(), id);
             // Only re-resolve the association when it actually changes —
             // same managed-reference approach as createConfiguration.
@@ -395,8 +400,13 @@ public class NumberingService {
     @Transactional
     public void purgeConfiguration(UUID id) {
         log.debug("Purging numbering configuration: {}", id);
-        NumberingConfiguration config = configurationRepository.findById(id)
+        NumberingConfiguration config = configurationRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
+        // Purging an issued series would lose its counter; a new configuration would then repeat its numbers.
+        if (configurationRepository.hasIssuedNumbers(id)) {
+            throw new IllegalStateException(
+                    "Cannot purge a numbering configuration that has issued numbers; deactivate it instead");
+        }
         configurationRepository.delete(config);
         log.info("Numbering configuration purged for document type: {}", config.getDocumentType().getCode());
     }

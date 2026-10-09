@@ -46,11 +46,15 @@ import com.almanara.edms.common.config.ClockConfig;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.document.numbering.dto.NumberingConfigurationRequest;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
+import com.almanara.edms.document.common.DocumentCodeGenerator;
+import com.almanara.edms.document.type.DocumentTypeMapperImpl;
 import com.almanara.edms.document.type.DocumentTypeRepository;
+import com.almanara.edms.document.type.DocumentTypeService;
 import com.almanara.edms.document.type.entity.DocumentType;
 
 /**
- * Spec 010 concurrency investigation (test only). NEXT_SEQUENCE_SQL moves current_sequence without bumping the
+ * Spec 010 numbering history on a real PostgreSQL: counter races (T034), no reuse after soft deletion (T035) and the
+ * issued-history guards on purge, document-type deletion and reassignment (T036). NEXT_SEQUENCE_SQL moves current_sequence without bumping the
  * entity version, and a JPA save writes every mapped column. A configuration loaded before a concurrent allocation
  * and saved after it would write the old counter back. Each test pauses a write between load and save (the same
  * statements as the service path named in it), allocates through the real NumberingService meanwhile, and asserts the
@@ -66,12 +70,17 @@ class NumberingCounterRacePostgresTest {
     @EntityScan("com.almanara.edms")
     @EnableJpaRepositories(basePackages = "com.almanara.edms")
     @Import({ JpaAuditingConfig.class, ClockConfig.class, NumberingService.class,
-            NumberingConfigurationMapperImpl.class })
+            NumberingConfigurationMapperImpl.class, DocumentTypeService.class, DocumentTypeMapperImpl.class })
     static class TestConfig {
 
         @Bean
         AuditLogService auditLogService() {
             return mock(AuditLogService.class);
+        }
+
+        @Bean
+        DocumentCodeGenerator documentCodeGenerator() {
+            return mock(DocumentCodeGenerator.class);
         }
     }
 
@@ -194,6 +203,120 @@ class NumberingCounterRacePostgresTest {
         });
     }
 
+    // ----- T036: numbering history guards -----
+
+    @Test
+    void purgingAnIssuedConfigurationIsRefusedAndKeepsTheCounter() {
+        runner().run(context -> {
+            String prefix = uniqueCode("P");
+            UUID configId = newConfiguration(prefix, 0);
+            numbering(context).generateNextNumber(prefix);
+
+            assertThatThrownBy(() -> numbering(context).purgeConfiguration(configId))
+                    .isInstanceOf(IllegalStateException.class);
+
+            assertThat(exists("numbering_configurations", configId)).isTrue();
+            assertThat(counter(configId)).isEqualTo(1);
+        });
+    }
+
+    /** A YEARLY restart at sequence_start 0 leaves current_sequence at 0; current_period still shows the issue. */
+    @Test
+    void purgingAPeriodSeriesThatIssuedNumberZeroIsRefused() {
+        runner().run(context -> {
+            String prefix = uniqueCode("Z");
+            UUID configId = newConfiguration(prefix, 0, 0, "YEARLY");
+            String issued = numbering(context).generateNextNumber(prefix);
+
+            assertThat(issued).endsWith("000000");
+            assertThat(counter(configId)).isZero();
+            assertThatThrownBy(() -> numbering(context).purgeConfiguration(configId))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(exists("numbering_configurations", configId)).isTrue();
+        });
+    }
+
+    @Test
+    void purgingAnUnissuedConfigurationStillWorks() {
+        runner().run(context -> {
+            UUID configId = newConfiguration(uniqueCode("Q"), 0);
+
+            numbering(context).purgeConfiguration(configId);
+
+            assertThat(exists("numbering_configurations", configId)).isFalse();
+        });
+    }
+
+    @Test
+    void aSoftDeletedIssuedConfigurationStillBlocksDocumentTypeDeletionAndPurge() {
+        runner().run(context -> {
+            String prefix = uniqueCode("B");
+            UUID configId = newConfiguration(prefix, 0);
+            UUID typeId = typeIdOf(configId);
+            numbering(context).generateNextNumber(prefix);
+            numbering(context).deleteConfiguration(configId);
+            DocumentTypeService types = context.getBean(DocumentTypeService.class);
+
+            assertThatThrownBy(() -> types.delete(typeId)).isInstanceOf(IllegalStateException.class);
+            execute("UPDATE edms.document_types SET is_active = false WHERE id = ?", typeId);
+            assertThatThrownBy(() -> types.purge(typeId)).isInstanceOf(IllegalStateException.class);
+
+            assertThat(exists("document_types", typeId)).isTrue();
+            assertThat(exists("numbering_configurations", configId)).isTrue();
+            assertThat(counter(configId)).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void anUnissuedSoftDeletedConfigurationDoesNotBlockDocumentTypeDeletionOrPurge() {
+        runner().run(context -> {
+            UUID configId = newConfiguration(uniqueCode("N"), 0);
+            UUID typeId = typeIdOf(configId);
+            numbering(context).deleteConfiguration(configId);
+            DocumentTypeService types = context.getBean(DocumentTypeService.class);
+
+            types.delete(typeId);
+            types.purge(typeId);
+
+            assertThat(exists("document_types", typeId)).isFalse();
+            assertThat(exists("numbering_configurations", configId)).isFalse();
+        });
+    }
+
+    @Test
+    void anIssuedConfigurationCannotMoveToAnotherDocumentType() {
+        runner().run(context -> {
+            String prefix = uniqueCode("M");
+            UUID configId = newConfiguration(prefix, 0);
+            UUID ownType = typeIdOf(configId);
+            UUID otherType = newType(uniqueCode("O"));
+            numbering(context).generateNextNumber(prefix);
+
+            assertThatThrownBy(() -> numbering(context).updateConfiguration(configId,
+                    new NumberingConfigurationRequest(otherType, prefix, null, 1L, 6, "NEVER")))
+                    .isInstanceOf(IllegalStateException.class);
+
+            assertThat(typeIdOf(configId)).isEqualTo(ownType);
+            assertThat(counter(configId)).isEqualTo(1);
+            assertThat(context.getBean(NumberingConfigurationRepository.class).existsByDocumentTypeId(otherType))
+                    .isFalse();
+        });
+    }
+
+    @Test
+    void anUnissuedConfigurationCanStillMoveToAnotherDocumentType() {
+        runner().run(context -> {
+            String prefix = uniqueCode("V");
+            UUID configId = newConfiguration(prefix, 0);
+            UUID otherType = newType(uniqueCode("W"));
+
+            numbering(context).updateConfiguration(configId,
+                    new NumberingConfigurationRequest(otherType, prefix, null, 1L, 6, "NEVER"));
+
+            assertThat(typeIdOf(configId)).isEqualTo(otherType);
+        });
+    }
+
     /**
      * Issues the first number in a transaction that stays open, starts {@code change} meanwhile, and expects it to
      * wait for the allocation to commit (row lock) and then be refused because a number is now issued.
@@ -279,27 +402,58 @@ class NumberingCounterRacePostgresTest {
 
     /** A document type whose code equals the prefix, with a NEVER-reset configuration at the given counter. */
     private static UUID newConfiguration(String code, long current) throws SQLException {
-        UUID typeId = UUID.randomUUID();
+        return newConfiguration(code, current, 1, "NEVER");
+    }
+
+    private static UUID newConfiguration(String code, long current, long start, String policy) throws SQLException {
+        UUID typeId = newType(code);
         UUID id = UUID.randomUUID();
-        try (Connection c = connection()) {
-            try (PreparedStatement ps = c.prepareStatement(
-                    "INSERT INTO edms.document_types (id, code, name) VALUES (?, ?, 'Race')")) {
-                ps.setObject(1, typeId);
-                ps.setString(2, code);
-                ps.executeUpdate();
-            }
-            try (PreparedStatement ps = c.prepareStatement("""
-                    INSERT INTO edms.numbering_configurations
-                        (id, document_type_id, prefix, sequence_start, current_sequence, padding, reset_policy)
-                    VALUES (?, ?, ?, 1, ?, 6, 'NEVER')""")) {
-                ps.setObject(1, id);
-                ps.setObject(2, typeId);
-                ps.setString(3, code);
-                ps.setLong(4, current);
-                ps.executeUpdate();
-            }
+        try (Connection c = connection(); PreparedStatement ps = c.prepareStatement("""
+                INSERT INTO edms.numbering_configurations
+                    (id, document_type_id, prefix, sequence_start, current_sequence, padding, reset_policy)
+                VALUES (?, ?, ?, ?, ?, 6, ?)""")) {
+            ps.setObject(1, id);
+            ps.setObject(2, typeId);
+            ps.setString(3, code);
+            ps.setLong(4, start);
+            ps.setLong(5, current);
+            ps.setString(6, policy);
+            ps.executeUpdate();
         }
         return id;
+    }
+
+    private static UUID newType(String code) throws SQLException {
+        UUID typeId = UUID.randomUUID();
+        try (Connection c = connection(); PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO edms.document_types (id, code, name) VALUES (?, ?, 'Race')")) {
+            ps.setObject(1, typeId);
+            ps.setString(2, code);
+            ps.executeUpdate();
+        }
+        return typeId;
+    }
+
+    private static void execute(String sql, UUID id) throws SQLException {
+        try (Connection c = connection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setObject(1, id);
+            ps.executeUpdate();
+        }
+    }
+
+    private static boolean exists(String table, UUID id) throws SQLException {
+        try (Connection c = connection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT count(*) FROM edms." + table + " WHERE id = ?")) {
+            ps.setObject(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1) > 0;
+            }
+        }
+    }
+
+    private static String uniqueCode(String letter) {
+        return letter + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
     }
 
     private static void insertSoftDeletedDocument(UUID typeId, String documentNumber) throws SQLException {

@@ -14,9 +14,10 @@ public interface DocumentTypeRepository extends BaseRepository<DocumentType, UUI
 
         boolean existsByCode(String code);
 
-        @Query("SELECT CASE WHEN COUNT(nc) > 0 THEN true ELSE false END " +
-                        "FROM NumberingConfiguration nc WHERE nc.documentType.id = :documentTypeId AND nc.active = true " +
-                        "AND nc.currentSequence > 0")
+        // Issued numbers block deletion even when the configuration is soft-deleted: purging the type would cascade
+        // to the configuration and lose its counter. "Issued" as in NumberingConfigurationRepository.hasIssuedNumbers.
+        @Query(value = "SELECT EXISTS (SELECT 1 FROM numbering_configurations WHERE document_type_id = :documentTypeId " +
+                        "AND (current_sequence > 0 OR current_period IS NOT NULL))", nativeQuery = true)
         boolean hasNumberingConfiguration(@Param("documentTypeId") UUID documentTypeId);
 
         @Query("SELECT CASE WHEN COUNT(dt) > 0 THEN true ELSE false END " +

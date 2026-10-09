@@ -36,6 +36,15 @@ public interface NumberingConfigurationRepository extends BaseRepository<Numberi
     Optional<NumberingConfiguration> findByDocumentTypeIdForUpdate(@Param("documentTypeId") UUID documentTypeId);
 
     /**
+     * True once any number has been issued from this configuration. A NEVER counter only grows, and every YEARLY or
+     * MONTHLY allocation stamps current_period; current_sequence alone misses a period restart at sequence_start 0
+     * (the column has no CHECK).
+     */
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM numbering_configurations WHERE id = :id "
+            + "AND (current_sequence > 0 OR current_period IS NOT NULL))", nativeQuery = true)
+    boolean hasIssuedNumbers(@Param("id") UUID id);
+
+    /**
      * Forgets the counter period so the next number starts a fresh period.
      * current_period is only read and written by native SQL (see
      * NumberingService.NEXT_SEQUENCE_SQL), so it is not mapped on the entity.
