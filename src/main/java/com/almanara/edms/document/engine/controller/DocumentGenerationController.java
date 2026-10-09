@@ -44,7 +44,7 @@ public class DocumentGenerationController {
         private final SignatureService signatureService;
         private final DocumentDataAccess documentDataAccess;
 
-                @PostMapping("/generate")
+        @PostMapping("/generate")
         @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
         @Transactional
         public ResponseEntity<DocumentGenerationResponse> generateUnified(
@@ -52,7 +52,8 @@ public class DocumentGenerationController {
 
                 String userId = SecurityContextHolder.getContext().getAuthentication().getName();
 
-                // 0. An explicit signature must belong to the requester (404, like other owner-scoped lookups)
+                // 0. An explicit signature must belong to the requester (404, like other
+                // owner-scoped lookups)
                 if (request.signatureId() != null
                                 && signatureService.resolveForStamping(request.signatureId(), userId) == null) {
                         throw ResourceNotFoundException.of("Signature", request.signatureId());
@@ -60,16 +61,15 @@ public class DocumentGenerationController {
 
                 // 1. Create the document (DRAFT) – auto-numbers and pins the correct template
                 GeneratedDocumentRequest createReq = new GeneratedDocumentRequest(
-                                null,                    // documentNumber – auto
+                                null, // documentNumber – auto
                                 request.documentTypeId(),
-                                null,                    // status – ignored
-                                null,                    // fileName – auto
-                                null,                    // storageKey – auto
-                                null,                    // fileSize
-                                null,                    // mimeType
-                                request.format(),        // template format (EXCEL/WORD)
-                                request.runtimeValues()
-                );
+                                null, // status – ignored
+                                null, // fileName – auto
+                                null, // storageKey – auto
+                                null, // fileSize
+                                null, // mimeType
+                                request.format(), // template format (EXCEL/WORD)
+                                request.runtimeValues());
                 var docResponse = documentService.create(createReq);
                 UUID docId = docResponse.id();
 
@@ -102,9 +102,12 @@ public class DocumentGenerationController {
         }
 
         /**
-         * Queues generation again for an existing DRAFT or FAILED document (no new document is created).
-         * The status change and the outbox row are written in one transaction, so a failure to queue leaves the
-         * document as it was; the outbox then publishes the message exactly like a new generation.
+         * Queues generation again for an existing DRAFT or FAILED document (no new
+         * document is created).
+         * The status change and the outbox row are written in one transaction, so a
+         * failure to queue leaves the
+         * document as it was; the outbox then publishes the message exactly like a new
+         * generation.
          */
         @PostMapping("/{id}/requeue")
         @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
@@ -113,12 +116,14 @@ public class DocumentGenerationController {
                         @RequestBody(required = false) RequeueGenerationRequest request) {
 
                 String userId = SecurityContextHolder.getContext().getAuthentication().getName();
-                // Generating again reads the document's selected data, as the original requester did.
+                // Generating again reads the document's selected data, as the original
+                // requester did.
                 documentDataAccess.requireDocumentDataReadable(id);
                 boolean wantsPdf = request != null && request.wantsPdf();
                 UUID signatureId = request == null ? null : request.signatureId();
 
-                // Same signature rule as /generate: an explicit signature must belong to the requester.
+                // Same signature rule as /generate: an explicit signature must belong to the
+                // requester.
                 if (signatureId != null && signatureService.resolveForStamping(signatureId, userId) == null) {
                         throw ResourceNotFoundException.of("Signature", signatureId);
                 }
