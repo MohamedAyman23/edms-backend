@@ -16,6 +16,12 @@ public interface DocumentTypeMapper
         @Override
         @Mapping(target = "defaultTemplateId", source = "defaultTemplate.id")
         @Mapping(target = "defaultTemplateName", source = "defaultTemplate.name")
+        // Numbering fields come from NumberingConfiguration; DocumentTypeService fills them in (spec 010 D3).
+        @Mapping(target = "numberingPrefix", ignore = true)
+        @Mapping(target = "numberingSuffix", ignore = true)
+        @Mapping(target = "numberingPadding", ignore = true)
+        @Mapping(target = "numberingSequenceStart", ignore = true)
+        @Mapping(target = "resetPolicy", ignore = true)
         DocumentTypeResponse toResponse(DocumentType entity);
 
         @Override
@@ -28,11 +34,6 @@ public interface DocumentTypeMapper
         @Mapping(target = "version", ignore = true)
         @Mapping(target = "active", ignore = true)
         @Mapping(target = "userStatus", ignore = true)
-        @Mapping(target = "numberingPrefix", ignore = true)
-        @Mapping(target = "numberingSuffix", ignore = true)
-        @Mapping(target = "numberingPadding", ignore = true)
-        @Mapping(target = "numberingSequenceStart", ignore = true)
-        @Mapping(target = "resetPolicy", ignore = true)
         @Mapping(target = "defaultTemplate", ignore = true)
         DocumentType toEntity(DocumentTypeRequest request);
 
@@ -46,11 +47,6 @@ public interface DocumentTypeMapper
         @Mapping(target = "version", ignore = true)
         @Mapping(target = "active", ignore = true)
         @Mapping(target = "userStatus", ignore = true)
-        @Mapping(target = "numberingPrefix", ignore = true)
-        @Mapping(target = "numberingSuffix", ignore = true)
-        @Mapping(target = "numberingPadding", ignore = true)
-        @Mapping(target = "numberingSequenceStart", ignore = true)
-        @Mapping(target = "resetPolicy", ignore = true)
         @Mapping(target = "defaultTemplate", ignore = true)
         void updateEntityFromRequest(
                         DocumentTypeRequest request,

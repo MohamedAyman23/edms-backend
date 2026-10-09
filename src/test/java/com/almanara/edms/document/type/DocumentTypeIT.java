@@ -54,6 +54,9 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
         assertThat(created.get("resetPolicy").asString()).isEqualTo("MONTHLY");
         assertThat(created.get("numberingPadding").asInt()).isEqualTo(5);
         assertThat(created.get("active").asBoolean()).isTrue();
+        // spec 010 D3: numbering lives only in the configuration, never on the document_types row
+        assertThat(jdbc.queryForObject("select numbering_prefix from edms.document_types where id = ?", String.class,
+                UUID.fromString(created.get("id").asString()))).isNull();
 
         // the counter row appears for the legacy numbering API, mirroring the scheme
         JsonNode counter = get("/numbering/configurations/by-document-type/" + code).expect(200).body();
@@ -69,7 +72,7 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
         JsonNode updated = put("/document-types/" + id, update).expect(200).body();
         assertThat(updated.get("numberingPrefix").asString()).isEqualTo("NEW");
         assertThat(updated.get("numberingPadding").asInt()).isEqualTo(5); // omitted = unchanged
-        assertThat(updated.get("numberingSuffix").isNull()).isTrue();     // omitted = cleared
+        assertThat(updated.get("numberingSuffix").asString()).isEqualTo("-X"); // omitted = unchanged (Q4)
         assertThat(get("/numbering/configurations/by-document-type/" + code).body().get("prefix").asString())
                 .isEqualTo("NEW");
 
@@ -165,9 +168,22 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
         newPolicy.put("resetPolicy", "YEARLY");
         put("/document-types/" + typeId, newPolicy).expect(409);
 
+        // Q4: omitted or explicit-null numbering fields leave the issued series unchanged and active
         Map<String, Object> noScheme = new HashMap<>();
-        noScheme.put("name", "Cleared");
-        put("/document-types/" + typeId, noScheme).expect(409);
+        noScheme.put("name", "No numbering fields");
+        put("/document-types/" + typeId, noScheme).expect(200);
+        Map<String, Object> explicitNulls = new HashMap<>();
+        explicitNulls.put("name", "Explicit nulls");
+        explicitNulls.put("numberingPrefix", null);
+        explicitNulls.put("numberingSuffix", null);
+        explicitNulls.put("numberingPadding", null);
+        explicitNulls.put("resetPolicy", null);
+        JsonNode afterNulls = put("/document-types/" + typeId, explicitNulls).expect(200).body();
+        assertThat(afterNulls.get("numberingPrefix").asString()).isEqualTo(code);
+        assertThat(afterNulls.get("numberingPadding").asInt()).isEqualTo(4);
+        JsonNode counterAfter = get("/numbering/configurations/by-document-type/" + code).expect(200).body();
+        assertThat(counterAfter.get("prefix").asString()).isEqualTo(code);
+        assertThat(counterAfter.get("active").asBoolean()).isTrue();
 
         // and the legacy numbering API can't sidestep the rule either
         String configId = get("/numbering/configurations/by-document-type/" + code).body().get("id").asString();
@@ -178,7 +194,7 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
     }
 
     @Test
-    void legacyNumberingConfigurationApiWritesThroughToTheDocumentType() throws Exception {
+    void numberingConfigurationApiChangesAreVisibleOnTheDocumentType() throws Exception {
         String code = unique("LG");
         String typeId = createType(code, Map.of()).get("id").asString();
         assertThat(get("/document-types/" + typeId).body().get("numberingPrefix").isNull()).isTrue();
@@ -192,6 +208,13 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
 
         publishTemplate(typeId, "t", 1);
         assertThat(newDocument(typeId)).isEqualTo(code + "26001");
+    }
+
+    @Test
+    void aNumberingSchemeLongerThanFiftyCharactersIsRejectedByTheConfigurationApi() throws Exception {
+        String typeId = createType(unique("LN"), Map.of()).get("id").asString();
+        post("/numbering/configurations", Map.of("documentTypeId", typeId, "prefix", "PREFIX1234",
+                "suffix", "SUFFIX1234", "padding", 40)).expect(400);
     }
 
     @Test

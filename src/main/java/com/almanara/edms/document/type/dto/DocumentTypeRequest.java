@@ -8,9 +8,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 /**
- * PUT replaces the type: {@code numberingPrefix}, {@code numberingSuffix} and {@code defaultTemplateId}
- * are cleared when omitted. {@code numberingPadding}, {@code numberingSequenceStart} and
- * {@code resetPolicy} keep their current value when omitted.
+ * The numbering fields are pass-throughs to the type's numbering configuration (spec 010 D3/Q4): an omitted or null
+ * field leaves it unchanged, and a PUT never clears or deactivates it (use /api/v1/numbering/configurations).
+ * {@code defaultTemplateId} is cleared when omitted.
  */
 public record DocumentTypeRequest(
     @Size(max = 20) String code,  // optional – system will generate if null/blank

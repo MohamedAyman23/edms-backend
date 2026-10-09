@@ -6,6 +6,7 @@ import com.almanara.edms.common.service.AbstractCrudService;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.document.common.DocumentCodeGenerator;
 import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration.ResetPolicy;
 import com.almanara.edms.document.template.entity.Template;
 import com.almanara.edms.document.template.repository.TemplateRepository;
@@ -17,6 +18,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -98,7 +101,7 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
         applyNumberingAndTemplate(saved, request);
 
         // Audit is handled by AuditAspect
-        return mapper.toResponse(saved);
+        return enrichOne(saved);
     }
 
     // ==================== UPDATE ====================
@@ -119,13 +122,18 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
         DocumentType saved = repository.save(existing);
 
         // Audit is handled by AuditAspect
-        return mapper.toResponse(saved);
+        return enrichOne(saved);
     }
 
-    // ==================== NUMBERING SCHEME + DEFAULT TEMPLATE ====================
+    // ==================== NUMBERING (PASS-THROUGH) + DEFAULT TEMPLATE ====================
 
+    /**
+     * Numbering fields are pass-throughs to the type's NumberingConfiguration: a null field leaves it unchanged and
+     * nothing here clears or deactivates it (spec 010 D3/Q4). The default template is independent of numbering and
+     * is cleared when omitted (D4/Q4).
+     */
     private void applyNumberingAndTemplate(DocumentType type, DocumentTypeRequest request) {
-        numberingService.configureScheme(type, request.numberingPrefix(), request.numberingSuffix(),
+        numberingService.applyDocumentTypeNumbering(type, request.numberingPrefix(), request.numberingSuffix(),
                 request.numberingPadding(), request.numberingSequenceStart(), parseResetPolicy(request.resetPolicy()));
 
         if (request.defaultTemplateId() == null) {
@@ -150,6 +158,34 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid reset policy: " + value + ". Must be one of NEVER, YEARLY, MONTHLY.");
         }
+    }
+
+    // ==================== RESPONSES: NUMBERING READ FROM NumberingConfiguration ====================
+
+    @Override
+    protected List<DocumentTypeResponse> enrich(List<DocumentType> entities) {
+        Map<UUID, NumberingConfiguration> configurations = numberingService.findActiveByDocumentTypeIds(
+                entities.stream().map(DocumentType::getId).toList());
+        return entities.stream()
+                .map(type -> withNumbering(mapper.toResponse(type), configurations.get(type.getId())))
+                .toList();
+    }
+
+    @Override
+    protected DocumentTypeResponse enrichOne(DocumentType entity) {
+        return enrich(List.of(entity)).get(0);
+    }
+
+    /** Without an active configuration: no prefix or suffix, and the values a new configuration starts from. */
+    private static DocumentTypeResponse withNumbering(DocumentTypeResponse r, NumberingConfiguration c) {
+        return new DocumentTypeResponse(r.id(), r.code(), r.name(), r.description(),
+                c == null ? null : c.getPrefix(),
+                c == null ? null : c.getSuffix(),
+                c == null ? NumberingConfiguration.DEFAULT_PADDING : c.getPadding(),
+                c == null ? NumberingConfiguration.DEFAULT_SEQUENCE_START : c.getSequenceStart(),
+                (c == null ? NumberingConfiguration.DEFAULT_RESET_POLICY : c.getResetPolicy()).name(),
+                r.defaultTemplateId(), r.defaultTemplateName(), r.active(),
+                r.createdAt(), r.updatedAt(), r.createdBy(), r.updatedBy());
     }
 
     // ==================== DELETE (uses base implementation with reference guard) ====================

@@ -1,0 +1,343 @@
+package com.almanara.edms.document.numbering;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration;
+import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
+import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.config.ClockConfig;
+import com.almanara.edms.common.config.JpaAuditingConfig;
+import com.almanara.edms.document.numbering.dto.NumberingConfigurationRequest;
+import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
+import com.almanara.edms.document.type.DocumentTypeRepository;
+import com.almanara.edms.document.type.entity.DocumentType;
+
+/**
+ * Spec 010 concurrency investigation (test only). NEXT_SEQUENCE_SQL moves current_sequence without bumping the
+ * entity version, and a JPA save writes every mapped column. A configuration loaded before a concurrent allocation
+ * and saved after it would write the old counter back. Each test pauses a write between load and save (the same
+ * statements as the service path named in it), allocates through the real NumberingService meanwhile, and asserts the
+ * safe outcome. Skipped (not passed) when Docker is unavailable.
+ */
+@Testcontainers(disabledWithoutDocker = true)
+class NumberingCounterRacePostgresTest {
+
+    @Container
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Configuration
+    @EntityScan("com.almanara.edms")
+    @EnableJpaRepositories(basePackages = "com.almanara.edms")
+    @Import({ JpaAuditingConfig.class, ClockConfig.class, NumberingService.class,
+            NumberingConfigurationMapperImpl.class })
+    static class TestConfig {
+
+        @Bean
+        AuditLogService auditLogService() {
+            return mock(AuditLogService.class);
+        }
+    }
+
+    private ApplicationContextRunner runner() {
+        return new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class,
+                        TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
+                        HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class))
+                .withUserConfiguration(TestConfig.class)
+                .withPropertyValues(
+                        // like the dev/prod URLs: NEXT_SEQUENCE_SQL names its table without a schema
+                        "spring.datasource.url=" + POSTGRES.getJdbcUrl()
+                                + (POSTGRES.getJdbcUrl().contains("?") ? "&" : "?") + "currentSchema=edms",
+                        "spring.datasource.username=" + POSTGRES.getUsername(),
+                        "spring.datasource.password=" + POSTGRES.getPassword(),
+                        "spring.flyway.schemas=edms",
+                        "spring.flyway.create-schemas=true",
+                        "spring.flyway.locations=classpath:db/migration",
+                        "spring.jpa.hibernate.ddl-auto=none",
+                        "spring.jpa.properties.hibernate.default_schema=edms");
+    }
+
+    @BeforeEach
+    void schema() throws SQLException {
+        try (Connection c = connection(); Statement st = c.createStatement()) {
+            st.execute("CREATE SCHEMA IF NOT EXISTS edms");
+        }
+    }
+
+    /** applyDocumentTypeNumbering / updateConfiguration: the guard saw no issued numbers, then the first is issued. */
+    @Test
+    void aSchemeChangeRacingTheFirstAllocationKeepsTheIssuedCounter() {
+        runner().run(context -> {
+            String prefix = "S" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+            UUID configId = newConfiguration(prefix, 0);
+
+            String issued = raceWithAllocation(context, configId, prefix, config -> config.setSuffix("-B"));
+
+            assertThat(issued).isEqualTo(prefix + "000001");
+            assertThat(counter(configId)).as("counter after the racing save").isEqualTo(1);
+        });
+    }
+
+    /** deleteConfiguration (soft delete) while a document is numbered: the next number must not repeat. */
+    @Test
+    void aSoftDeleteRacingAnAllocationDoesNotReissueTheNumber() {
+        runner().run(context -> {
+            String prefix = "D" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+            UUID configId = newConfiguration(prefix, 5);
+
+            String issued = raceWithAllocation(context, configId, prefix, config -> config.setActive(false));
+            String next = numbering(context).generateNextNumber(prefix);
+
+            assertThat(issued).isEqualTo(prefix + "000006");
+            assertThat(next).as("number issued after the racing save").isNotEqualTo(issued);
+            assertThat(counter(configId)).isEqualTo(7);
+        });
+    }
+
+    /** updateConfiguration while the first number is being issued: the guard must see it (409), not the stale 0. */
+    @Test
+    void aConfigurationUpdateWaitsForAnInFlightAllocationAndThenRefusesTheChange() {
+        runner().run(context -> {
+            String prefix = "U" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+            UUID configId = newConfiguration(prefix, 0);
+            NumberingConfigurationRequest change =
+                    new NumberingConfigurationRequest(typeIdOf(configId), prefix, "-B", 1L, 6, "NEVER");
+
+            assertChangeWaitsForAllocationAndIsRefused(context, prefix,
+                    () -> numbering(context).updateConfiguration(configId, change));
+
+            assertThat(suffix(configId)).isNull();
+            assertThat(counter(configId)).isEqualTo(1);
+        });
+    }
+
+    /** The document-type pass-through while the first number is being issued: same guard, same outcome. */
+    @Test
+    void aDocumentTypeNumberingChangeWaitsForAnInFlightAllocationAndThenRefusesIt() {
+        runner().run(context -> {
+            String prefix = "T" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+            UUID configId = newConfiguration(prefix, 0);
+            DocumentType type = context.getBean(DocumentTypeRepository.class).findById(typeIdOf(configId))
+                    .orElseThrow();
+
+            assertChangeWaitsForAllocationAndIsRefused(context, prefix,
+                    () -> numbering(context).applyDocumentTypeNumbering(type, null, "-B", null, null, null));
+
+            assertThat(suffix(configId)).isNull();
+            assertThat(counter(configId)).isEqualTo(1);
+        });
+    }
+
+    /**
+     * Spec 010 T035 requirement: no allocated number is reused. Numbers 1–4 issued, their documents and the
+     * configuration soft-deleted: the counter stays at 4 and the next number is 5.
+     */
+    @Test
+    void softDeletionNeverRewindsTheCounter() {
+        runner().run(context -> {
+            String prefix = "K" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+            UUID configId = newConfiguration(prefix, 0);
+            NumberingService numbering = numbering(context);
+            for (int i = 1; i <= 4; i++) {
+                insertSoftDeletedDocument(typeIdOf(configId), numbering.generateNextNumber(prefix));
+            }
+
+            numbering.deleteConfiguration(configId);
+
+            assertThat(column(configId, "is_active", Boolean.class)).isFalse();
+            assertThat(counter(configId)).isEqualTo(4);
+            // Whether a soft-deleted configuration may issue numbers is a separate decision (T035): reactivate the
+            // row directly, so this only checks that nothing was rewound.
+            try (Connection c = connection(); PreparedStatement ps = c.prepareStatement(
+                    "UPDATE edms.numbering_configurations SET is_active = true WHERE id = ?")) {
+                ps.setObject(1, configId);
+                ps.executeUpdate();
+            }
+            assertThat(numbering.generateNextNumber(prefix)).isEqualTo(prefix + "000005");
+        });
+    }
+
+    /**
+     * Issues the first number in a transaction that stays open, starts {@code change} meanwhile, and expects it to
+     * wait for the allocation to commit (row lock) and then be refused because a number is now issued.
+     */
+    private static void assertChangeWaitsForAllocationAndIsRefused(ApplicationContext context, String typeCode,
+            Runnable change) throws Exception {
+        TransactionTemplate tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        CountDownLatch issued = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> allocation = executor.submit(() -> tx.execute(status -> {
+                String number = numbering(context).generateNextNumber(typeCode);
+                issued.countDown();
+                await(release);
+                return number;
+            }));
+            assertThat(issued.await(30, TimeUnit.SECONDS)).isTrue();
+
+            Future<?> attempt = executor.submit(change);
+            assertThatThrownBy(() -> attempt.get(1500, TimeUnit.MILLISECONDS))
+                    .as("the change waits while the allocation holds the row")
+                    .isInstanceOf(TimeoutException.class);
+
+            release.countDown();
+            assertThat(allocation.get(30, TimeUnit.SECONDS)).isEqualTo(typeCode + "000001");
+            assertThatThrownBy(() -> attempt.get(30, TimeUnit.SECONDS))
+                    .as("the change is refused once the number is issued")
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(IllegalStateException.class);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * Loads the configuration in one transaction, issues a number through NumberingService in another (committed),
+     * then applies {@code change} and saves in the first. Returns the number issued in between.
+     */
+    private static String raceWithAllocation(ApplicationContext context, UUID configId, String typeCode,
+            Consumer<NumberingConfiguration> change) throws Exception {
+        TransactionTemplate tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        NumberingConfigurationRepository configurations = context.getBean(NumberingConfigurationRepository.class);
+        CountDownLatch loaded = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> write = executor.submit(() -> tx.executeWithoutResult(status -> {
+                NumberingConfiguration config = configurations.findById(configId).orElseThrow();
+                loaded.countDown();
+                await(release);
+                change.accept(config);
+                configurations.saveAndFlush(config);
+            }));
+            assertThat(loaded.await(30, TimeUnit.SECONDS)).isTrue();
+
+            String issued = numbering(context).generateNextNumber(typeCode);
+
+            release.countDown();
+            write.get(30, TimeUnit.SECONDS);
+            return issued;
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    private static NumberingService numbering(ApplicationContext context) {
+        return context.getBean(NumberingService.class);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(30, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A document type whose code equals the prefix, with a NEVER-reset configuration at the given counter. */
+    private static UUID newConfiguration(String code, long current) throws SQLException {
+        UUID typeId = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        try (Connection c = connection()) {
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO edms.document_types (id, code, name) VALUES (?, ?, 'Race')")) {
+                ps.setObject(1, typeId);
+                ps.setString(2, code);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = c.prepareStatement("""
+                    INSERT INTO edms.numbering_configurations
+                        (id, document_type_id, prefix, sequence_start, current_sequence, padding, reset_policy)
+                    VALUES (?, ?, ?, 1, ?, 6, 'NEVER')""")) {
+                ps.setObject(1, id);
+                ps.setObject(2, typeId);
+                ps.setString(3, code);
+                ps.setLong(4, current);
+                ps.executeUpdate();
+            }
+        }
+        return id;
+    }
+
+    private static void insertSoftDeletedDocument(UUID typeId, String documentNumber) throws SQLException {
+        try (Connection c = connection(); PreparedStatement ps = c.prepareStatement("""
+                INSERT INTO edms.generated_documents
+                    (id, document_number, document_type_id, status, file_name, storage_key, is_active)
+                VALUES (?, ?, ?, 'DRAFT', 'f.pdf', 'k', false)""")) {
+            ps.setObject(1, UUID.randomUUID());
+            ps.setString(2, documentNumber);
+            ps.setObject(3, typeId);
+            ps.executeUpdate();
+        }
+    }
+
+    private static long counter(UUID configId) throws SQLException {
+        return column(configId, "current_sequence", Long.class);
+    }
+
+    private static String suffix(UUID configId) throws SQLException {
+        return column(configId, "suffix", String.class);
+    }
+
+    private static UUID typeIdOf(UUID configId) throws SQLException {
+        return column(configId, "document_type_id", UUID.class);
+    }
+
+    private static <T> T column(UUID configId, String column, Class<T> type) throws SQLException {
+        try (Connection c = connection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT " + column + " FROM edms.numbering_configurations WHERE id = ?")) {
+            ps.setObject(1, configId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getObject(1, type);
+            }
+        }
+    }
+
+    private static Connection connection() throws SQLException {
+        return DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+}

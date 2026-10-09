@@ -2,10 +2,14 @@ package com.almanara.edms.document.numbering;
 
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -16,6 +20,20 @@ public interface NumberingConfigurationRepository extends BaseRepository<Numberi
     Optional<NumberingConfiguration> findByDocumentTypeId(UUID documentTypeId);
 
     boolean existsByDocumentTypeId(UUID documentTypeId);
+
+    List<NumberingConfiguration> findByDocumentTypeIdIn(Collection<UUID> documentTypeIds);
+
+    /**
+     * Lookups that take the configuration row lock until the transaction ends, so a scheme change reads the counter
+     * after any in-flight allocation commits (the issued-series guard must not pass on a stale counter).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT nc FROM NumberingConfiguration nc WHERE nc.id = :id")
+    Optional<NumberingConfiguration> findByIdForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT nc FROM NumberingConfiguration nc WHERE nc.documentType.id = :documentTypeId")
+    Optional<NumberingConfiguration> findByDocumentTypeIdForUpdate(@Param("documentTypeId") UUID documentTypeId);
 
     /**
      * Forgets the counter period so the next number starts a fresh period.

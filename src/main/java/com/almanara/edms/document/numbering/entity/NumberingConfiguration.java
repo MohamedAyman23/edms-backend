@@ -29,7 +29,9 @@ public class NumberingConfiguration extends BaseEntity {
     @Column(name = "sequence_start", nullable = false)
     private Long sequenceStart = 1L;
 
-    @Column(name = "current_sequence", nullable = false)
+    // Advanced only by NumberingService.NEXT_SEQUENCE_SQL, which does not bump the version: an entity update must
+    // never write a stale counter back (spec 010 T034). Set on insert only.
+    @Column(name = "current_sequence", nullable = false, updatable = false)
     private Long currentSequence = 0L;
 
     @Column(name = "padding", nullable = false)
@@ -45,37 +47,10 @@ public class NumberingConfiguration extends BaseEntity {
         MONTHLY
     }
 
-    /**
-     * The document type owns the numbering scheme; this row keeps the counter plus a copy of the scheme.
-     * A type without a scheme (legacy rows) leaves this row's own values alone.
-     *
-     * @return true if anything changed
-     */
-    public boolean adoptScheme(DocumentType type) {
-        if (type == null || !type.hasNumberingScheme()) {
-            return false;
-        }
-        boolean changed = !java.util.Objects.equals(prefix, type.getNumberingPrefix())
-                || !java.util.Objects.equals(suffix, type.getNumberingSuffix())
-                || !java.util.Objects.equals(padding, type.getNumberingPadding())
-                || !java.util.Objects.equals(sequenceStart, type.getNumberingSequenceStart())
-                || resetPolicy != type.getResetPolicy();
-        prefix = type.getNumberingPrefix();
-        suffix = type.getNumberingSuffix();
-        padding = type.getNumberingPadding();
-        sequenceStart = type.getNumberingSequenceStart();
-        resetPolicy = type.getResetPolicy();
-        return changed;
-    }
-
-    /** Pushes this row's scheme onto the document type (used by the legacy numbering-configuration API). */
-    public void publishSchemeTo(DocumentType type) {
-        type.setNumberingPrefix(prefix);
-        type.setNumberingSuffix(suffix == null || suffix.isBlank() ? null : suffix);
-        type.setNumberingPadding(padding);
-        type.setNumberingSequenceStart(sequenceStart);
-        type.setResetPolicy(resetPolicy);
-    }
+    /** What a new configuration starts with; a document type without an active configuration reports these. */
+    public static final int DEFAULT_PADDING = 6;
+    public static final long DEFAULT_SEQUENCE_START = 1L;
+    public static final ResetPolicy DEFAULT_RESET_POLICY = ResetPolicy.NEVER;
 
     /**
      * Formats an already-issued sequence value. Each reset period carries its

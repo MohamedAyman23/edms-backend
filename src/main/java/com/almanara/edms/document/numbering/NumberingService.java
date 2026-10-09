@@ -3,8 +3,13 @@ package com.almanara.edms.document.numbering;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -97,15 +102,6 @@ public class NumberingService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Numbering configuration not found for document type: " + documentTypeCode));
 
-        // The document type owns the scheme; refresh our copy before the SQL below reads it from the row.
-        NumberingConfiguration.ResetPolicy policyBefore = config.getResetPolicy();
-        if (config.adoptScheme(config.getDocumentType())) {
-            configurationRepository.saveAndFlush(config);
-            if (config.getResetPolicy() != policyBefore) {
-                configurationRepository.clearCurrentPeriod(config.getId());
-            }
-        }
-
         LocalDate issueDate = LocalDate.now(clock.withZone(ZoneId.of(numberingZone)));
         long sequence = ((Number) entityManager.createNativeQuery(NEXT_SEQUENCE_SQL, Long.class)
                 .setParameter("period", config.periodOf(issueDate))
@@ -127,60 +123,133 @@ public class NumberingService {
     }
 
     /**
-     * Sets a document type's numbering scheme and keeps its counter row in step. The one place the scheme is
-     * written ({@code DocumentTypeService} calls it). Clearing the prefix removes the scheme (the counter row is
-     * deactivated). Changing an existing scheme is refused once numbers have been issued.
+     * Applies the numbering fields of a document-type request to the type's configuration, the only place numbering
+     * is stored (spec 010 D3/Q4). A null field leaves that value unchanged; this never clears a configuration or
+     * deactivates a counter. Removing or deleting numbering goes through the numbering-configuration API. Without an
+     * active configuration, the default values are a no-op; a soft-deleted configuration refuses changes (409).
      */
     @Transactional
-    public void configureScheme(DocumentType type, String prefix, String suffix, Integer padding,
+    public void applyDocumentTypeNumbering(DocumentType type, String prefix, String suffix, Integer padding,
             Long sequenceStart, NumberingConfiguration.ResetPolicy resetPolicy) {
-        String newPrefix = prefix == null || prefix.isBlank() ? null : prefix.trim();
-        String newSuffix = suffix == null || suffix.isBlank() ? null : suffix.trim();
-        int newPadding = padding != null ? padding : type.getNumberingPadding();
-        long newStart = sequenceStart != null ? sequenceStart : type.getNumberingSequenceStart();
-        NumberingConfiguration.ResetPolicy newPolicy = resetPolicy != null ? resetPolicy : type.getResetPolicy();
-
-        boolean changed = !java.util.Objects.equals(newPrefix, type.getNumberingPrefix())
-                || !java.util.Objects.equals(newSuffix, type.getNumberingSuffix())
-                || newPadding != type.getNumberingPadding()
-                || newStart != type.getNumberingSequenceStart()
-                || newPolicy != type.getResetPolicy();
-
-        NumberingConfiguration counter = type.getId() == null ? null
-                : configurationRepository.findByDocumentTypeId(type.getId()).orElse(null);
-        if (changed && counter != null && counter.getCurrentSequence() > 0) {
-            throw new IllegalStateException(
-                    "Cannot change the numbering scheme of a document type that has issued numbers; "
-                            + "create a new document type with a distinct prefix instead");
-        }
-        if (newPrefix != null && newPrefix.length() + (newSuffix == null ? 0 : newSuffix.length()) + 6 + newPadding > 50) {
-            throw new IllegalArgumentException("Numbering scheme is too long: document numbers are limited to 50 characters");
-        }
-
-        type.setNumberingPrefix(newPrefix);
-        type.setNumberingSuffix(newSuffix);
-        type.setNumberingPadding(newPadding);
-        type.setNumberingSequenceStart(newStart);
-        type.setResetPolicy(newPolicy);
-
-        if (newPrefix == null) {
-            if (counter != null && counter.isActive()) {
-                counter.setActive(false);
-                configurationRepository.save(counter);
-            }
+        if (prefix == null && suffix == null && padding == null && sequenceStart == null && resetPolicy == null) {
             return;
         }
-        NumberingConfiguration.ResetPolicy previous = counter == null ? null : counter.getResetPolicy();
-        if (counter == null) {
-            counter = new NumberingConfiguration();
-            counter.setDocumentType(type);
-            counter.setCurrentSequence(0L);
+        NumberingConfiguration config = configurationRepository.findByDocumentTypeIdForUpdate(type.getId())
+                .orElse(null);
+        if (config == null || !config.isActive()) {
+            // The type reports no numbering (no prefix or suffix, the default values); sending that back is a no-op,
+            // and a blank prefix means the same as an omitted one.
+            if (isBlank(prefix) && isBlank(suffix) && isDefaultScheme(padding, sequenceStart, resetPolicy)) {
+                return;
+            }
+            if (config != null) {
+                // A soft-deleted configuration is never edited or reactivated from here.
+                throw new IllegalStateException("The numbering configuration of this document type is deactivated; "
+                        + "manage it through /api/v1/numbering/configurations");
+            }
+            if (isBlank(prefix)) {
+                throw new IllegalArgumentException(
+                        "numberingPrefix is required to create the numbering configuration of this document type");
+            }
+            config = new NumberingConfiguration();
+            config.setDocumentType(type);
+            config.setCurrentSequence(0L);
+        } else if (prefix != null && prefix.isBlank()) {
+            throw new IllegalArgumentException(
+                    "numberingPrefix cannot be blank; remove numbering through /api/v1/numbering/configurations");
         }
-        counter.setActive(true);
-        counter.adoptScheme(type);
-        NumberingConfiguration saved = configurationRepository.saveAndFlush(counter);
-        if (previous != null && previous != newPolicy) {
+        NumberingConfiguration before = schemeOf(config);
+        // Validate a candidate first so a refused request leaves the configuration untouched.
+        NumberingConfiguration candidate = schemeOf(config);
+        if (prefix != null) {
+            candidate.setPrefix(prefix.trim());
+        }
+        if (suffix != null) {
+            candidate.setSuffix(suffix.isBlank() ? null : suffix.trim());
+        }
+        if (padding != null) {
+            candidate.setPadding(padding);
+        }
+        if (sequenceStart != null) {
+            candidate.setSequenceStart(sequenceStart);
+        }
+        if (resetPolicy != null) {
+            candidate.setResetPolicy(resetPolicy);
+        }
+        if (config.getId() != null && !schemeChanged(before, candidate)) {
+            return; // identical effective settings: no-op
+        }
+        requireIssuedSeriesUnchanged(before, candidate);
+        requireSchemeFits(candidate);
+        config.setPrefix(candidate.getPrefix());
+        config.setSuffix(candidate.getSuffix());
+        config.setPadding(candidate.getPadding());
+        config.setSequenceStart(candidate.getSequenceStart());
+        config.setResetPolicy(candidate.getResetPolicy());
+        NumberingConfiguration saved = configurationRepository.saveAndFlush(config);
+        if (before.getId() != null && before.getResetPolicy() != saved.getResetPolicy()) {
             configurationRepository.clearCurrentPeriod(saved.getId());
+        }
+    }
+
+    /** Active configurations of the given document types, by document-type id (read side of the pass-through). */
+    @Transactional(readOnly = true)
+    public Map<UUID, NumberingConfiguration> findActiveByDocumentTypeIds(Collection<UUID> documentTypeIds) {
+        if (documentTypeIds.isEmpty()) {
+            return Map.of();
+        }
+        return configurationRepository.findByDocumentTypeIdIn(documentTypeIds).stream()
+                .filter(NumberingConfiguration::isActive)
+                .collect(Collectors.toMap(config -> config.getDocumentType().getId(), Function.identity()));
+    }
+
+    private static NumberingConfiguration schemeOf(NumberingConfiguration config) {
+        NumberingConfiguration copy = new NumberingConfiguration();
+        copy.setId(config.getId());
+        copy.setPrefix(config.getPrefix());
+        copy.setSuffix(config.getSuffix());
+        copy.setPadding(config.getPadding());
+        copy.setSequenceStart(config.getSequenceStart());
+        copy.setResetPolicy(config.getResetPolicy());
+        copy.setCurrentSequence(config.getCurrentSequence());
+        return copy;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static boolean isDefaultScheme(Integer padding, Long sequenceStart,
+            NumberingConfiguration.ResetPolicy resetPolicy) {
+        return (padding == null || padding == NumberingConfiguration.DEFAULT_PADDING)
+                && (sequenceStart == null || sequenceStart == NumberingConfiguration.DEFAULT_SEQUENCE_START)
+                && (resetPolicy == null || resetPolicy == NumberingConfiguration.DEFAULT_RESET_POLICY);
+    }
+
+    // A blank suffix and no suffix format the same number, so they count as equal.
+    private static boolean schemeChanged(NumberingConfiguration before, NumberingConfiguration after) {
+        return !Objects.equals(before.getPrefix(), after.getPrefix())
+                || !Objects.equals(isBlank(before.getSuffix()) ? null : before.getSuffix(),
+                        isBlank(after.getSuffix()) ? null : after.getSuffix())
+                || !Objects.equals(before.getPadding(), after.getPadding())
+                || !Objects.equals(before.getSequenceStart(), after.getSequenceStart())
+                || before.getResetPolicy() != after.getResetPolicy();
+    }
+
+    /** FR-005: once numbers are issued, prefix, suffix, padding, start and reset policy are fixed (409). */
+    private static void requireIssuedSeriesUnchanged(NumberingConfiguration before, NumberingConfiguration after) {
+        if (before.getCurrentSequence() != null && before.getCurrentSequence() > 0 && schemeChanged(before, after)) {
+            throw new IllegalStateException("Cannot change an issued numbering series; use a new document type and prefix");
+        }
+    }
+
+    /** FR-005: document numbers are VARCHAR(50): prefix + suffix + up to 6 period characters + padding. */
+    private static void requireSchemeFits(NumberingConfiguration config) {
+        int length = (config.getPrefix() == null ? 0 : config.getPrefix().length())
+                + (config.getSuffix() == null ? 0 : config.getSuffix().length())
+                + 6 + (config.getPadding() == null ? 0 : config.getPadding());
+        if (length > 50) {
+            throw new IllegalArgumentException("Numbering scheme is too long: document numbers are limited to 50 characters");
         }
     }
 
@@ -255,7 +324,7 @@ public class NumberingService {
             entity.setSequenceStart(request.sequenceStart());
         }
 
-        entity.publishSchemeTo(entity.getDocumentType());
+        requireSchemeFits(entity);
         NumberingConfiguration saved = configurationRepository.save(entity);
         log.info("Numbering configuration created for document type: {}", saved.getDocumentType().getCode());
 
@@ -274,7 +343,7 @@ public class NumberingService {
     public NumberingConfigurationResponse updateConfiguration(UUID id, NumberingConfigurationRequest request) {
         log.debug("Updating numbering configuration: {}", id);
 
-        NumberingConfiguration existing = configurationRepository.findById(id)
+        NumberingConfiguration existing = configurationRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
 
         validateDocumentTypeExists(request.documentTypeId());
@@ -287,21 +356,10 @@ public class NumberingService {
         }
 
         NumberingConfiguration.ResetPolicy previousPolicy = existing.getResetPolicy();
-        NumberingConfiguration before = new NumberingConfiguration();
-        before.setPrefix(existing.getPrefix());
-        before.setSuffix(existing.getSuffix());
-        before.setPadding(existing.getPadding());
-        before.setSequenceStart(existing.getSequenceStart());
-        before.setResetPolicy(previousPolicy);
+        NumberingConfiguration before = schemeOf(existing);
         configurationMapper.updateEntityFromRequest(request, existing);
-        if (existing.getCurrentSequence() > 0 && (!java.util.Objects.equals(before.getPrefix(), existing.getPrefix())
-                || !java.util.Objects.equals(before.getSuffix(), existing.getSuffix())
-                || !java.util.Objects.equals(before.getPadding(), existing.getPadding())
-                || !java.util.Objects.equals(before.getSequenceStart(), existing.getSequenceStart())
-                || before.getResetPolicy() != existing.getResetPolicy())) {
-            throw new IllegalStateException("Cannot change an issued numbering series; use a new document type and prefix");
-        }
-        existing.publishSchemeTo(existing.getDocumentType());
+        requireIssuedSeriesUnchanged(before, existing);
+        requireSchemeFits(existing);
         NumberingConfiguration saved = configurationRepository.save(existing);
 
         // A different reset policy uses a different period format; forget the

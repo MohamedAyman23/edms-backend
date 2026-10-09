@@ -1,6 +1,7 @@
 package com.almanara.edms.document.numbering;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -88,6 +89,83 @@ class NumberingServiceTest {
         verify(repository, never()).clearCurrentPeriod(any());
     }
 
+    // Spec 010 FR-005: document numbers are VARCHAR(50); a scheme that can exceed it is refused (400)
+    @Test
+    void createConfigurationRefusesASchemeLongerThanFiftyCharacters() {
+        DocumentType type = new DocumentType();
+        type.setId(UUID.randomUUID());
+        NumberingConfiguration entity = new NumberingConfiguration();
+        entity.setPrefix("PREFIX1234");
+        entity.setSuffix("SUFFIX1234");
+        entity.setPadding(40);
+        when(mapper.toEntity(any())).thenReturn(entity);
+        when(documentTypes.existsById(type.getId())).thenReturn(true);
+        when(documentTypes.getReferenceById(type.getId())).thenReturn(type);
+
+        assertThatThrownBy(() -> service.createConfiguration(
+                new NumberingConfigurationRequest(type.getId(), "PREFIX1234", "SUFFIX1234", 1L, 40, "NEVER")))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void updateConfigurationRefusesASchemeLongerThanFiftyCharacters() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.NEVER);
+        existing.setPrefix("PRE");
+        doAnswer(inv -> {
+            inv.<NumberingConfiguration>getArgument(1).setPadding(45);
+            return null;
+        }).when(mapper).updateEntityFromRequest(any(), any());
+
+        assertThatThrownBy(() -> service.updateConfiguration(configId, request(existing, "NEVER")))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(repository, never()).save(any());
+    }
+
+    // Spec 010 FR-005 / Q4: an issued series refuses real changes (409) but accepts identical settings
+    @Test
+    void updateConfigurationRefusesChangingAnIssuedSeries() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.NEVER);
+        existing.setPrefix("PRE");
+        existing.setCurrentSequence(3L);
+        doAnswer(inv -> {
+            inv.<NumberingConfiguration>getArgument(1).setPrefix("OTHER");
+            return null;
+        }).when(mapper).updateEntityFromRequest(any(), any());
+
+        assertThatThrownBy(() -> service.updateConfiguration(configId, request(existing, "NEVER")))
+                .isInstanceOf(IllegalStateException.class);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void identicalSettingsOnAnIssuedSeriesAreAccepted() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.NEVER);
+        existing.setPrefix("PRE");
+        existing.setCurrentSequence(3L);
+
+        service.updateConfiguration(configId, request(existing, "NEVER"));
+
+        assertThat(existing.getPrefix()).isEqualTo("PRE");
+        verify(repository, never()).clearCurrentPeriod(any());
+    }
+
+    @Test
+    void aBlankSuffixAndNoSuffixAreTheSameSettingOnAnIssuedSeries() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.NEVER);
+        existing.setPrefix("PRE");
+        existing.setSuffix("");
+        existing.setCurrentSequence(3L);
+        doAnswer(inv -> {
+            inv.<NumberingConfiguration>getArgument(1).setSuffix(null);
+            return null;
+        }).when(mapper).updateEntityFromRequest(any(), any());
+
+        service.updateConfiguration(configId, request(existing, "NEVER"));
+
+        verify(repository).save(existing);
+    }
+
     private void givenConfig(ResetPolicy policy) {
         NumberingConfiguration config = new NumberingConfiguration();
         config.setId(configId);
@@ -108,7 +186,7 @@ class NumberingServiceTest {
         existing.setId(configId);
         existing.setDocumentType(type);
         existing.setResetPolicy(policy);
-        when(repository.findById(configId)).thenReturn(Optional.of(existing));
+        when(repository.findByIdForUpdate(configId)).thenReturn(Optional.of(existing));
         when(documentTypes.existsById(type.getId())).thenReturn(true);
         when(repository.save(any(NumberingConfiguration.class))).thenAnswer(inv -> inv.getArgument(0));
         return existing;
