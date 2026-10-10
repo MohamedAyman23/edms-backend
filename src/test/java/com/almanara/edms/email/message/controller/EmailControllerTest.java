@@ -235,6 +235,7 @@ class EmailControllerTest {
 
     @Test
     void unknownOrInactiveShipmentAndCustomerReferencesAre404() throws Exception {
+        loginWith("EMAIL_SEND", "SHIPMENT_READ", "CUSTOMER_READ");
         UUID shipmentId = UUID.randomUUID();
         UUID customerId = UUID.randomUUID();
         when(SHIPMENTS.findById(shipmentId)).thenReturn(Optional.empty());
@@ -250,6 +251,48 @@ class EmailControllerTest {
         Shipment shipment = new Shipment();
         when(SHIPMENTS.findById(shipmentId)).thenReturn(Optional.of(shipment));
         post(withReferences(shipmentId, null)).andExpect(status().isAccepted());
+    }
+
+    // BR-024: linking a shipment or customer needs read authority on it, checked before existence is revealed
+
+    @Test
+    void linkingAShipmentWithoutShipmentReadIsForbidden() throws Exception {
+        UUID shipmentId = UUID.randomUUID();
+        when(SHIPMENTS.findById(shipmentId)).thenReturn(Optional.of(new Shipment()));
+
+        post(withReferences(shipmentId, null)).andExpect(status().isForbidden());
+
+        verify(EMAILS, never()).queue(any());
+    }
+
+    @Test
+    void linkingACustomerWithoutCustomerReadIsForbidden() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        when(CUSTOMERS.findById(customerId)).thenReturn(Optional.of(new Customer()));
+
+        post(withReferences(null, customerId)).andExpect(status().isForbidden());
+
+        verify(EMAILS, never()).queue(any());
+    }
+
+    @Test
+    void withoutReadAuthorityAnUnknownReferenceLooksTheSameAsAKnownOne() throws Exception {
+        // 403 for both: the caller cannot probe which shipment or customer ids exist
+        post(withReferences(UUID.randomUUID(), null)).andExpect(status().isForbidden());
+        post(withReferences(null, UUID.randomUUID())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void readAuthorityAllowsTheLinks() throws Exception {
+        loginWith("EMAIL_SEND", "SHIPMENT_READ", "CUSTOMER_READ");
+        UUID shipmentId = UUID.randomUUID();
+        UUID customerId = UUID.randomUUID();
+        when(SHIPMENTS.findById(shipmentId)).thenReturn(Optional.of(new Shipment()));
+        when(CUSTOMERS.findById(customerId)).thenReturn(Optional.of(new Customer()));
+
+        post(withReferences(shipmentId, customerId)).andExpect(status().isAccepted());
+
+        verify(EMAILS).queue(any());
     }
 
     // ------------------------------------------------------------ helpers

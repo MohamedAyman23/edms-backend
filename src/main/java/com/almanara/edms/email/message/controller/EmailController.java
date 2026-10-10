@@ -75,6 +75,13 @@ public class EmailController {
         List<EmailService.Recipient> recipients = recipients(request);
         validateBody(request);
         List<UUID> documentIds = authorizeAttachments(request);
+        // Read authority first, so a caller without it can neither link the record nor learn whether it exists
+        if (request.shipmentId() != null) {
+            requireAuthority("SHIPMENT_READ", "Linking a shipment requires SHIPMENT_READ");
+        }
+        if (request.customerId() != null) {
+            requireAuthority("CUSTOMER_READ", "Linking a customer requires CUSTOMER_READ");
+        }
         requireActive(request.shipmentId(), shipments::findById, "Shipment");
         requireActive(request.customerId(), customers::findById, "Customer");
 
