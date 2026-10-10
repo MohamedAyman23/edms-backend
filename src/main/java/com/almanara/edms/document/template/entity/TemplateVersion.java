@@ -2,9 +2,6 @@ package com.almanara.edms.document.template.entity;
 
 import java.time.Instant;
 
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
-
 import com.almanara.edms.common.entity.BaseEntity;
 import com.almanara.edms.document.signature.entity.Signature;
 
@@ -42,8 +39,8 @@ public class TemplateVersion extends BaseEntity {
     @Enumerated(EnumType.STRING)
     private SourceType sourceType;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "definition", columnDefinition = "jsonb")
+    // JSON document kept as text: the column is TEXT (V1); a jsonb mapping failed schema validation (BR-043)
+    @Column(name = "definition", columnDefinition = "text")
     private String definition;
 
     @Column(name = "storage_key", length = 500)
