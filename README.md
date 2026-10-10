@@ -32,6 +32,37 @@ All project documentation (architecture, API reference, deployment guides, user 
 
 ---
 
+## Running the tests
+
+`mvn test` runs the unit tests and the Testcontainers tests (`*PostgresTest`, which need Docker and skip themselves
+without it). The full-stack integration tests (`*IT`: `CrudAuditIT`, `DocumentTypeIT`, `ShipmentDocumentIT`,
+`ShipmentDocumentLinkIT`, `TemplateUploadIT`, `NumberingDeactivatedIT`) are **skipped unless `EDMS_TEST_JDBC_URL` is set**, so a plain
+`mvn test` is green without having run them.
+
+**Use a throwaway database only.** The harness migrates from scratch and may run Flyway `clean`; never point it at a
+database you care about (for example the dev database).
+
+```bash
+docker run -d --name edms-it-postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=edms_it   -p 127.0.0.1:55432:5432 postgres:16-alpine
+docker run -d --name edms-it-redis -p 127.0.0.1:56379:6379 redis:7-alpine
+
+EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it' EDMS_TEST_JDBC_USER=postgres EDMS_TEST_JDBC_PASSWORD=postgres REDIS_HOST=localhost REDIS_PORT=56379 RABBITMQ_HOST=localhost RABBITMQ_PORT=55672   mvn test "-Dtest=*IT"
+
+docker rm -f edms-it-postgres edms-it-redis
+```
+
+`RABBITMQ_PORT` deliberately points at a closed port so no local RabbitMQ is contacted (the listeners are disabled in
+the harness). `EDMS_TEST_JDBC_USER` and `EDMS_TEST_JDBC_PASSWORD` default to `postgres`.
+
+**Recognizing skipped integration tests.** A skipped `*IT` class is not reported as skipped: Maven prints
+`Tests run: 0, Failures: 0, Errors: 0, Skipped: 0` for it, and its `target/surefire-reports/TEST-*IT.xml` has
+`tests="0"`. After an integration run, check that each `*IT` class shows a non-zero `tests` count.
+
+**CI.** This repository contains no CI configuration, and whether an external CI runs the `*IT` classes has not been
+verified. Do not assume they are covered by an automated build.
+
+---
+
 ## License
 
 Proprietary – Raabit Trade
