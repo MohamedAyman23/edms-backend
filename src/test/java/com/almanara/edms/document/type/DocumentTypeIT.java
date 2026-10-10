@@ -54,9 +54,9 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
         assertThat(created.get("resetPolicy").asString()).isEqualTo("MONTHLY");
         assertThat(created.get("numberingPadding").asInt()).isEqualTo(5);
         assertThat(created.get("active").asBoolean()).isTrue();
-        // spec 010 D3: numbering lives only in the configuration, never on the document_types row
-        assertThat(jdbc.queryForObject("select numbering_prefix from edms.document_types where id = ?", String.class,
-                UUID.fromString(created.get("id").asString()))).isNull();
+        // spec 010 D3/V24: numbering lives only in the configuration; document_types has no numbering columns
+        assertThat(jdbc.queryForObject("select count(*) from information_schema.columns where table_schema = 'edms' "
+                + "and table_name = 'document_types' and column_name = 'numbering_prefix'", Integer.class)).isZero();
 
         // the counter row appears for the legacy numbering API, mirroring the scheme
         JsonNode counter = get("/numbering/configurations/by-document-type/" + code).expect(200).body();

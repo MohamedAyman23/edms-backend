@@ -80,6 +80,11 @@ follow-up work. It does not re-decide anything spec 009 decided.
   `/api/v1/numbering/configurations`. (2) `defaultTemplateId` keeps clear-on-omit/`null`, independent of numbering.
   (3) Identical effective settings on an issued series are a no-op; changing protected settings after numbers are
   issued returns 409 (FR-005).
+- Q: How are the V22 `document_types` numbering columns removed (2026-10-10)? → A: V22 stays unchanged (editing it
+  would fail Flyway validation on every database that applied it). A new V24 drops the five numbering columns and
+  three `chk_document_types_*` checks with `IF EXISTS`; reconciliation rule: `numbering_configurations` wins and the
+  type copies are discarded (application code has used only the configuration since D3); `default_template_id`
+  stays (D4). This lifts the V24 block; T003 stays unresolved, `IF EXISTS` makes V24 safe either way.
 
 ## User Scenarios & Testing *(mandatory)*
 

@@ -140,7 +140,8 @@ on T003/R1). References to the V22 `document_types` numbering columns, VERIFIED 
 - Migration history: `V22__document_type_numbering_scheme.sql` only (unchanged, never edited).
 - Tests: `DocumentTypeIT` reads `numbering_prefix` once to assert it stays `NULL` (isolation check).
 - Documentation: spec 009 `data-model.md`/`tasks.md`, this spec's `data-model.md` and `research.md`.
-- Physical removal: the columns, their defaults and the `chk_document_types_*` checks stay until V24 (T022–T024).
+- Physical removal (decided 2026-10-10, spec.md Clarifications): V24 drops the columns and the `chk_document_types_*`
+  checks with `IF EXISTS`; V22 unchanged; `default_template_id` kept.
 
 **Counter write-back race — REPRODUCED** (`NumberingCounterRacePostgresTest`, PostgreSQL 16 Testcontainers, two
 real transactions; test only, no production change):

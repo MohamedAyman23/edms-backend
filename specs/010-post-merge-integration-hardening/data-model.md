@@ -13,9 +13,8 @@ the decisions named.
   `numbering_sequence_start` (NOT NULL, default 1), `reset_policy` (NOT NULL, default `NEVER`),
   `default_template_id` (FK templates, ON DELETE SET NULL) and checks `chk_document_types_reset_policy`,
   `chk_document_types_numbering_padding`, `chk_document_types_numbering_start`.
-- Target: the entity stops mapping the numbering columns (D3 = pass-through API backed by
-  `numbering_configurations`); a later migration drops them only after R1 and an approved reconciliation rule
-  (FR-003, FR-004). `default_template_id` stays (D4). V22 itself is never edited.
+- Done: the entity no longer maps the numbering columns (D3); V24 (2026-10-10) drops them and the three checks
+  with `IF EXISTS`; configuration values win; `default_template_id` stays (D4). V22 itself is never edited.
 
 ## generated_documents
 - V20: `synced`, `data_snapshot`. V21: `shipment_id` (FK shipments, ON DELETE SET NULL), authoritative per spec 009
