@@ -26,7 +26,7 @@ import com.microsoft.graph.models.Message;
 import com.microsoft.graph.serviceclient.GraphServiceClient;
 import com.microsoft.graph.users.item.sendmail.SendMailPostRequestBody;
 
-/** F6: password-reset variables are HTML-escaped in the body; the subject and the legacy send path are unchanged. */
+/** F6: password-reset variables are HTML-escaped in the body; the subject stays raw. BR-022 extends this to the legacy path. */
 class GraphEmailServiceHtmlEscapingTest {
 
     /** Body of the seeded "password_reset" template (V15). */
@@ -88,13 +88,13 @@ class GraphEmailServiceHtmlEscapingTest {
     }
 
     @Test
-    void legacySendPathStillInsertsValuesUnescaped() {
+    void legacySendPathAlsoEscapesValues() {
         givenTemplate("s", "<p>{{v}}</p>");
 
         service.sendEmailFromTemplate(new SendEmailRequest("to@example.com", "t", Map.of("v", "<b>x</b>"), null,
                 null, null));
 
-        assertThat(sentMessage().getBody().getContent()).isEqualTo("<p><b>x</b></p>");
+        assertThat(sentMessage().getBody().getContent()).isEqualTo("<p>&lt;b&gt;x&lt;/b&gt;</p>");
     }
 
     // ==================== helpers ====================

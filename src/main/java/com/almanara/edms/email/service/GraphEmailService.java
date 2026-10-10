@@ -40,16 +40,18 @@ public class GraphEmailService {
     private static final String DEFAULT_FROM_NAME = "Almanara Export Documentation";
 
     /**
-     * Send an email using a template, with optional document attachment.
+     * Send an email using a template, with optional document attachment. Variable values come from the caller
+     * (request body or queue message), so they are HTML-escaped in the body (BR-022); the template markup itself
+     * is trusted and renders as written.
      */
     public void sendEmailFromTemplate(SendEmailRequest request) {
-        send(request, false);
+        send(request, true);
     }
 
     /**
-     * F6: like {@link #sendEmailFromTemplate}, but every variable value is HTML-escaped before it is inserted into
-     * the HTML body, so it renders as text and cannot break out of a quoted attribute. The subject is plain text
-     * and gets the raw values. Use for variables that come from stored user data (e.g. password reset).
+     * F6: same behavior as {@link #sendEmailFromTemplate} (kept for the password-reset caller): every variable value
+     * is HTML-escaped before it is inserted into the HTML body, so it renders as text and cannot break out of a
+     * quoted attribute. The subject is plain text and gets the raw values.
      */
     public void sendHtmlEscapedEmailFromTemplate(SendEmailRequest request) {
         send(request, true);
