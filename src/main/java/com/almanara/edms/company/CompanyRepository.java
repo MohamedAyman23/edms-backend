@@ -17,6 +17,13 @@ public interface CompanyRepository extends BaseRepository<Company, UUID> {
      */
     Optional<Company> findByEmail(String email);
 
+    // Inactive (soft-deleted) rows may share an email with an active one: prefer the active row, never fail on two.
+    Optional<Company> findFirstByEmailOrderByActiveDescCreatedAtAsc(String email);
+
+    boolean existsByEmailAndActiveTrueAndIdNot(String email, UUID id);
+
+    boolean existsByEmailAndActiveTrue(String email);
+
     /**
      * Finds a company by its Tax Registration Number.
      *

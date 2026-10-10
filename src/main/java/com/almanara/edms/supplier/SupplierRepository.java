@@ -37,6 +37,11 @@ public interface SupplierRepository extends BaseRepository<Supplier, UUID> {
      */
     Optional<Supplier> findByEmail(String email);
 
+    // Inactive (soft-deleted) rows may share an email with an active one: prefer the active row, never fail on two.
+    Optional<Supplier> findFirstByEmailOrderByActiveDescCreatedAtAsc(String email);
+
+    boolean existsByEmailAndActiveTrueAndIdNot(String email, UUID id);
+
     /**
      * Checks whether a supplier with the given code exists.
      *

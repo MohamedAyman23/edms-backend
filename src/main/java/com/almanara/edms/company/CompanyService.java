@@ -84,13 +84,12 @@ public class CompanyService extends AbstractCrudService<Company, UUID, CompanyRe
     private void validateEmailUniqueness(String email, UUID excludeId) {
         if (email == null || email.isBlank()) return;
 
-        repository.findByEmail(email)
-                .filter(company -> company.isActive())
-                .ifPresent(existing -> {
-                    if (excludeId == null || !existing.getId().equals(excludeId)) {
-                        throw new DuplicateResourceException("Email already exists: " + email);
-                    }
-                });
+        boolean taken = excludeId == null
+                ? repository.existsByEmailAndActiveTrue(email)
+                : repository.existsByEmailAndActiveTrueAndIdNot(email, excludeId);
+        if (taken) {
+            throw new DuplicateResourceException("Email already exists: " + email);
+        }
     }
 
     /**
@@ -218,7 +217,7 @@ public class CompanyService extends AbstractCrudService<Company, UUID, CompanyRe
      */
     @Transactional(readOnly = true)
     public CompanyResponse findByEmail(String email) {
-        Company company = repository.findByEmail(email)
+        Company company = repository.findFirstByEmailOrderByActiveDescCreatedAtAsc(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Company not found with email: " + email));
         return mapper.toResponse(company);
     }

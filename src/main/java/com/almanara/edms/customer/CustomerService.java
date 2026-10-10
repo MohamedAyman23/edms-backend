@@ -177,11 +177,9 @@ public class CustomerService extends AbstractCrudService<Customer, UUID, Custome
             }
         } else {
             // Update: check if an ACTIVE customer OTHER than this one has this email
-            repository.findByEmail(email)
-                    .filter(customer -> customer.isActive() && !customer.getId().equals(excludeId))
-                    .ifPresent(existing -> {
-                        throw new DuplicateResourceException("Email already exists: " + email);
-                    });
+            if (repository.existsByEmailAndActiveTrueAndIdNot(email, excludeId)) {
+                throw new DuplicateResourceException("Email already exists: " + email);
+            }
         }
     }
 
@@ -298,7 +296,7 @@ public class CustomerService extends AbstractCrudService<Customer, UUID, Custome
 
     @Transactional(readOnly = true)
     public CustomerResponse findByEmail(String email) {
-        Customer customer = repository.findByEmail(email)
+        Customer customer = repository.findFirstByEmailOrderByActiveDescCreatedAtAsc(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer not found with email: " + email));
         return mapper.toResponse(customer);
     }

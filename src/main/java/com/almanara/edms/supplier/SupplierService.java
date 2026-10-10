@@ -151,11 +151,9 @@ public class SupplierService extends AbstractCrudService<Supplier, UUID, Supplie
             }
         } else {
             // Update: check if an ACTIVE supplier OTHER than this one has this email
-            repository.findByEmail(email)
-                    .filter(supplier -> supplier.isActive() && !supplier.getId().equals(excludeId))
-                    .ifPresent(existing -> {
-                        throw new DuplicateResourceException("Email already exists: " + email);
-                    });
+            if (repository.existsByEmailAndActiveTrueAndIdNot(email, excludeId)) {
+                throw new DuplicateResourceException("Email already exists: " + email);
+            }
         }
     }
 
@@ -270,7 +268,7 @@ public class SupplierService extends AbstractCrudService<Supplier, UUID, Supplie
      */
     @Cacheable(value = "suppliers", key = "#email", unless = "#result == null")
     public SupplierResponse findByEmail(String email) {
-        Supplier supplier = repository.findByEmail(email)
+        Supplier supplier = repository.findFirstByEmailOrderByActiveDescCreatedAtAsc(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier not found with email: " + email));
         return mapper.toResponse(supplier);
     }

@@ -29,6 +29,13 @@ public interface FreightForwarderRepository extends BaseRepository<FreightForwar
      */
     Optional<FreightForwarder> findByEmail(String email);
 
+    // Inactive (soft-deleted) rows may share an email with an active one: prefer the active row, never fail on two.
+    Optional<FreightForwarder> findFirstByEmailOrderByActiveDescCreatedAtAsc(String email);
+
+    boolean existsByEmailAndActiveTrueAndIdNot(String email, UUID id);
+
+    boolean existsByEmailAndActiveTrue(String email);
+
     /**
      * Checks whether a freight forwarder with the given company name exists.
      *

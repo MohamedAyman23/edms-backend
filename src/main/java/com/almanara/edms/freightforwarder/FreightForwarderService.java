@@ -96,13 +96,12 @@ public class FreightForwarderService extends AbstractCrudService<FreightForwarde
     private void validateEmailUniqueness(String email, UUID excludeId) {
         if (email == null || email.isBlank()) return;
 
-        repository.findByEmail(email)
-                .filter(forwarder -> forwarder.isActive())
-                .ifPresent(existing -> {
-                    if (excludeId == null || !existing.getId().equals(excludeId)) {
-                        throw new DuplicateResourceException("Email already exists: " + email);
-                    }
-                });
+        boolean taken = excludeId == null
+                ? repository.existsByEmailAndActiveTrue(email)
+                : repository.existsByEmailAndActiveTrueAndIdNot(email, excludeId);
+        if (taken) {
+            throw new DuplicateResourceException("Email already exists: " + email);
+        }
     }
 
     // ==================== CREATE ====================
@@ -177,7 +176,7 @@ public class FreightForwarderService extends AbstractCrudService<FreightForwarde
 
     @Transactional(readOnly = true)
     public FreightForwarderResponse findByEmail(String email) {
-        FreightForwarder entity = repository.findByEmail(email)
+        FreightForwarder entity = repository.findFirstByEmailOrderByActiveDescCreatedAtAsc(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Freight forwarder not found with email: " + email));
         return mapper.toResponse(entity);
     }

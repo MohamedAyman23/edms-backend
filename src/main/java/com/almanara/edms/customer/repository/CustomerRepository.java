@@ -18,6 +18,11 @@ public interface CustomerRepository extends BaseRepository<Customer, UUID> {
 
         Optional<Customer> findByEmail(String email);
 
+        // Inactive (soft-deleted) rows may share an email with an active one: prefer the active row, never fail on two.
+        Optional<Customer> findFirstByEmailOrderByActiveDescCreatedAtAsc(String email);
+
+        boolean existsByEmailAndActiveTrueAndIdNot(String email, UUID id);
+
         Optional<Customer> findByPhone(String phone);
 
         // --- Check existence across ALL records (active + inactive) for code ---
