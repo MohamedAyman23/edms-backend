@@ -140,7 +140,7 @@ public class AuditAspect {
 
     /**
      * Shared by update/delete/purge — all three need the entity's state
-     * as it existed immediately before the operation runs. Looks the
+     * (as a flat {@link EntityAuditSnapshot}) as it existed immediately before the operation runs. Looks the
      * entity up directly via the module's repository (not getOrThrow(),
      * which filters to active = true and would miss a row purge() is
      * about to permanently remove if it were already inactive — which is
@@ -164,7 +164,8 @@ public class AuditAspect {
             BaseRepository<BaseEntity, Serializable> repository =
                     (BaseRepository<BaseEntity, Serializable>) repoMethod.invoke(service);
             Optional<BaseEntity> oldOpt = repository.findById(id);
-            return oldOpt.orElse(null);
+            // A flat snapshot, never the entity: serializing its associations recurses (BR-041)
+            return EntityAuditSnapshot.of(oldOpt.orElse(null));
         } catch (ReflectiveOperationException | ClassCastException | SecurityException | IllegalStateException e) {
             log.debug("Could not fetch old entity for audit: {}", e.getMessage());
             return null;
