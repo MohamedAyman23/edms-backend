@@ -13,6 +13,7 @@ import com.almanara.edms.shipment.repository.GovernmentFileRepository;
 import com.almanara.edms.shipment.repository.ShipmentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -85,7 +86,15 @@ public class GovernmentFileService
                 "Use uploadFile(shipmentId, file, description) for creating government files.");
     }
 
+    @Override
     @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
+    public GovernmentFileResponse update(UUID id, GovernmentFileRequest request) {
+        return super.update(id, request);
+    }
+
+    @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public GovernmentFileResponse uploadFile(UUID shipmentId, MultipartFile file, String description)
             throws IOException {
         var shipment = shipmentRepository.findById(shipmentId)
@@ -142,6 +151,7 @@ public class GovernmentFileService
 
     @Override
     @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public void delete(UUID id) {
         GovernmentFile file = getOrThrow(id);
         fileStorageService.deleteFile(file.getStorageKey());
@@ -151,6 +161,7 @@ public class GovernmentFileService
 
     @Override
     @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public void purge(UUID id) {
         GovernmentFile file = repository.findDeletedById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Deleted government file not found: " + id));

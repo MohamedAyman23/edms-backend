@@ -13,6 +13,7 @@ import com.almanara.edms.shipment.repository.ContainerRepository;
 import com.almanara.edms.shipment.repository.ShipmentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -68,6 +69,7 @@ public class ContainerService extends AbstractCrudService<Container, UUID, Conta
     // ========== CREATE ==========
     @Override
     @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public ContainerResponse create(ContainerRequest request) {
         log.debug("Creating container...");
 
@@ -97,6 +99,7 @@ public class ContainerService extends AbstractCrudService<Container, UUID, Conta
     // ========== UPDATE ==========
     @Override
     @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public ContainerResponse update(UUID id, ContainerRequest request) {
         log.debug("Updating container: {}", id);
         Container existing = getOrThrow(id);
@@ -134,11 +137,20 @@ public class ContainerService extends AbstractCrudService<Container, UUID, Conta
     // ========== DELETE ==========
     @Override
     @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public void delete(UUID id) {
         log.debug("Soft-deleting container: {}", id);
         Container container = getOrThrow(id);
         super.delete(id);
         log.info("Container soft-deleted: {}", container.getContainerNumber());
+    }
+
+    // ========== PURGE (evicts the cached shipments that embed containers) ==========
+    @Override
+    @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
+    public void purge(UUID id) {
+        super.purge(id);
     }
 
     // ========== CUSTOM METHOD FOR SHIPMENT SERVICE ==========
