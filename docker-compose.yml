@@ -99,7 +99,6 @@ services:
       SPRING_FLYWAY_ENABLED: true
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration
       SPRING_FLYWAY_BASELINE_ON_MIGRATE: false   # Runs V1, V2 from scratch
-      SPRING_FLYWAY_VALIDATE_ON_MIGRATE: false   # Prevents errors in dev
       SPRING_JPA_HIBERNATE_DDL_AUTO: none        # Stops Hibernate from creating tables
       # ============================================================
 
