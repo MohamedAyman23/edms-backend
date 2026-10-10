@@ -78,6 +78,23 @@ class FlywayMigrationOrderPostgresTest {
     }
 
     @Test
+    void activePartnerEmailsAreUniqueThroughPartialUniqueIndexes() throws SQLException {
+        // BR-039 (V26 to V28): unique among ACTIVE rows with a non-blank e-mail (String.isBlank()), exact match
+        try (Connection c = connect()) {
+            for (String[] expected : new String[][] {
+                    {"customers", "uk_customers_email_active"},
+                    {"suppliers", "uk_suppliers_email_active"},
+                    {"freight_forwarders", "uk_freight_forwarders_email_active"}}) {
+                List<String> definition = strings(c, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'edms' "
+                        + "AND tablename = '" + expected[0] + "' AND indexname = '" + expected[1] + "'");
+                assertThat(definition).as(expected[1]).hasSize(1);
+                assertThat(definition.get(0)).contains("CREATE UNIQUE INDEX").contains("(email)")
+                        .contains("is_active = true").contains("email IS NOT NULL").contains("!~");
+            }
+        }
+    }
+
+    @Test
     void employeeSensitiveReadIsGrantedToAdministratorOnly() throws SQLException {
         assertGrantedToAdministratorOnly("EMPLOYEE_SENSITIVE_READ");
     }

@@ -25,6 +25,7 @@ import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.InvalidStateTransitionException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.exception.TooManyRequestsException;
+import com.almanara.edms.common.exception.UniqueIndexViolations;
 import com.almanara.edms.document.engine.exception.DocumentGenerationException;
 import com.almanara.edms.document.engine.exception.DocumentNotFoundException;
 import com.almanara.edms.document.engine.exception.PermanentFailureException;
@@ -196,6 +197,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiError> handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest req) {
         log.warn("Data integrity violation: {}", ex.getMostSpecificCause().getMessage());
+        // BR-039: a lost race, or a write path without a pre-check, on the partial unique e-mail indexes is a conflict
+        if (UniqueIndexViolations.violatesAnyOf(ex, UniqueIndexViolations.PARTNER_EMAIL_INDEXES)) {
+            return build(HttpStatus.CONFLICT, "Email already exists", req);
+        }
         return build(HttpStatus.BAD_REQUEST, "Data integrity constraint violated", req);
     }
 
