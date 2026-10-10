@@ -52,7 +52,7 @@ public class NumberingService {
                     ELSE GREATEST(current_sequence + 1, sequence_start)
                 END,
                 current_period = CAST(:period AS VARCHAR)
-            WHERE id = :id
+            WHERE id = :id AND is_active = TRUE
             RETURNING current_sequence
             """;
 
@@ -104,11 +104,22 @@ public class NumberingService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Numbering configuration not found for document type: " + documentTypeCode));
 
+        // A soft-deleted configuration never allocates, and nothing falls back to another one (BR-012).
+        if (!config.isActive()) {
+            throw deactivated(documentTypeCode);
+        }
+
         LocalDate issueDate = LocalDate.now(clock.withZone(ZoneId.of(numberingZone)));
-        long sequence = ((Number) entityManager.createNativeQuery(NEXT_SEQUENCE_SQL, Long.class)
-                .setParameter("period", config.periodOf(issueDate))
-                .setParameter("id", config.getId())
-                .getSingleResult()).longValue();
+        long sequence;
+        try {
+            sequence = ((Number) entityManager.createNativeQuery(NEXT_SEQUENCE_SQL, Long.class)
+                    .setParameter("period", config.periodOf(issueDate))
+                    .setParameter("id", config.getId())
+                    .getSingleResult()).longValue();
+        } catch (jakarta.persistence.NoResultException e) {
+            // deactivated between the read above and the atomic update
+            throw deactivated(documentTypeCode);
+        }
 
         String generatedNumber = config.formatNumber(sequence, issueDate);
 
@@ -122,6 +133,10 @@ public class NumberingService {
 
         log.info("Generated document number: {} for type: {}", generatedNumber, documentTypeCode);
         return generatedNumber;
+    }
+
+    private static ConflictException deactivated(String documentTypeCode) {
+        return new ConflictException("Numbering is deactivated for document type: " + documentTypeCode);
     }
 
     /**

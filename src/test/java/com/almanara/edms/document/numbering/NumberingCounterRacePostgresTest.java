@@ -124,7 +124,10 @@ class NumberingCounterRacePostgresTest {
         });
     }
 
-    /** deleteConfiguration (soft delete) while a document is numbered: the next number must not repeat. */
+    /**
+     * deleteConfiguration (soft delete) while a document is numbered: the number already issued stays issued, and a
+     * soft-deleted configuration then refuses further allocation (BR-012, 409), so nothing is ever reissued.
+     */
     @Test
     void aSoftDeleteRacingAnAllocationDoesNotReissueTheNumber() {
         runner().run(context -> {
@@ -132,11 +135,11 @@ class NumberingCounterRacePostgresTest {
             UUID configId = newConfiguration(prefix, 5);
 
             String issued = raceWithAllocation(context, configId, prefix, config -> config.setActive(false));
-            String next = numbering(context).generateNextNumber(prefix);
 
             assertThat(issued).isEqualTo(prefix + "000006");
-            assertThat(next).as("number issued after the racing save").isNotEqualTo(issued);
-            assertThat(counter(configId)).isEqualTo(7);
+            assertThatThrownBy(() -> numbering(context).generateNextNumber(prefix))
+                    .isInstanceOf(com.almanara.edms.common.exception.ConflictException.class);
+            assertThat(counter(configId)).as("counter is not advanced by the refused allocation").isEqualTo(6);
         });
     }
 
@@ -192,8 +195,8 @@ class NumberingCounterRacePostgresTest {
 
             assertThat(column(configId, "is_active", Boolean.class)).isFalse();
             assertThat(counter(configId)).isEqualTo(4);
-            // Whether a soft-deleted configuration may issue numbers is a separate decision (T035): reactivate the
-            // row directly, so this only checks that nothing was rewound.
+            // A soft-deleted configuration refuses allocation (BR-012): reactivate the row directly, so this only
+            // checks that nothing was rewound.
             try (Connection c = connection(); PreparedStatement ps = c.prepareStatement(
                     "UPDATE edms.numbering_configurations SET is_active = true WHERE id = ?")) {
                 ps.setObject(1, configId);
