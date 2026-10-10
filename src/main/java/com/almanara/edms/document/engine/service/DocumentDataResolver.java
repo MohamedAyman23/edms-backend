@@ -88,6 +88,29 @@ public class DocumentDataResolver {
                 return tables;
         }
 
+        /**
+         * A replacement snapshot may only hold registered tables (spec 009 FR-012), each with a rows list.
+         *
+         * @throws IllegalArgumentException for a missing snapshot, an unnamed or unknown table, or a table without rows
+         */
+        public void requireRegisteredTables(List<TableData> snapshot) {
+                if (snapshot == null) {
+                        throw new IllegalArgumentException("A snapshot is required.");
+                }
+                for (TableData table : snapshot) {
+                        if (table == null || table.tableName() == null || table.tableName().isBlank()) {
+                                throw new IllegalArgumentException("Every snapshot table needs a table name.");
+                        }
+                        if (!dataFetcherService.isTableRegistered(table.tableName())) {
+                                throw new IllegalArgumentException("Unknown data table: " + table.tableName());
+                        }
+                        if (table.rows() == null) {
+                                throw new IllegalArgumentException(
+                                                "Snapshot table " + table.tableName() + " needs a rows list.");
+                        }
+                }
+        }
+
         /** True if the document has anything to render from: a shipment or at least one selection. */
         public boolean hasSource(GeneratedDocument document) {
                 return document.getShipment() != null

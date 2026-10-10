@@ -150,4 +150,40 @@ class DocumentEngineSelectionValidationTest {
         assertThatCode(() -> engine.validateBeforeGeneration(docId, "PDF")).doesNotThrowAnyException();
         assertThatCode(() -> engine.validateBeforeGeneration(docId, "WORD")).doesNotThrowAnyException();
     }
+
+    // BR-004 / spec 009 FR-011: an unsynced document renders from its snapshot, so its (deleted) source rows do not matter
+    @Test
+    void anUnsyncedDocumentWithASnapshotIsValidWhoseSelectedRowsNoLongerExist() {
+        GeneratedDocument doc = documents.getEntityOrThrow(docId);
+        doc.setSynced(false);
+        doc.setDataSnapshot(List.of(new com.almanara.edms.document.engine.dto.TableData("employees",
+                List.of(java.util.Map.of("firstName", "Frozen")))));
+        org.mockito.Mockito.when(fetcher.countMissingRows(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(2);
+
+        org.assertj.core.api.Assertions.assertThatCode(() -> engine.validateBeforeGeneration(docId, "EXCEL"))
+                .doesNotThrowAnyException();
+
+        org.mockito.Mockito.verify(fetcher, org.mockito.Mockito.never()).countMissingRows(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void anUnsyncedDocumentWithoutASnapshotIsStillRejected() {
+        GeneratedDocument doc = documents.getEntityOrThrow(docId);
+        doc.setSynced(false);
+        doc.setDataSnapshot(null);
+
+        assertThatThrownBy(() -> engine.validateBeforeGeneration(docId, "EXCEL"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aSyncedDocumentStillNeedsItsSelectedRows() {
+        org.mockito.Mockito.when(fetcher.countMissingRows(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(1);
+
+        assertThatThrownBy(() -> engine.validateBeforeGeneration(docId, "EXCEL"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing or inactive");
+    }
 }

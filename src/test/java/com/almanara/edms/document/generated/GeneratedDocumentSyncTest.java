@@ -154,4 +154,83 @@ class GeneratedDocumentSyncTest {
         verify(repository, never()).save(any());
         assertThat(doc.isSynced()).isTrue();
     }
+
+    // ------------------------------------------------------------ BR-005: validation and audit
+
+    @Test
+    void anInvalidSnapshotIsRejectedBeforeAnythingIsSavedOrAudited() {
+        doc.setSynced(false);
+        doc.setDataSnapshot(live);
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("Unknown data table: nope"))
+                .when(documentDataResolver).requireRegisteredTables(any());
+
+        assertThatThrownBy(() -> service.updateSnapshot(id, List.of(new TableData("nope", List.of()))))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verify(repository, never()).save(any());
+        verify(auditLogService, never()).logAction(any(String.class), any(String.class), any(String.class), any(), any());
+        assertThat(doc.getDataSnapshot()).isEqualTo(live);
+    }
+
+    @Test
+    void aSnapshotUpdateAuditsBeforeAndAfterWithoutCopyingTheContents() {
+        doc.setSynced(false);
+        doc.setDataSnapshot(live);
+        List<TableData> edited = List.of(
+                new TableData("shipments", List.of(Map.of("vesselName", "EDITED VESSEL"), Map.of("vesselName", "B"))),
+                new TableData("containers", List.of(Map.of("sealNumber", "SEAL-123"))));
+        when(repository.save(doc)).thenReturn(doc);
+
+        service.updateSnapshot(id, edited);
+
+        org.mockito.ArgumentCaptor<Object> before = org.mockito.ArgumentCaptor.forClass(Object.class);
+        org.mockito.ArgumentCaptor<Object> after = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(auditLogService).logAction(org.mockito.ArgumentMatchers.eq("GeneratedDocument"),
+                org.mockito.ArgumentMatchers.eq(id.toString()), org.mockito.ArgumentMatchers.eq("SNAPSHOT_UPDATE"),
+                before.capture(), after.capture());
+        assertThat(before.getValue().toString()).contains("shipments=1").contains("sha256");
+        assertThat(after.getValue().toString()).contains("containers=1", "shipments=2").contains("sha256");
+        assertThat(before.getValue()).isNotEqualTo(after.getValue());
+        // no document contents in the log
+        assertThat(before.getValue().toString() + after.getValue()).doesNotContain("MSC AURORA", "EDITED VESSEL",
+                "SEAL-123");
+    }
+
+    @Test
+    void aFirstSnapshotHasNoBeforeValue() {
+        doc.setSynced(false);
+        doc.setDataSnapshot(null);
+        when(repository.save(doc)).thenReturn(doc);
+
+        service.updateSnapshot(id, live);
+
+        verify(auditLogService).logAction(org.mockito.ArgumentMatchers.eq("GeneratedDocument"),
+                org.mockito.ArgumentMatchers.eq(id.toString()), org.mockito.ArgumentMatchers.eq("SNAPSHOT_UPDATE"),
+                org.mockito.ArgumentMatchers.isNull(), any());
+    }
+
+    @Test
+    void runtimeValueUpdatesAreAuditedWithKeysAndDigestOnly() {
+        doc.setRuntimeValues(Map.of("bank", "OLD-IBAN-999"));
+        when(repository.save(doc)).thenReturn(doc);
+
+        service.updateRuntimeValues(id, Map.of("bank", "NEW-IBAN-123", "note", "x"));
+
+        org.mockito.ArgumentCaptor<Object> before = org.mockito.ArgumentCaptor.forClass(Object.class);
+        org.mockito.ArgumentCaptor<Object> after = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(auditLogService).logAction(org.mockito.ArgumentMatchers.eq("GeneratedDocument"),
+                org.mockito.ArgumentMatchers.eq(id.toString()), org.mockito.ArgumentMatchers.eq("RUNTIME_VALUES_UPDATE"),
+                before.capture(), after.capture());
+        assertThat(before.getValue().toString()).contains("keys=[bank]").contains("sha256");
+        assertThat(after.getValue().toString()).contains("keys=[bank, note]").contains("sha256");
+        assertThat(before.getValue().toString() + after.getValue()).doesNotContain("IBAN");
+    }
+
+    @Test
+    void missingRuntimeValuesAreRejectedWithoutSavingOrAuditing() {
+        assertThatThrownBy(() -> service.updateRuntimeValues(id, null)).isInstanceOf(IllegalArgumentException.class);
+
+        verify(repository, never()).save(any());
+        verify(auditLogService, never()).logAction(any(String.class), any(String.class), any(String.class), any(), any());
+    }
 }

@@ -658,9 +658,14 @@ public class GeneratedDocumentService
                     "Document is synced; unsync it before editing its data: " + doc.getDocumentNumber());
         }
 
+        documentDataResolver.requireRegisteredTables(snapshot);
+
+        // Audit what changed without copying document contents into the log: table row counts and a digest.
+        Object before = DocumentDataAuditSummary.ofSnapshot(doc.getDataSnapshot());
         doc.setDataSnapshot(snapshot);
         GeneratedDocument saved = repository.save(doc);
-        auditLogService.logAction("GeneratedDocument", id.toString(), "SNAPSHOT_UPDATE", null, null);
+        auditLogService.logAction("GeneratedDocument", id.toString(), "SNAPSHOT_UPDATE", before,
+                DocumentDataAuditSummary.ofSnapshot(snapshot));
         return mapper.toResponse(saved);
     }
 
@@ -669,8 +674,17 @@ public class GeneratedDocumentService
     public GeneratedDocumentResponse updateRuntimeValues(UUID id, java.util.Map<String, String> values) {
         GeneratedDocument doc = getOrThrow(id);
         requireEditable(doc, "edit the typed values of");
+        if (values == null) {
+            throw new IllegalArgumentException("Runtime values are required.");
+        }
+
+        // Audit the keys and a digest, not the typed values themselves.
+        Object before = DocumentDataAuditSummary.ofRuntimeValues(doc.getRuntimeValues());
         doc.setRuntimeValues(values);
-        return mapper.toResponse(repository.save(doc));
+        GeneratedDocument saved = repository.save(doc);
+        auditLogService.logAction("GeneratedDocument", id.toString(), "RUNTIME_VALUES_UPDATE", before,
+                DocumentDataAuditSummary.ofRuntimeValues(values));
+        return mapper.toResponse(saved);
     }
 
     /**

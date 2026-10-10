@@ -461,8 +461,12 @@ public class DocumentEngineService {
                                         ". Cannot generate. Link a shipment or add selections first.");
                 }
 
-                // Selected rows that no longer exist / are inactive are a permanent failure, never dropped.
-                for (var selection : documentSelectionRepository.findByGeneratedDocumentIdAndActiveTrue(documentId)) {
+                // Selected rows that no longer exist / are inactive are a permanent failure, never dropped. Only a
+                // synced document reads them: an unsynced one renders from its snapshot (spec 009 FR-011).
+                var liveSelections = doc.isSynced()
+                                ? documentSelectionRepository.findByGeneratedDocumentIdAndActiveTrue(documentId)
+                                : java.util.List.<com.almanara.edms.document.selection.entity.DocumentSelection>of();
+                for (var selection : liveSelections) {
                         Class<?> entityClass = dataFetcherService.resolveEntityClass(selection.getTableName());
                         if (entityClass == null) {
                                 continue; // reported when the data is loaded
