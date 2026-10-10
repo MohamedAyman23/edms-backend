@@ -23,8 +23,16 @@ public interface ShipmentRepository extends BaseRepository<Shipment, UUID> {
         boolean hasActiveContainers(@Param("shipmentId") UUID shipmentId);
 
         @Query("SELECT CASE WHEN COUNT(d) > 0 THEN true ELSE false END " +
-                        "FROM Shipment s JOIN s.documents d WHERE s.id = :shipmentId AND d.active = true")
+                        "FROM GeneratedDocument d WHERE d.shipment.id = :shipmentId AND d.active = true")
         boolean hasActiveDocuments(@Param("shipmentId") UUID shipmentId);
+
+        /**
+         * Locks the shipment row for the rest of the transaction. Every path that changes a document's link to this
+         * shipment takes it before reading the shipment's links, so concurrent link changes on one shipment queue up.
+         */
+        @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT s FROM Shipment s WHERE s.id = :id")
+        Optional<Shipment> findByIdForUpdate(@Param("id") UUID id);
 
         /**
          * Override the standard findById to load all associations in a single query.

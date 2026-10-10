@@ -171,6 +171,9 @@ public class GeneratedDocumentService
     }
 
     @Override
+    // The shipment's document list is derived from this link, so a link change must not leave it cached
+    @org.springframework.cache.annotation.CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true,
+            condition = "#request.shipmentId() != null")
     @Transactional
     public GeneratedDocumentResponse create(GeneratedDocumentRequest request) {
         log.debug("Creating new generated document");
@@ -211,8 +214,10 @@ public class GeneratedDocumentService
         doc.setDocumentNumber(documentNumber);
         doc.setDocumentType(documentType);
         doc.setTemplateVersion(templateVersion);   // critical
-        doc.setShipment(resolveShipment(request.shipmentId()));
         doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
+        if (request.shipmentId() != null) {
+            ShipmentDocumentLink.attach(doc, resolveShipment(request.shipmentId())); // a new draft is synced
+        }
 
         // File metadata is server-owned: never taken from the request.
         String extension = format.equals("PDF") ? ".pdf" : ".xlsx";
@@ -243,6 +248,9 @@ public class GeneratedDocumentService
     }
 
     @Override
+    // The shipment's document list is derived from this link, so a link change must not leave it cached
+    @org.springframework.cache.annotation.CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true,
+            condition = "#request.shipmentId() != null")
     @Transactional
     public GeneratedDocumentResponse update(UUID id, GeneratedDocumentRequest request) {
         log.debug("Updating generated document: {}", id);
@@ -259,14 +267,16 @@ public class GeneratedDocumentService
         }
 
         mapper.updateEntityFromRequest(request, existing);
-        // An omitted shipmentId leaves the link alone. Re-pointing is only meaningful
-        // while synced: an unsynced document renders from its frozen snapshot.
-        if (request.shipmentId() != null) {
+        // An omitted shipmentId leaves the link alone; the current shipment again is a no-op. Anything else is a
+        // link change: only while synced (an unsynced document renders from its frozen snapshot), and a document
+        // linked to a different shipment is a 409, never moved (FR-013).
+        UUID currentShipmentId = existing.getShipment() == null ? null : existing.getShipment().getId();
+        if (request.shipmentId() != null && !request.shipmentId().equals(currentShipmentId)) {
             if (!existing.isSynced()) {
                 throw new IllegalStateException(
                         "Document is unsynced and renders from its snapshot; its shipment can no longer change.");
             }
-            existing.setShipment(resolveShipment(request.shipmentId()));
+            ShipmentDocumentLink.attach(existing, resolveShipment(request.shipmentId()));
         }
         GeneratedDocument saved = repository.save(existing);
         log.info("Generated document updated: {}", saved.getDocumentNumber());
@@ -604,7 +614,8 @@ public class GeneratedDocumentService
         if (shipmentId == null) {
             return null;
         }
-        return shipmentRepository.findById(shipmentId)
+        // Locked: link changes on one shipment run one at a time (spec 009 FR-013 locking protocol)
+        return shipmentRepository.findByIdForUpdate(shipmentId)
                 .filter(Shipment::isActive)
                 .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + shipmentId));
     }

@@ -167,10 +167,11 @@ public class Shipment extends BaseEntity {
     private List<Container> containers = new ArrayList<>();
 
     /**
-     * Generated documents linked to this shipment (many‑to‑many).
+     * Generated documents linked to this shipment, derived from {@code generated_documents.shipment_id} (the
+     * authoritative link, spec 009 FR-013). Read-only here: links change only through the document's own
+     * {@code shipment} (see ShipmentDocumentLink). The legacy {@code shipment_documents} table is not mapped.
      */
-    @ManyToMany(fetch = FetchType.LAZY)
-    @JoinTable(name = "shipment_documents", joinColumns = @JoinColumn(name = "shipment_id"), inverseJoinColumns = @JoinColumn(name = "document_id"))
+    @OneToMany(mappedBy = "shipment", fetch = FetchType.LAZY)
     @BatchSize(size = 20)
     private Set<GeneratedDocument> documents = new HashSet<>();
 

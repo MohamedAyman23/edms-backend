@@ -68,7 +68,8 @@ public class GeneratedDocumentController
     @PreAuthorize("hasAuthority('DOCUMENT_CREATE')")
     public ResponseEntity<GeneratedDocumentResponse> create(@Valid @RequestBody GeneratedDocumentRequest request) {
         dataAccess.requireShipmentLinkAllowed(request.shipmentId());
-        return super.create(request);
+        return request.shipmentId() == null ? super.create(request)
+                : ShipmentDocumentLink.conflictOnConcurrentChange(() -> super.create(request));
     }
 
     @Override
@@ -80,7 +81,8 @@ public class GeneratedDocumentController
         if (request.shipmentId() != null && !request.shipmentId().equals(service.findById(id).shipmentId())) {
             dataAccess.requireShipmentLinkAllowed(request.shipmentId());
         }
-        return super.update(id, request);
+        return request.shipmentId() == null ? super.update(id, request)
+                : ShipmentDocumentLink.conflictOnConcurrentChange(() -> super.update(id, request));
     }
 
     @Override

@@ -13,6 +13,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import com.almanara.edms.document.generated.ShipmentDocumentLink;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -47,16 +49,20 @@ public class ShipmentController extends AbstractCrudController<UUID, ShipmentRes
 
     @Override
     @PostMapping
-    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE') and (#request.documentIds() == null or #request.documentIds().isEmpty()"
+            + " or (hasAuthority('DOCUMENT_UPDATE') and hasAuthority('SHIPMENT_READ')))")
     public ResponseEntity<ShipmentResponse> create(@Valid @RequestBody ShipmentRequest request) {
-        return super.create(request);
+        return request.documentIds() == null ? super.create(request)
+                : ShipmentDocumentLink.conflictOnConcurrentChange(() -> super.create(request));
     }
 
     @Override
     @PutMapping("/{id}")
-    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE') and (#request.documentIds() == null"
+            + " or (hasAuthority('DOCUMENT_UPDATE') and hasAuthority('SHIPMENT_READ')))")
     public ResponseEntity<ShipmentResponse> update(@PathVariable UUID id, @Valid @RequestBody ShipmentRequest request) {
-        return super.update(id, request);
+        return request.documentIds() == null ? super.update(id, request)
+                : ShipmentDocumentLink.conflictOnConcurrentChange(() -> super.update(id, request));
     }
 
     @Override
@@ -90,16 +96,22 @@ public class ShipmentController extends AbstractCrudController<UUID, ShipmentRes
     }
 
     @PostMapping("/{id}/documents/{documentId}")
-    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE') and hasAuthority('DOCUMENT_UPDATE') and hasAuthority('SHIPMENT_READ')")
     public ResponseEntity<Void> addDocument(@PathVariable UUID id, @PathVariable UUID documentId) {
-        service.addDocument(id, documentId);
+        ShipmentDocumentLink.conflictOnConcurrentChange(() -> {
+            service.addDocument(id, documentId);
+            return null;
+        });
         return ResponseEntity.ok().build();
     }
 
     @DeleteMapping("/{id}/documents/{documentId}")
-    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE') and hasAuthority('DOCUMENT_UPDATE') and hasAuthority('SHIPMENT_READ')")
     public ResponseEntity<Void> removeDocument(@PathVariable UUID id, @PathVariable UUID documentId) {
-        service.removeDocument(id, documentId);
+        ShipmentDocumentLink.conflictOnConcurrentChange(() -> {
+            service.removeDocument(id, documentId);
+            return null;
+        });
         return ResponseEntity.ok().build();
     }
 }

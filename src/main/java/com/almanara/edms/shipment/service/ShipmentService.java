@@ -31,6 +31,7 @@ import com.almanara.edms.containertype.entity.ContainerType;
 import com.almanara.edms.customer.entity.Customer;
 import com.almanara.edms.customer.repository.CustomerRepository;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
+import com.almanara.edms.document.generated.ShipmentDocumentLink;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.freightforwarder.FreightForwarderRepository;
 import com.almanara.edms.freightforwarder.entity.FreightForwarder;
@@ -301,14 +302,14 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
             }
         }
 
-        // Link documents
-        if (request.documentIds() != null && !request.documentIds().isEmpty()) {
-            Set<GeneratedDocument> documents = new HashSet<>(
-                    generatedDocumentRepository.findAllById(request.documentIds()));
-            shipment.setDocuments(documents);
-        }
-
         Shipment saved = repository.save(shipment);
+
+        // Link documents through their shipment_id; any invalid attach rejects the whole request
+        if (request.documentIds() != null) {
+            for (GeneratedDocument document : activeDocuments(request.documentIds())) {
+                ShipmentDocumentLink.attach(document, saved);
+            }
+        }
         log.info("Shipment created: {}", saved.getShipmentNumber());
         return mapper.toResponse(saved);
     }
@@ -321,7 +322,8 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     public ShipmentResponse update(UUID id, ShipmentRequest request) {
         log.debug("Updating shipment: {}", id);
 
-        Shipment shipment = getOrThrow(id);
+        // Replace-all reads and rewrites the links, so it holds the shipment row lock from the start
+        Shipment shipment = request.documentIds() != null ? lockOrThrow(id) : getOrThrow(id);
 
         String newNumber = request.shipmentNumber();
         if (newNumber != null && !newNumber.isBlank() && !newNumber.equals(shipment.getShipmentNumber())) {
@@ -382,11 +384,19 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
             }
         }
 
-        // Update documents
+        // Replace-all over the active linked documents: listed ones are attached, omitted ones detached, in this
+        // transaction. Inactive (soft-deleted) linked documents are not listed and stay linked.
         if (request.documentIds() != null) {
-            Set<GeneratedDocument> documents = new HashSet<>(
-                    generatedDocumentRepository.findAllById(request.documentIds()));
-            shipment.setDocuments(documents);
+            List<GeneratedDocument> wanted = activeDocuments(request.documentIds());
+            Set<UUID> wantedIds = wanted.stream().map(GeneratedDocument::getId).collect(Collectors.toSet());
+            for (GeneratedDocument linked : generatedDocumentRepository.findByShipmentIdAndActiveTrue(id)) {
+                if (!wantedIds.contains(linked.getId())) {
+                    ShipmentDocumentLink.detach(linked, id);
+                }
+            }
+            for (GeneratedDocument document : wanted) {
+                ShipmentDocumentLink.attach(document, shipment);
+            }
         }
 
         Shipment saved = repository.save(shipment);
@@ -439,13 +449,11 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     @Transactional
     @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public void addDocument(UUID shipmentId, UUID documentId) {
-        Shipment shipment = getOrThrow(shipmentId);
-        GeneratedDocument document = generatedDocumentRepository.findById(documentId)
-                .filter(f -> f.isActive())
-                .orElseThrow(() -> new ResourceNotFoundException("Active Document not found: " + documentId));
+        Shipment shipment = lockOrThrow(shipmentId);
+        GeneratedDocument document = activeDocument(documentId);
 
-        shipment.getDocuments().add(document);
-        repository.save(shipment);
+        ShipmentDocumentLink.attach(document, shipment);
+        generatedDocumentRepository.save(document);
 
         log.info("Document {} added to shipment {}", documentId, shipmentId);
     }
@@ -453,14 +461,31 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     @Transactional
     @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public void removeDocument(UUID shipmentId, UUID documentId) {
-        Shipment shipment = getOrThrow(shipmentId);
-        boolean removed = shipment.getDocuments().removeIf(doc -> doc.getId().equals(documentId));
-        if (!removed) {
-            throw new ResourceNotFoundException("Document not linked to this shipment: " + documentId);
-        }
-        repository.save(shipment);
+        lockOrThrow(shipmentId);
+        GeneratedDocument document = activeDocument(documentId);
+
+        ShipmentDocumentLink.detach(document, shipmentId);
+        generatedDocumentRepository.save(document);
 
         log.info("Document {} removed from shipment {}", documentId, shipmentId);
+    }
+
+    /** The shipment, with its row locked until the transaction ends (see {@link ShipmentRepository#findByIdForUpdate}). */
+    private Shipment lockOrThrow(UUID id) {
+        return repository.findByIdForUpdate(id)
+                .filter(Shipment::isActive)
+                .orElseThrow(() -> ResourceNotFoundException.of(entityName(), id));
+    }
+
+    private GeneratedDocument activeDocument(UUID documentId) {
+        return generatedDocumentRepository.findById(documentId)
+                .filter(GeneratedDocument::isActive)
+                .orElseThrow(() -> new ResourceNotFoundException("Active Document not found: " + documentId));
+    }
+
+    /** The distinct active documents for the ids (request order); an unknown or inactive id is a 404. */
+    private List<GeneratedDocument> activeDocuments(Collection<UUID> documentIds) {
+        return new LinkedHashSet<>(documentIds).stream().map(this::activeDocument).toList();
     }
 
     // ==================== OPTIMISED READ METHODS ====================

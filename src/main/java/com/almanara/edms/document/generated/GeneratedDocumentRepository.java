@@ -32,6 +32,9 @@ public interface GeneratedDocumentRepository extends BaseRepository<GeneratedDoc
         @EntityGraph(attributePaths = { "documentType", "templateVersion", "templateVersion.template" })
         Optional<GeneratedDocument> findByDocumentNumber(String documentNumber);
 
+        /** The active documents linked to a shipment (the derived side of {@code generated_documents.shipment_id}). */
+        List<GeneratedDocument> findByShipmentIdAndActiveTrue(UUID shipmentId);
+
         // ========== EXISTENCE CHECK ==========
 
         boolean existsByDocumentNumber(String documentNumber);
