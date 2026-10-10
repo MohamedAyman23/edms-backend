@@ -16,6 +16,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -43,7 +45,7 @@ class GeneratedDocumentSyncTest {
     void setUp() {
         doc = new GeneratedDocument();
         doc.setDocumentNumber("INV-1");
-        doc.setStatus(GeneratedDocument.DocumentStatus.COMPLETED);
+        doc.setStatus(GeneratedDocument.DocumentStatus.DRAFT);
         lenient().when(repository.findById(id)).thenReturn(Optional.of(doc));
     }
 
@@ -90,5 +92,66 @@ class GeneratedDocumentSyncTest {
         service.updateSnapshot(id, edited);
 
         assertThat(doc.getDataSnapshot()).isEqualTo(edited);
+    }
+
+    // ------------------------------------------------------------ BR-003: protected states
+
+    @ParameterizedTest
+    @EnumSource(value = GeneratedDocument.DocumentStatus.class, names = { "DRAFT", "FAILED" })
+    void draftAndFailedDocumentsAcceptSnapshotRuntimeValueAndUnsyncEdits(GeneratedDocument.DocumentStatus status) {
+        doc.setStatus(status);
+        when(repository.save(doc)).thenReturn(doc);
+        when(documentDataResolver.resolve(doc)).thenReturn(live);
+
+        service.unsync(id);
+        service.updateSnapshot(id, live);
+        service.updateRuntimeValues(id, Map.of("k", "v"));
+
+        assertThat(doc.getRuntimeValues()).isEqualTo(Map.of("k", "v"));
+        verify(repository, org.mockito.Mockito.times(3)).save(doc);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GeneratedDocument.DocumentStatus.class, names = { "DRAFT", "FAILED" },
+            mode = EnumSource.Mode.EXCLUDE)
+    void everyOtherStateRejectsSnapshotAndRuntimeValueEdits(GeneratedDocument.DocumentStatus status) {
+        doc.setStatus(status);
+        doc.setDataSnapshot(live);
+        doc.setRuntimeValues(Map.of("k", "old"));
+
+        doc.setSynced(false);
+        assertThatThrownBy(() -> service.updateSnapshot(id, List.of())).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.updateRuntimeValues(id, Map.of("k", "new")))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(repository, never()).save(any());
+        assertThat(doc.getDataSnapshot()).isEqualTo(live);
+        assertThat(doc.getRuntimeValues()).isEqualTo(Map.of("k", "old"));
+    }
+
+    /** Unsync edits nothing and the contract gives it no status rule: it keeps refusing only terminal states. */
+    @ParameterizedTest
+    @EnumSource(value = GeneratedDocument.DocumentStatus.class,
+            names = { "ISSUED", "ARCHIVED", "CANCELLED" }, mode = EnumSource.Mode.EXCLUDE)
+    void unsyncStillWorksOutsideTheTerminalStates(GeneratedDocument.DocumentStatus status) {
+        doc.setStatus(status);
+        when(repository.save(doc)).thenReturn(doc);
+        when(documentDataResolver.resolve(doc)).thenReturn(live);
+
+        service.unsync(id);
+
+        assertThat(doc.isSynced()).isFalse();
+        assertThat(doc.getDataSnapshot()).isEqualTo(live);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GeneratedDocument.DocumentStatus.class, names = { "ISSUED", "ARCHIVED", "CANCELLED" })
+    void unsyncIsRefusedInTheTerminalStates(GeneratedDocument.DocumentStatus status) {
+        doc.setStatus(status);
+
+        assertThatThrownBy(() -> service.unsync(id)).isInstanceOf(IllegalStateException.class);
+
+        verify(repository, never()).save(any());
+        assertThat(doc.isSynced()).isTrue();
     }
 }

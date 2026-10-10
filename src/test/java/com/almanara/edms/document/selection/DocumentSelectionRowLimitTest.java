@@ -37,7 +37,7 @@ class DocumentSelectionRowLimitTest {
     private final GeneratedDocumentRepository documents = mock(GeneratedDocumentRepository.class);
     private final DataFetcherService fetcher = spy(new DataFetcherService());
     private final DocumentSelectionService service = new DocumentSelectionService(repository, mapper, documents,
-            fetcher, new DocumentDataAccess(fetcher, repository));
+            fetcher, new DocumentDataAccess(fetcher, repository, org.mockito.Mockito.mock(com.almanara.edms.document.generated.GeneratedDocumentRepository.class), org.mockito.Mockito.mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class)));
     private final UUID docId = UUID.randomUUID();
     private final UUID row = UUID.randomUUID();
 

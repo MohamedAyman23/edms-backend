@@ -174,8 +174,7 @@ class GeneratedDocumentStorageProtectionTest {
                 typeId, "INV", "Invoice", UUID.randomUUID(), null, null, "COMPLETED", "a.pdf", key, 10L,
                 "application/pdf", "V1.0", true, null, true, null, null, null, null));
         lastDocs = docs;
-        return new GeneratedDocumentController(docs, storage, new DocumentDataAccess(new DataFetcherService(),
-                selections));
+        return new GeneratedDocumentController(docs, storage, new DocumentDataAccess(new DataFetcherService(), selections, org.mockito.Mockito.mock(com.almanara.edms.document.generated.GeneratedDocumentRepository.class), org.mockito.Mockito.mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class)));
     }
 
     // ------------------------------------------------------------ DE-01: the file's selected data

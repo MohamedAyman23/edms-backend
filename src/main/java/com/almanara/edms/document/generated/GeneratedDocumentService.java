@@ -616,7 +616,7 @@ public class GeneratedDocumentService
     @Transactional
     public GeneratedDocumentResponse unsync(UUID id) {
         GeneratedDocument doc = getOrThrow(id);
-        requireEditable(doc, "unsync");
+        requireUnsyncable(doc);
         if (!doc.isSynced()) {
             throw new IllegalStateException("Document is already unsynced: " + doc.getDocumentNumber());
         }
@@ -673,11 +673,30 @@ public class GeneratedDocumentService
         return mapper.toResponse(repository.save(doc));
     }
 
+    /**
+     * BR-003 / spec 009 FR-010: snapshot and typed-value edits only while the document is a draft or failed. Every
+     * other state (PROCESSING, COMPLETED, PENDING_APPROVAL, APPROVED, ISSUED, SENT, PAID, ...) is refused.
+     */
+    private static final Set<GeneratedDocument.DocumentStatus> DATA_EDITABLE_STATUSES = java.util.EnumSet.of(
+            GeneratedDocument.DocumentStatus.DRAFT,
+            GeneratedDocument.DocumentStatus.FAILED);
+
     private void requireEditable(GeneratedDocument doc, String action) {
-        if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
-                doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED ||
-                doc.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
+        if (!DATA_EDITABLE_STATUSES.contains(doc.getStatus())) {
             throw new IllegalStateException("Cannot " + action + " document with status: " + doc.getStatus());
+        }
+    }
+
+    /**
+     * Unsyncing freezes the data the document currently renders; it edits nothing. The contract (spec 009
+     * FR-009 and the unsync endpoint row) gives it no status rule of its own, so the rule it always had stays:
+     * refused only once the document is issued, archived or cancelled.
+     */
+    private void requireUnsyncable(GeneratedDocument doc) {
+        if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED
+                || doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED
+                || doc.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
+            throw new IllegalStateException("Cannot unsync document with status: " + doc.getStatus());
         }
     }
 }

@@ -2,6 +2,7 @@ package com.almanara.edms.document.engine.service;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -100,20 +101,41 @@ public class DocumentDataResolver {
                                                 "Shipment not found for document: " + shipmentId));
 
                 List<TableData> tables = new ArrayList<>();
-                add(tables, "shipments", List.of(shipment.getId()));
-                add(tables, "containers", shipment.getContainers().stream().map(Container::getId).toList());
-                add(tables, "customers", idOf(shipment.getCustomer()));
-                add(tables, "consignees", idOf(shipment.getConsignee()));
-                add(tables, "notify_parties", idOf(shipment.getNotifyParty()));
-                add(tables, "loading_ports", idOf(shipment.getPortOfLoading()));
-                add(tables, "discharge_ports", idOf(shipment.getPortOfDischarge()));
-                add(tables, "incoterms", idOf(shipment.getIncoterm()));
-                add(tables, "shipping_terms", idOf(shipment.getShippingTerm()));
-                add(tables, "shipping_lines", idOf(shipment.getShippingLine()));
-                add(tables, "freight_forwarders", idOf(shipment.getFreightForwarder()));
-                // The exporter (single-tenant): the active company profile.
-                companyRepository.findByActiveTrue().ifPresent(c -> add(tables, "companies", List.of(c.getId())));
+                shipmentSources(shipment).forEach((tableName, ids) -> add(tables, tableName, ids));
                 return tables;
+        }
+
+        /**
+         * The tables the document's shipment link adds to its data: names only, nothing is fetched. Empty without a
+         * shipment. Authorization input: reading the document's data reads these tables too.
+         */
+        public List<String> shipmentTableNames(GeneratedDocument document) {
+                if (document.getShipment() == null) {
+                        return List.of();
+                }
+                return shipmentSources(document.getShipment()).entrySet().stream()
+                                .filter(entry -> !entry.getValue().isEmpty())
+                                .map(Map.Entry::getKey)
+                                .toList();
+        }
+
+        /** Table name to the row ids the shipment contributes to it; the single list both reads above use. */
+        private Map<String, List<UUID>> shipmentSources(Shipment shipment) {
+                Map<String, List<UUID>> sources = new LinkedHashMap<>();
+                sources.put("shipments", List.of(shipment.getId()));
+                sources.put("containers", shipment.getContainers().stream().map(Container::getId).toList());
+                sources.put("customers", idOf(shipment.getCustomer()));
+                sources.put("consignees", idOf(shipment.getConsignee()));
+                sources.put("notify_parties", idOf(shipment.getNotifyParty()));
+                sources.put("loading_ports", idOf(shipment.getPortOfLoading()));
+                sources.put("discharge_ports", idOf(shipment.getPortOfDischarge()));
+                sources.put("incoterms", idOf(shipment.getIncoterm()));
+                sources.put("shipping_terms", idOf(shipment.getShippingTerm()));
+                sources.put("shipping_lines", idOf(shipment.getShippingLine()));
+                sources.put("freight_forwarders", idOf(shipment.getFreightForwarder()));
+                // The exporter (single-tenant): the active company profile.
+                companyRepository.findByActiveTrue().ifPresent(c -> sources.put("companies", List.of(c.getId())));
+                return sources;
         }
 
         private void add(List<TableData> tables, String tableName, List<UUID> ids) {

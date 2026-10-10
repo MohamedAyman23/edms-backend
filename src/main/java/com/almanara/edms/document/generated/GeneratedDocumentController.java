@@ -67,6 +67,7 @@ public class GeneratedDocumentController
     @PostMapping
     @PreAuthorize("hasAuthority('DOCUMENT_CREATE')")
     public ResponseEntity<GeneratedDocumentResponse> create(@Valid @RequestBody GeneratedDocumentRequest request) {
+        dataAccess.requireShipmentLinkAllowed(request.shipmentId());
         return super.create(request);
     }
 
@@ -75,6 +76,10 @@ public class GeneratedDocumentController
     @PreAuthorize("hasAuthority('DOCUMENT_UPDATE')")
     public ResponseEntity<GeneratedDocumentResponse> update(@PathVariable UUID id,
             @Valid @RequestBody GeneratedDocumentRequest request) {
+        // Re-sending the current link is not a change; assigning or changing it needs the shipment's read authority.
+        if (request.shipmentId() != null && !request.shipmentId().equals(service.findById(id).shipmentId())) {
+            dataAccess.requireShipmentLinkAllowed(request.shipmentId());
+        }
         return super.update(id, request);
     }
 
@@ -129,6 +134,7 @@ public class GeneratedDocumentController
         if (!confirm) {
             throw new IllegalArgumentException("Unsyncing cannot be undone; pass confirm=true to proceed.");
         }
+        dataAccess.requireDocumentDataReadable(id); // unsyncing copies the source data into a snapshot the caller can then read
         return ResponseEntity.ok(service.unsync(id));
     }
 
@@ -142,12 +148,14 @@ public class GeneratedDocumentController
     @GetMapping("/{id}/data")
     @PreAuthorize("hasAuthority('DOCUMENT_READ')")
     public ResponseEntity<List<TableData>> getData(@PathVariable UUID id) {
+        dataAccess.requireDocumentDataReadable(id);
         return ResponseEntity.ok(service.getData(id));
     }
 
     @GetMapping("/{id}/snapshot")
     @PreAuthorize("hasAuthority('DOCUMENT_READ')")
     public ResponseEntity<List<TableData>> getSnapshot(@PathVariable UUID id) {
+        dataAccess.requireDocumentDataReadable(id); // a snapshot is a copy of source data
         return ResponseEntity.ok(service.getSnapshot(id));
     }
 

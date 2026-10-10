@@ -57,7 +57,7 @@ class DocumentGenerationControllerRequeueTest {
     private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents,
             mock(DocumentSelectionService.class), outbox, events, mock(DocumentEngineService.class), signatures,
-            new DocumentDataAccess(new DataFetcherService(), selections));
+            new DocumentDataAccess(new DataFetcherService(), selections, org.mockito.Mockito.mock(com.almanara.edms.document.generated.GeneratedDocumentRepository.class), org.mockito.Mockito.mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class)));
 
     private final UUID docId = UUID.randomUUID();
     private final UUID signatureId = UUID.randomUUID();

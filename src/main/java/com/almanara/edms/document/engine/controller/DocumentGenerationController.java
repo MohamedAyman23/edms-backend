@@ -59,6 +59,9 @@ public class DocumentGenerationController {
                         throw ResourceNotFoundException.of("Signature", request.signatureId());
                 }
 
+                // A requested shipment link needs that shipment's read authority (BR-002)
+                documentDataAccess.requireShipmentLinkAllowed(request.shipmentId());
+
                 // 1. Create the document (DRAFT) – auto-numbers and pins the correct template
                 GeneratedDocumentRequest createReq = new GeneratedDocumentRequest(
                                 null, // documentNumber – auto

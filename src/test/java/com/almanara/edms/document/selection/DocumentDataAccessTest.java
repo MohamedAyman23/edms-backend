@@ -31,7 +31,7 @@ class DocumentDataAccessTest {
 
     private final DataFetcherService fetcher = new DataFetcherService();
     private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
-    private final DocumentDataAccess access = new DocumentDataAccess(fetcher, selections);
+    private final DocumentDataAccess access = new DocumentDataAccess(fetcher, selections, org.mockito.Mockito.mock(com.almanara.edms.document.generated.GeneratedDocumentRepository.class), org.mockito.Mockito.mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class));
     private final UUID docId = UUID.randomUUID();
 
     @AfterEach

@@ -37,7 +37,7 @@ class EmailSendControllerAuthorizationTest {
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
     private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
     private final EmailSendController controller = new EmailSendController(email, rabbit, documents,
-            new DocumentDataAccess(new DataFetcherService(), selections));
+            new DocumentDataAccess(new DataFetcherService(), selections, org.mockito.Mockito.mock(com.almanara.edms.document.generated.GeneratedDocumentRepository.class), org.mockito.Mockito.mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class)));
     private final UUID docId = UUID.randomUUID();
 
     @AfterEach

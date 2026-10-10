@@ -1,5 +1,6 @@
 package com.almanara.edms.document.selection;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -9,8 +10,11 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.almanara.edms.document.engine.service.DataFetcherService;
+import com.almanara.edms.document.engine.service.DocumentDataResolver;
+import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.selection.entity.DocumentSelection;
 
 import lombok.RequiredArgsConstructor;
@@ -30,6 +34,8 @@ public class DocumentDataAccess {
 
     private final DataFetcherService dataFetcherService;
     private final DocumentSelectionRepository selectionRepository;
+    private final GeneratedDocumentRepository documentRepository;
+    private final DocumentDataResolver dataResolver;
 
     /** @throws AccessDeniedException unless the caller holds the read authority of {@code tableName} */
     public void requireTableReadable(String tableName) {
@@ -71,17 +77,41 @@ public class DocumentDataAccess {
     }
 
     /**
-     * Requires reading every selection of a document, i.e. everything its generated content is derived from. A
-     * document without selections derives nothing from table data and needs nothing here.
+     * Requires reading everything a document's data is derived from: every selection, and every table its shipment
+     * link adds (BR-002). A document with neither derives nothing from table data and needs nothing here.
      *
-     * @throws AccessDeniedException when any selection cannot be read
+     * @throws AccessDeniedException when any selection or shipment-derived table cannot be read
      */
+    @Transactional(readOnly = true)
     public void requireDocumentDataReadable(UUID documentId) {
         for (DocumentSelection selection : selectionRepository.findByGeneratedDocumentId(documentId)) {
             if (!canRead(selection)) {
                 throw new AccessDeniedException("Not authorized to read the data of document " + documentId);
             }
         }
+        documentRepository.findById(documentId)
+                .ifPresent(document -> requireTablesReadable(dataResolver.shipmentTableNames(document)));
+    }
+
+    /**
+     * Linking a document to a shipment needs the shipment's read authority. {@code null} (no link requested) needs
+     * nothing.
+     *
+     * @throws AccessDeniedException unless the caller holds SHIPMENT_READ
+     */
+    public void requireShipmentLinkAllowed(UUID shipmentId) {
+        if (shipmentId != null) {
+            requireTableReadable("shipments");
+        }
+    }
+
+    /**
+     * Requires the read authority of every named table, e.g. the tables a document's shipment link adds to its data.
+     *
+     * @throws AccessDeniedException when one is missing or the table is not registered
+     */
+    public void requireTablesReadable(Collection<String> tableNames) {
+        tableNames.forEach(this::requireTableReadable);
     }
 
     /** The registered tables whose read authority the caller holds. */
