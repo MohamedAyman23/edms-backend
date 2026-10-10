@@ -1,5 +1,6 @@
 package com.almanara.edms.currency;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -117,10 +118,10 @@ public class CurrencyService extends AbstractCrudService<Currency, UUID, Currenc
         log.debug("Creating new currency: {}", request.code());
 
         if (request.code() == null || request.code().isBlank()) {
-            throw new IllegalArgumentException("Currency code is required");
+            throw new BadRequestException("Currency code is required");
         }
         if (request.name() == null || request.name().isBlank()) {
-            throw new IllegalArgumentException("Currency name is required");
+            throw new BadRequestException("Currency name is required");
         }
 
         validateCodeUniqueness(request.code(), null);

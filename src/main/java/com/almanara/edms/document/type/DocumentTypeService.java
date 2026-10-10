@@ -1,5 +1,6 @@
 package com.almanara.edms.document.type;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
@@ -144,7 +145,7 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
                 .filter(Template::isActive)
                 .orElseThrow(() -> new ResourceNotFoundException("Template not found: " + request.defaultTemplateId()));
         if (!template.getDocumentType().getId().equals(type.getId())) {
-            throw new IllegalArgumentException("The default template must be a template of this document type.");
+            throw new BadRequestException("The default template must be a template of this document type.");
         }
         type.setDefaultTemplate(template);
     }
@@ -156,7 +157,7 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
         try {
             return ResetPolicy.valueOf(value.trim().toUpperCase());
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid reset policy: " + value + ". Must be one of NEVER, YEARLY, MONTHLY.");
+            throw new BadRequestException("Invalid reset policy: " + value + ". Must be one of NEVER, YEARLY, MONTHLY.");
         }
     }
 

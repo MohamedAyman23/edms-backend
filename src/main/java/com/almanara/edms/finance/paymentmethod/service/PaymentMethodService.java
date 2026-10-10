@@ -6,6 +6,8 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
@@ -77,7 +79,7 @@ public class PaymentMethodService
             entity.setSortOrder(resolveNextSortOrder());
         }
         if (request.sortOrder() != null && request.sortOrder() < 0) {
-            throw new IllegalArgumentException("sortOrder cannot be negative: " + request.sortOrder());
+            throw new BadRequestException("sortOrder cannot be negative: " + request.sortOrder());
         }
 
         PaymentMethod saved = repository.save(entity);
@@ -132,7 +134,7 @@ public class PaymentMethodService
             }
             log.warn("Generated code {} already exists — retrying with next sequence value", generated);
         }
-        throw new IllegalStateException(
+        throw new ConflictException(
                 "Could not generate a unique payment method code after 10 attempts. "
                         + "Consider changing the code prefix or migrating colliding rows.");
     }

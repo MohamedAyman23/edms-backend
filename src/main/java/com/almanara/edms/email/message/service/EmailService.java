@@ -9,6 +9,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
@@ -92,7 +94,7 @@ public class EmailService {
                 .filter(GeneratedDocument::isActive)
                 .orElseThrow(() -> new ResourceNotFoundException("Document not found: " + documentId));
         if (document.getFileSize() == null) {
-            throw new IllegalStateException("Document has not been generated yet: " + documentId);
+            throw new ConflictException("Document has not been generated yet: " + documentId);
         }
         EmailAttachment attachment = new EmailAttachment();
         attachment.setSourceType(EmailAttachment.SourceType.DOCUMENT);
@@ -107,21 +109,21 @@ public class EmailService {
 
     private static void validate(QueueCommand command) {
         if (command.recipients() == null || command.recipients().isEmpty()) {
-            throw new IllegalArgumentException("At least one recipient is required");
+            throw new BadRequestException("At least one recipient is required");
         }
         for (Recipient recipient : command.recipients()) {
             if (recipient.type() == null || recipient.address() == null || recipient.address().isBlank()) {
-                throw new IllegalArgumentException("Every recipient needs a type and an address");
+                throw new BadRequestException("Every recipient needs a type and an address");
             }
         }
         if (command.subject() == null || command.subject().isBlank()) {
-            throw new IllegalArgumentException("Subject is required");
+            throw new BadRequestException("Subject is required");
         }
         if (command.subject().indexOf('\r') >= 0 || command.subject().indexOf('\n') >= 0) {
-            throw new IllegalArgumentException("Subject must be a single line");
+            throw new BadRequestException("Subject must be a single line");
         }
         if (command.bodyHtml() == null) {
-            throw new IllegalArgumentException("Body is required");
+            throw new BadRequestException("Body is required");
         }
     }
 }

@@ -11,6 +11,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.dto.EntityMapper;
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.entity.BaseEntity;
@@ -201,7 +202,7 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
         T entity = getOrThrow(id);
 
         if (isReferencedElsewhere(id)) {
-            throw new IllegalStateException(referencedElsewhereMessage(id));
+            throw new ConflictException(referencedElsewhereMessage(id));
         }
 
         entity.setActive(false);
@@ -219,19 +220,19 @@ public abstract class AbstractCrudService<T extends BaseEntity, ID extends Seria
                 .orElseThrow(() -> ResourceNotFoundException.of(entityName(), id));
 
         if (entity.isActive()) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     entityName() + " must be soft-deleted before it can be permanently purged: " + id);
         }
 
         if (isReferencedElsewhere(id)) {
-            throw new IllegalStateException(referencedElsewhereMessage(id));
+            throw new ConflictException(referencedElsewhereMessage(id));
         }
 
         try {
             repository().delete(entity);
             repository().flush();
         } catch (DataIntegrityViolationException e) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     entityName() + " cannot be purged — it is still referenced by other records: " + id, e);
         }
     }

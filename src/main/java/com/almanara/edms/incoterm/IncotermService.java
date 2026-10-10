@@ -1,5 +1,6 @@
 package com.almanara.edms.incoterm;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -113,10 +114,10 @@ public class IncotermService extends AbstractCrudService<Incoterm, UUID, Incoter
         log.debug("Creating new incoterm: {}", request.code());
 
         if (request.code() == null || request.code().isBlank()) {
-            throw new IllegalArgumentException("Code is required");
+            throw new BadRequestException("Code is required");
         }
         if (request.name() == null || request.name().isBlank()) {
-            throw new IllegalArgumentException("Name is required");
+            throw new BadRequestException("Name is required");
         }
 
         validateCodeUniqueness(request.code(), null);

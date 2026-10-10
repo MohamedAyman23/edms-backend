@@ -1,5 +1,7 @@
 package com.almanara.edms.security.service;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -116,13 +118,13 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
     public UserResponse create(UserRequest request) {
         log.debug("Creating new user: {}", request.username());
         if (request.username() == null || request.username().isBlank()) {
-            throw new IllegalArgumentException("Username is required");
+            throw new BadRequestException("Username is required");
         }
         if (request.email() == null || request.email().isBlank()) {
-            throw new IllegalArgumentException("Email is required");
+            throw new BadRequestException("Email is required");
         }
         if (request.password() == null || request.password().isBlank()) {
-            throw new IllegalArgumentException("Password is required");
+            throw new BadRequestException("Password is required");
         }
         if (repository.existsByUsername(request.username())) {
             throw new DuplicateResourceException("Username already exists: " + request.username());
@@ -202,7 +204,7 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         User user = getOrThrow(id);
         // Compared by stable id, not username (usernames can change).
         if (user.getId().equals(PermissionGrantGuard.currentUserId())) {
-            throw new IllegalStateException("You can't change the status of your own account.");
+            throw new ConflictException("You can't change the status of your own account.");
         }
         switch (status) {
             case ENABLED -> {

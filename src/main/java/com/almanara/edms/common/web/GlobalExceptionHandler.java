@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.almanara.edms.common.dto.ApiError;
+import com.almanara.edms.common.exception.BadRequestException;
+import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.InvalidStateTransitionException;
@@ -133,16 +135,36 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the maximum allowed size", req);
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ApiError> handleIllegalArgument(IllegalArgumentException ex, HttpServletRequest req) {
-        log.warn("Illegal argument: {}", ex.getMessage());
+    /** A message written for the client (BR-008). It is returned as is, so it must carry no internal detail. */
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ApiError> handleBadRequest(BadRequestException ex, HttpServletRequest req) {
+        log.warn("Bad request: {}", ex.getMessage());
         return build(HttpStatus.BAD_REQUEST, ex.getMessage(), req);
     }
 
+    /** A message written for the client (BR-008). It is returned as is, so it must carry no internal detail. */
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<ApiError> handleConflict(ConflictException ex, HttpServletRequest req) {
+        log.warn("Conflict: {}", ex.getMessage());
+        return build(HttpStatus.CONFLICT, ex.getMessage(), req);
+    }
+
+    /**
+     * A plain IllegalArgumentException comes from a library (for example Enum.valueOf) or from code not yet moved to
+     * {@link BadRequestException}; its message may name internals, so the client gets a generic one (BR-008). The
+     * full message is logged.
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiError> handleIllegalArgument(IllegalArgumentException ex, HttpServletRequest req) {
+        log.warn("Illegal argument: {}", ex.getMessage());
+        return build(HttpStatus.BAD_REQUEST, "Invalid request", req);
+    }
+
+    /** Same rule as {@link #handleIllegalArgument}: generic for the client, the full message is logged (BR-008). */
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<ApiError> handleIllegalState(IllegalStateException ex, HttpServletRequest req) {
         log.warn("Illegal state: {}", ex.getMessage());
-        return build(HttpStatus.CONFLICT, ex.getMessage(), req);
+        return build(HttpStatus.CONFLICT, "The request conflicts with the current state of the resource", req);
     }
 
     // ---------- NEW: Document Generation Specific ----------

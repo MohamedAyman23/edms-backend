@@ -9,6 +9,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -114,7 +116,7 @@ public class DocumentSelectionService
         for (DocumentSelectionRequest req : requests) {
             validateSelectionRequest(req);
             if (!req.generatedDocumentId().equals(documentId)) {
-                throw new IllegalArgumentException("All selections must belong to the same document");
+                throw new BadRequestException("All selections must belong to the same document");
             }
         }
         GeneratedDocument document = documentForSelectionChange(documentId);
@@ -155,7 +157,7 @@ public class DocumentSelectionService
         GeneratedDocument document = generatedDocumentRepository.findById(documentId)
                 .orElseThrow(() -> new ResourceNotFoundException("GeneratedDocument not found: " + documentId));
         if (!SELECTION_MUTABLE_STATUSES.contains(document.getStatus())) {
-            throw new IllegalStateException("Selections of a " + document.getStatus()
+            throw new ConflictException("Selections of a " + document.getStatus()
                     + " document cannot be changed: " + documentId);
         }
         if (document.getFileSize() != null) {
@@ -181,10 +183,10 @@ public class DocumentSelectionService
 
     private void validateSelectionRequest(DocumentSelectionRequest request) {
         if (request.rowIds().isEmpty()) {
-            throw new IllegalArgumentException("Row IDs cannot be empty");
+            throw new BadRequestException("Row IDs cannot be empty");
         }
         if (request.fieldNames().isEmpty()) {
-            throw new IllegalArgumentException("Field names cannot be empty");
+            throw new BadRequestException("Field names cannot be empty");
         }
         validateTableName(request.tableName());
         try {

@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
@@ -101,22 +103,22 @@ public class SignatureService
     @Transactional
     public SignatureResponse create(String label, boolean setAsDefault, MultipartFile file) {
         if (label == null || label.isBlank()) {
-            throw new IllegalArgumentException("Label is required.");
+            throw new BadRequestException("Label is required.");
         }
         if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("Signature image is required.");
+            throw new BadRequestException("Signature image is required.");
         }
         String mime = file.getContentType();
         if (mime == null
                 || !(mime.equalsIgnoreCase("image/png") || mime.equalsIgnoreCase("image/jpeg"))) {
-            throw new IllegalArgumentException("Signature must be a PNG or JPEG image.");
+            throw new BadRequestException("Signature must be a PNG or JPEG image.");
         }
         // The declared type is only a claim: the bytes must be a PNG/JPEG of that type and of a sane size.
         byte[] content;
         try {
             content = file.getBytes();
         } catch (java.io.IOException e) {
-            throw new IllegalArgumentException("Signature image could not be read.");
+            throw new BadRequestException("Signature image could not be read.");
         }
         SignatureImageValidator.validate(content, mime);
 
@@ -215,7 +217,7 @@ public class SignatureService
                 .orElseThrow(() -> ResourceNotFoundException.of("Signature", id));
 
         if (sig.isActive()) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Signature must be soft-deleted before it can be purged: " + id);
         }
 
@@ -225,7 +227,7 @@ public class SignatureService
             // Storage deletes are best-effort — an orphan blob is preferable
             // to blocking the DB cleanup if R2 is temporarily unreachable.
             log.warn("Failed to delete signature image from storage: {}", e.getMessage());
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Failed to delete signature image from storage: " + e.getMessage(), e);
         }
 
@@ -356,7 +358,7 @@ public class SignatureService
     private String currentUsername() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || auth.getName() == null || "anonymousUser".equals(auth.getName())) {
-            throw new IllegalStateException("No authenticated user in context.");
+            throw new ConflictException("No authenticated user in context.");
         }
         return auth.getName().toLowerCase(Locale.ROOT);
     }

@@ -1,5 +1,7 @@
 package com.almanara.edms.document.template.service;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -103,7 +105,7 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
         // A template's document type and format are fixed once it has any version (its files, mappings and
         // storage keys belong to that identity); only name changes are allowed from then on.
         if (identityChanged && versionRepository.existsByTemplateId(id)) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Cannot change the document type or format of a template that already has versions.");
         }
 
@@ -157,19 +159,19 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
         switch (request.sourceType()) {
             case DESIGNER -> {
                 if (request.definition() == null || request.definition().isBlank()) {
-                    throw new IllegalArgumentException("Definition is required for sourceType = DESIGNER");
+                    throw new BadRequestException("Definition is required for sourceType = DESIGNER");
                 }
                 version.setDefinition(request.definition());
                 version.setStorageKey(null);
             }
             case UPLOADED_EXCEL -> {
                 if (request.storageKey() == null || request.storageKey().isBlank()) {
-                    throw new IllegalArgumentException("Storage key is required for sourceType = UPLOADED_EXCEL");
+                    throw new BadRequestException("Storage key is required for sourceType = UPLOADED_EXCEL");
                 }
                 version.setStorageKey(request.storageKey());
                 version.setDefinition(null);
             }
-            default -> throw new IllegalArgumentException("Invalid sourceType");
+            default -> throw new BadRequestException("Invalid sourceType");
         }
 
         TemplateVersion savedVersion = versionRepository.save(version);

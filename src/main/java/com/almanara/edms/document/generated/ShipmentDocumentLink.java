@@ -5,6 +5,7 @@ import java.util.function.Supplier;
 
 import org.springframework.dao.OptimisticLockingFailureException;
 
+import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.shipment.entity.Shipment;
@@ -31,7 +32,7 @@ public final class ShipmentDocumentLink {
             if (current.getId().equals(shipment.getId())) {
                 return;
             }
-            throw new IllegalStateException("Document " + document.getDocumentNumber()
+            throw new ConflictException("Document " + document.getDocumentNumber()
                     + " is already linked to a different shipment; detach it first.");
         }
         requireLinkChangeAllowed(document);
@@ -61,7 +62,7 @@ public final class ShipmentDocumentLink {
         try {
             return call.get();
         } catch (OptimisticLockingFailureException e) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "The document or shipment was changed by someone else at the same time; reload and try again.", e);
         }
     }
@@ -69,11 +70,11 @@ public final class ShipmentDocumentLink {
     private static void requireLinkChangeAllowed(GeneratedDocument document) {
         if (document.getStatus() == GeneratedDocument.DocumentStatus.FAILED) {
             // not moved automatically: it goes back to DRAFT through the normal status workflow first
-            throw new IllegalStateException("Document " + document.getDocumentNumber()
+            throw new ConflictException("Document " + document.getDocumentNumber()
                     + " has failed; return it to DRAFT before changing its shipment link.");
         }
         if (document.getStatus() != GeneratedDocument.DocumentStatus.DRAFT || !document.isSynced()) {
-            throw new IllegalStateException("The shipment link of document " + document.getDocumentNumber()
+            throw new ConflictException("The shipment link of document " + document.getDocumentNumber()
                     + " can only change while it is a synced DRAFT (status: " + document.getStatus()
                     + ", synced: " + document.isSynced() + ").");
         }

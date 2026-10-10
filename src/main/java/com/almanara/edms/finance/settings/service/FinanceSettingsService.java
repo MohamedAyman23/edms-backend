@@ -7,6 +7,8 @@ import java.util.Locale;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.finance.settings.dto.FinanceSettingsRequest;
 import com.almanara.edms.finance.settings.dto.FinanceSettingsResponse;
@@ -97,7 +99,7 @@ public class FinanceSettingsService {
 
         private FinanceSettings loadOrThrow() {
                 return repository.findFirstByActiveTrue()
-                                .orElseThrow(() -> new IllegalStateException(
+                                .orElseThrow(() -> new ConflictException(
                                                 "Finance settings row is missing - expected the V10 migration to seed it. "
                                                                 + "Restore from backup or re-run the seed."));
         }
@@ -105,7 +107,7 @@ public class FinanceSettingsService {
         private void requireNoMoneyRecords(String oldBase, String newBase) {
                 for (MoneyRecordProbe probe : moneyRecordProbes) {
                         if (probe.hasMoneyRecords()) {
-                                throw new IllegalStateException(
+                                throw new ConflictException(
                                                 "Base currency cannot be changed from " + oldBase + " to " + newBase
                                                                 + ": " + probe.source() + " already hold money records. "
                                                                 + "Stored amounts are not converted, so the change would "
@@ -118,7 +120,7 @@ public class FinanceSettingsService {
                 try {
                         return Currency.getInstance(code.trim().toUpperCase(Locale.ROOT)).getCurrencyCode();
                 } catch (IllegalArgumentException e) {
-                        throw new IllegalArgumentException("Invalid ISO 4217 currency code: " + code);
+                        throw new BadRequestException("Invalid ISO 4217 currency code: " + code);
                 }
         }
 

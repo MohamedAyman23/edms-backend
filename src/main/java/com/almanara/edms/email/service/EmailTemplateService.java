@@ -1,5 +1,6 @@
 package com.almanara.edms.email.service;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
@@ -90,13 +91,13 @@ public class EmailTemplateService
         log.debug("Creating email template: {}", request.name());
 
         if (request.name() == null || request.name().isBlank()) {
-            throw new IllegalArgumentException("Template name is required");
+            throw new BadRequestException("Template name is required");
         }
         if (request.subject() == null || request.subject().isBlank()) {
-            throw new IllegalArgumentException("Subject is required");
+            throw new BadRequestException("Subject is required");
         }
         if (request.body() == null || request.body().isBlank()) {
-            throw new IllegalArgumentException("Body is required");
+            throw new BadRequestException("Body is required");
         }
 
         validateNameUniqueness(request.name(), null);

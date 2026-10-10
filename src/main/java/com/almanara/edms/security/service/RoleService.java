@@ -1,5 +1,7 @@
 package com.almanara.edms.security.service;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
@@ -100,7 +102,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
 
     private static void requireNotProtected(Role role) {
         if (PROTECTED_ROLE.equals(role.getName())) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "The " + PROTECTED_ROLE + " role is protected and can't be modified or deleted.");
         }
     }
@@ -150,7 +152,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
                 .collect(Collectors.toSet());
 
         if (!offenders.isEmpty()) {
-            throw new IllegalArgumentException(
+            throw new BadRequestException(
                     "Role cannot be hr_assignable while carrying system-level "
                             + "permissions: " + offenders);
         }
@@ -188,7 +190,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     public RoleResponse create(RoleRequest request) {
         log.debug("Creating new role: {}", request.name());
         if (request.name() == null || request.name().isBlank()) {
-            throw new IllegalArgumentException("Role name is required");
+            throw new BadRequestException("Role name is required");
         }
         validateRoleNameUniqueness(request.name(), null);
 

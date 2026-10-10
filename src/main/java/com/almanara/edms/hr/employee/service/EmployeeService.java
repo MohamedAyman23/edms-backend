@@ -21,7 +21,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -249,7 +251,7 @@ public class EmployeeService
         if (entity.getSalaryCurrency() == null)
             entity.setSalaryCurrency("EGP");
         if (request.status() != null && !request.status().isBlank()) {
-            entity.setStatus(Employee.EmployeeStatus.valueOf(request.status().toUpperCase()));
+            entity.setStatus(parseStatus(request.status()));
         }
 
         if (Boolean.TRUE.equals(request.createLogin())) {
@@ -298,7 +300,7 @@ public class EmployeeService
         }
 
         if (request.status() != null && !request.status().isBlank()) {
-            existing.setStatus(Employee.EmployeeStatus.valueOf(request.status().toUpperCase()));
+            existing.setStatus(parseStatus(request.status()));
         }
 
         if (existing.getStatus() == Employee.EmployeeStatus.TERMINATED
@@ -325,7 +327,7 @@ public class EmployeeService
         Employee employee = getOrThrow(id);
 
         if (employee.getStatus() == Employee.EmployeeStatus.TERMINATED) {
-            throw new IllegalStateException("Employee is already terminated: "
+            throw new ConflictException("Employee is already terminated: "
                     + employee.getEmployeeCode());
         }
 
@@ -388,7 +390,7 @@ public class EmployeeService
             log.warn("Generated code {} already exists — retrying with next sequence value",
                     generated);
         }
-        throw new IllegalStateException(
+        throw new ConflictException(
                 "Could not generate a unique employee code after 10 attempts. "
                         + "Consider changing the code prefix or migrating colliding rows.");
     }
@@ -400,7 +402,7 @@ public class EmployeeService
         assertCanAssignRoles(request.roleIds());
 
         if (request.loginUsername() == null || request.loginUsername().isBlank()) {
-            throw new IllegalArgumentException(
+            throw new BadRequestException(
                     "loginUsername is required when createLogin=true");
         }
         if (userRepository.existsByUsername(request.loginUsername())) {
@@ -413,7 +415,7 @@ public class EmployeeService
         // address is the one an admin actually vetted.
         String email = request.email();
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException(
+            throw new BadRequestException(
                     "Employee email is required when createLogin=true");
         }
         if (userRepository.existsByEmail(email)) {
@@ -521,6 +523,15 @@ public class EmployeeService
 
             // (4) Can't grant what you don't have.
             PermissionGrantGuard.assertCallerHolds(rolePerms, "Cannot grant role '" + role.getName() + "'");
+        }
+    }
+
+    /** Unknown status values are a client error; the enum constant lookup message names internal classes. */
+    private static Employee.EmployeeStatus parseStatus(String value) {
+        try {
+            return Employee.EmployeeStatus.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Invalid employee status");
         }
     }
 }

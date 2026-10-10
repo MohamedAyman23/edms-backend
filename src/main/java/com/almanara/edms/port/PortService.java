@@ -1,5 +1,6 @@
 package com.almanara.edms.port;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
@@ -94,7 +95,7 @@ public class PortService extends AbstractCrudService<Port, UUID, PortResponse, P
      */
     private void validatePortType(String portType) {
         if (portType == null || portType.isBlank()) {
-            throw new IllegalArgumentException("Port type is required (SEA, AIR, or LAND)");
+            throw new BadRequestException("Port type is required (SEA, AIR, or LAND)");
         }
         if (!VALID_PORT_TYPES.contains(portType.toUpperCase())) {
             throw new InvalidFilterException("Invalid port type: " + portType + ". Allowed: SEA, AIR, LAND");
@@ -109,10 +110,10 @@ public class PortService extends AbstractCrudService<Port, UUID, PortResponse, P
         log.debug("Creating new port: {}", request.name());
 
         if (request.name() == null || request.name().isBlank()) {
-            throw new IllegalArgumentException("Port name is required");
+            throw new BadRequestException("Port name is required");
         }
         if (request.unlocode() == null || request.unlocode().isBlank()) {
-            throw new IllegalArgumentException("UN/LOCODE is required");
+            throw new BadRequestException("UN/LOCODE is required");
         }
         validatePortType(request.portType());
 

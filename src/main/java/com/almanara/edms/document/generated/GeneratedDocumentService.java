@@ -9,6 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidStateTransitionException;
@@ -160,7 +162,7 @@ public class GeneratedDocumentService
                     "Status " + target + " is set by the system and cannot be requested.");
             case PENDING_APPROVAL, APPROVED, ISSUED -> {
                 if (doc.getFileSize() == null) {
-                    throw new IllegalStateException("Document has not been generated yet: " + doc.getId());
+                    throw new ConflictException("Document has not been generated yet: " + doc.getId());
                 }
             }
             default -> {
@@ -193,7 +195,7 @@ public class GeneratedDocumentService
         TemplateVersion templateVersion = defaultTemplateVersion(documentType, format)
                 .or(() -> templateVersionRepository
                         .findLatestPublishedVersionByDocumentTypeAndFormat(documentType.getId(), format))
-                .orElseThrow(() -> new IllegalStateException(
+                .orElseThrow(() -> new ConflictException(
                         "No published template found for format: " + format + ". Please publish a template first."));
 
         UUID templateVersionId = templateVersion.getId();
@@ -237,7 +239,7 @@ public class GeneratedDocumentService
         log.info("After flush – document ID: {}, template_version_id: {}", saved.getId(), persistedTemplateVersionId);
 
         if (persistedTemplateVersionId == null) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Failed to persist template_version_id. Check entity mapping. Document ID: " + saved.getId());
         }
 
@@ -259,11 +261,11 @@ public class GeneratedDocumentService
 
         // Only DRAFT documents are editable; anything else is already generated, in flight, or in the workflow.
         if (existing.getStatus() != GeneratedDocument.DocumentStatus.DRAFT) {
-            throw new IllegalStateException("Cannot update document with status: " + existing.getStatus());
+            throw new ConflictException("Cannot update document with status: " + existing.getStatus());
         }
 
         if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
-            throw new IllegalArgumentException("Document type cannot be changed after creation.");
+            throw new BadRequestException("Document type cannot be changed after creation.");
         }
 
         mapper.updateEntityFromRequest(request, existing);
@@ -273,7 +275,7 @@ public class GeneratedDocumentService
         UUID currentShipmentId = existing.getShipment() == null ? null : existing.getShipment().getId();
         if (request.shipmentId() != null && !request.shipmentId().equals(currentShipmentId)) {
             if (!existing.isSynced()) {
-                throw new IllegalStateException(
+                throw new ConflictException(
                         "Document is unsynced and renders from its snapshot; its shipment can no longer change.");
             }
             ShipmentDocumentLink.attach(existing, resolveShipment(request.shipmentId()));
@@ -292,7 +294,7 @@ public class GeneratedDocumentService
 
         if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED ||
                 doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED) {
-            throw new IllegalStateException("Cannot delete document with status: " + doc.getStatus() +
+            throw new ConflictException("Cannot delete document with status: " + doc.getStatus() +
                     ". Issued or Archived documents cannot be deleted.");
         }
 
@@ -310,7 +312,7 @@ public class GeneratedDocumentService
         try {
             targetStatus = GeneratedDocument.DocumentStatus.valueOf(newStatus.toUpperCase());
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid status: " + newStatus);
+            throw new BadRequestException("Invalid status: " + newStatus);
         }
 
         validateClientTransition(doc, targetStatus);
@@ -361,7 +363,7 @@ public class GeneratedDocumentService
     private static RegenerationFormat validateRegenerationFile(byte[] content, String clientFileName,
             String claimedMimeType) {
         if (content == null || content.length == 0) {
-            throw new IllegalArgumentException("File content cannot be empty");
+            throw new BadRequestException("File content cannot be empty");
         }
         String extension = "";
         if (clientFileName != null) {
@@ -377,13 +379,13 @@ public class GeneratedDocumentService
             }
         }
         if (format == null) {
-            throw new IllegalArgumentException("Unsupported file type. Allowed: PDF, XLSX, XLSM, XLS, DOCX.");
+            throw new BadRequestException("Unsupported file type. Allowed: PDF, XLSX, XLSM, XLS, DOCX.");
         }
         if (claimedMimeType == null || !format.mimeType.equalsIgnoreCase(claimedMimeType.trim())) {
-            throw new IllegalArgumentException("The file extension does not match its content type.");
+            throw new BadRequestException("The file extension does not match its content type.");
         }
         if (!startsWith(content, format.magic)) {
-            throw new IllegalArgumentException("The file content does not match its type.");
+            throw new BadRequestException("The file content does not match its type.");
         }
         return format;
     }
@@ -416,7 +418,7 @@ public class GeneratedDocumentService
 
         // Only DRAFT / COMPLETED / FAILED documents can have their file replaced; checked before any upload.
         if (!REGENERATABLE_STATUSES.contains(doc.getStatus())) {
-            throw new IllegalStateException("Cannot regenerate document with status: " + doc.getStatus());
+            throw new ConflictException("Cannot regenerate document with status: " + doc.getStatus());
         }
 
         // Validate the upload locally (extension, claimed content type and real content) before any storage call.
@@ -510,10 +512,10 @@ public class GeneratedDocumentService
         GeneratedDocument doc = getOrThrow(id);
         GeneratedDocument.DocumentStatus old = doc.getStatus();
         if (old != GeneratedDocument.DocumentStatus.DRAFT && old != GeneratedDocument.DocumentStatus.FAILED) {
-            throw new IllegalStateException("Cannot requeue document with status: " + old);
+            throw new ConflictException("Cannot requeue document with status: " + old);
         }
         if (doc.getTemplateVersion() == null) {
-            throw new IllegalStateException("No template version associated with document " + id);
+            throw new ConflictException("No template version associated with document " + id);
         }
 
         // FAILED goes back to DRAFT and then into generation, both steps allowed by the normal transition table.
@@ -535,7 +537,7 @@ public class GeneratedDocumentService
         try {
             saved = repository.saveAndFlush(doc);
         } catch (org.springframework.dao.OptimisticLockingFailureException e) {
-            throw new IllegalStateException("Document is already being requeued: " + id);
+            throw new ConflictException("Document is already being requeued: " + id);
         }
 
         auditLogService.logAction("GeneratedDocument", id.toString(), "REQUEUE", old.name(),
@@ -629,7 +631,7 @@ public class GeneratedDocumentService
         GeneratedDocument doc = getOrThrow(id);
         requireUnsyncable(doc);
         if (!doc.isSynced()) {
-            throw new IllegalStateException("Document is already unsynced: " + doc.getDocumentNumber());
+            throw new ConflictException("Document is already unsynced: " + doc.getDocumentNumber());
         }
 
         doc.setDataSnapshot(documentDataResolver.resolve(doc));
@@ -654,7 +656,7 @@ public class GeneratedDocumentService
     public List<TableData> getSnapshot(UUID id) {
         GeneratedDocument doc = getOrThrow(id);
         if (doc.isSynced()) {
-            throw new IllegalStateException("Document is synced and has no snapshot: " + doc.getDocumentNumber());
+            throw new ConflictException("Document is synced and has no snapshot: " + doc.getDocumentNumber());
         }
         return doc.getDataSnapshot();
     }
@@ -665,7 +667,7 @@ public class GeneratedDocumentService
         GeneratedDocument doc = getOrThrow(id);
         requireEditable(doc, "edit the snapshot of");
         if (doc.isSynced()) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Document is synced; unsync it before editing its data: " + doc.getDocumentNumber());
         }
 
@@ -686,7 +688,7 @@ public class GeneratedDocumentService
         GeneratedDocument doc = getOrThrow(id);
         requireEditable(doc, "edit the typed values of");
         if (values == null) {
-            throw new IllegalArgumentException("Runtime values are required.");
+            throw new BadRequestException("Runtime values are required.");
         }
 
         // Audit the keys and a digest, not the typed values themselves.
@@ -708,7 +710,7 @@ public class GeneratedDocumentService
 
     private void requireEditable(GeneratedDocument doc, String action) {
         if (!DATA_EDITABLE_STATUSES.contains(doc.getStatus())) {
-            throw new IllegalStateException("Cannot " + action + " document with status: " + doc.getStatus());
+            throw new ConflictException("Cannot " + action + " document with status: " + doc.getStatus());
         }
     }
 
@@ -721,7 +723,7 @@ public class GeneratedDocumentService
         if (doc.getStatus() == GeneratedDocument.DocumentStatus.ISSUED
                 || doc.getStatus() == GeneratedDocument.DocumentStatus.ARCHIVED
                 || doc.getStatus() == GeneratedDocument.DocumentStatus.CANCELLED) {
-            throw new IllegalStateException("Cannot unsync document with status: " + doc.getStatus());
+            throw new ConflictException("Cannot unsync document with status: " + doc.getStatus());
         }
     }
 }

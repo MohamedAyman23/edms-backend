@@ -18,6 +18,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.DuplicateResourceException;
@@ -144,18 +146,18 @@ public class NumberingService {
             }
             if (config != null) {
                 // A soft-deleted configuration is never edited or reactivated from here.
-                throw new IllegalStateException("The numbering configuration of this document type is deactivated; "
+                throw new ConflictException("The numbering configuration of this document type is deactivated; "
                         + "manage it through /api/v1/numbering/configurations");
             }
             if (isBlank(prefix)) {
-                throw new IllegalArgumentException(
+                throw new BadRequestException(
                         "numberingPrefix is required to create the numbering configuration of this document type");
             }
             config = new NumberingConfiguration();
             config.setDocumentType(type);
             config.setCurrentSequence(0L);
         } else if (prefix != null && prefix.isBlank()) {
-            throw new IllegalArgumentException(
+            throw new BadRequestException(
                     "numberingPrefix cannot be blank; remove numbering through /api/v1/numbering/configurations");
         }
         NumberingConfiguration before = schemeOf(config);
@@ -239,7 +241,7 @@ public class NumberingService {
     /** FR-005: once numbers are issued, prefix, suffix, padding, start and reset policy are fixed (409). */
     private static void requireIssuedSeriesUnchanged(NumberingConfiguration before, NumberingConfiguration after) {
         if (before.getCurrentSequence() != null && before.getCurrentSequence() > 0 && schemeChanged(before, after)) {
-            throw new IllegalStateException("Cannot change an issued numbering series; use a new document type and prefix");
+            throw new ConflictException("Cannot change an issued numbering series; use a new document type and prefix");
         }
     }
 
@@ -249,7 +251,7 @@ public class NumberingService {
                 + (config.getSuffix() == null ? 0 : config.getSuffix().length())
                 + 6 + (config.getPadding() == null ? 0 : config.getPadding());
         if (length > 50) {
-            throw new IllegalArgumentException("Numbering scheme is too long: document numbers are limited to 50 characters");
+            throw new BadRequestException("Numbering scheme is too long: document numbers are limited to 50 characters");
         }
     }
 
@@ -351,7 +353,7 @@ public class NumberingService {
         if (!request.documentTypeId().equals(existing.getDocumentType().getId())) {
             // An issued series stays with its document type, or the old type could restart and repeat its numbers.
             if (configurationRepository.hasIssuedNumbers(id)) {
-                throw new IllegalStateException(
+                throw new ConflictException(
                         "Cannot move a numbering configuration that has issued numbers to another document type");
             }
             validateDocumentTypeUniqueness(request.documentTypeId(), id);
@@ -404,7 +406,7 @@ public class NumberingService {
                 .orElseThrow(() -> new ResourceNotFoundException("Numbering configuration not found: " + id));
         // Purging an issued series would lose its counter; a new configuration would then repeat its numbers.
         if (configurationRepository.hasIssuedNumbers(id)) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Cannot purge a numbering configuration that has issued numbers; deactivate it instead");
         }
         configurationRepository.delete(config);

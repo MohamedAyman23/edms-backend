@@ -1,5 +1,6 @@
 package com.almanara.edms.unitofmeasure;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
@@ -82,7 +83,7 @@ public class UnitOfMeasureService
 
     private void validateCodeUniqueness(String code, UUID excludeId) {
         if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("Unit code is required");
+            throw new BadRequestException("Unit code is required");
         }
 
         repository.findByCode(code)
@@ -96,7 +97,7 @@ public class UnitOfMeasureService
 
     private void validateNameUniqueness(String name, UUID excludeId) {
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Unit name is required");
+            throw new BadRequestException("Unit name is required");
         }
 
         repository.findByName(name)

@@ -15,6 +15,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidFilterException;
@@ -240,7 +241,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
         log.debug("Creating new shipment");
 
         if (request.customerId() == null) {
-            throw new IllegalArgumentException("Customer is required");
+            throw new BadRequestException("Customer is required");
         }
 
         String shipmentNumber = request.shipmentNumber();
@@ -293,7 +294,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
             for (UUID containerId : request.attachContainerIds()) {
                 Container existing = containerService.findEntityById(containerId);
                 if (existing.getShipment() != null) {
-                    throw new IllegalArgumentException(
+                    throw new BadRequestException(
                             "Container " + containerId + " is already assigned to shipment "
                                     + existing.getShipment().getId());
                 }
@@ -375,7 +376,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
             for (UUID containerId : request.attachContainerIds()) {
                 Container existing = containerService.findEntityById(containerId);
                 if (existing.getShipment() != null && !existing.getShipment().getId().equals(id)) {
-                    throw new IllegalArgumentException(
+                    throw new BadRequestException(
                             "Container " + containerId + " is already assigned to another shipment: "
                                     + existing.getShipment().getId());
                 }
@@ -432,7 +433,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
         try {
             newStatus = ShipmentStatus.valueOf(status.toUpperCase());
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid status: " + status);
+            throw new BadRequestException("Invalid status: " + status);
         }
 
         validateStatusTransition(oldStatus, newStatus);

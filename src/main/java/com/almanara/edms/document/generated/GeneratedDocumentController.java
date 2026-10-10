@@ -1,5 +1,7 @@
 package com.almanara.edms.document.generated;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.web.AbstractCrudController;
 import com.almanara.edms.document.engine.dto.TableData;
@@ -113,7 +115,7 @@ public class GeneratedDocumentController
     public ResponseEntity<String> getPresignedUrl(@PathVariable UUID id,
             @RequestParam(defaultValue = "300") long expirySeconds) {
         if (expirySeconds < 1 || expirySeconds > maxPresignedUrlSeconds) {
-            throw new IllegalArgumentException("expirySeconds must be between 1 and " + maxPresignedUrlSeconds);
+            throw new BadRequestException("expirySeconds must be between 1 and " + maxPresignedUrlSeconds);
         }
         GeneratedDocumentResponse docResponse = service().findById(id);
         dataAccess.requireDocumentDataReadable(id);
@@ -134,7 +136,7 @@ public class GeneratedDocumentController
     public ResponseEntity<GeneratedDocumentResponse> unsync(@PathVariable UUID id,
             @RequestParam boolean confirm) {
         if (!confirm) {
-            throw new IllegalArgumentException("Unsyncing cannot be undone; pass confirm=true to proceed.");
+            throw new BadRequestException("Unsyncing cannot be undone; pass confirm=true to proceed.");
         }
         dataAccess.requireDocumentDataReadable(id); // unsyncing copies the source data into a snapshot the caller can then read
         return ResponseEntity.ok(service.unsync(id));
@@ -196,7 +198,7 @@ public class GeneratedDocumentController
 
     private void requireFileGenerated(GeneratedDocumentResponse docResponse) {
         if (docResponse.fileSize() == null) {
-            throw new IllegalStateException("Document has not been generated yet: " + docResponse.id());
+            throw new ConflictException("Document has not been generated yet: " + docResponse.id());
         }
     }
 }

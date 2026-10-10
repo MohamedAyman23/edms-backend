@@ -21,6 +21,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.dto.EntityMapper;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -151,7 +153,7 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
 
         OrderStatus status = existing.getStatus();
         if (status == OrderStatus.COMPLETED || status == OrderStatus.CANCELLED) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Order " + existing.getOrderNumber() + " is " + status + " and cannot be modified");
         }
 
@@ -163,11 +165,11 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
 
         if (currencyChanged) {
             if (status != OrderStatus.DRAFT) {
-                throw new IllegalStateException(
+                throw new ConflictException(
                         "Currency of order " + existing.getOrderNumber() + " can only be changed while it is DRAFT");
             }
             if (request.items() == null) {
-                throw new IllegalArgumentException(
+                throw new BadRequestException(
                         "Changing the currency requires re-submitting the items with prices in " + requestedCurrency);
             }
         }
@@ -249,12 +251,12 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
 
     private Customer requireActiveCustomer(UUID customerId) {
         if (customerId == null) {
-            throw new IllegalArgumentException("customerId is required");
+            throw new BadRequestException("customerId is required");
         }
         Customer customer = customerRepository.findById(customerId)
-                .orElseThrow(() -> new IllegalArgumentException("Customer not found: " + customerId));
+                .orElseThrow(() -> new BadRequestException("Customer not found: " + customerId));
         if (!customer.isActive()) {
-            throw new IllegalArgumentException("Customer is inactive: " + customerId);
+            throw new BadRequestException("Customer is inactive: " + customerId);
         }
         return customer;
     }
@@ -291,10 +293,10 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
                 item.setUnitOfMeasure(product.getUnitOfMeasure());
             } else {
                 if (r.productName() == null || r.productName().isBlank()) {
-                    throw new IllegalArgumentException("productName is required when productId is null");
+                    throw new BadRequestException("productName is required when productId is null");
                 }
                 if (r.unitOfMeasure() == null || r.unitOfMeasure().isBlank()) {
-                    throw new IllegalArgumentException("unitOfMeasure is required when productId is null");
+                    throw new BadRequestException("unitOfMeasure is required when productId is null");
                 }
                 item.setProductName(r.productName());
                 item.setUnitOfMeasure(r.unitOfMeasure());
@@ -303,21 +305,21 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
             BigDecimal quantity = r.quantity();
             BigDecimal unitPrice = r.unitPrice();
             if (quantity.signum() <= 0) {
-                throw new IllegalArgumentException("quantity must be greater than zero");
+                throw new BadRequestException("quantity must be greater than zero");
             }
             if (unitPrice.signum() < 0) {
-                throw new IllegalArgumentException("unitPrice is required and cannot be negative");
+                throw new BadRequestException("unitPrice is required and cannot be negative");
             }
 
             BigDecimal discount = money(defaultZero(r.discountAmount()), scale);
             BigDecimal tax = money(defaultZero(r.taxAmount()), scale);
             if (discount.signum() < 0 || tax.signum() < 0) {
-                throw new IllegalArgumentException("discountAmount and taxAmount cannot be negative");
+                throw new BadRequestException("discountAmount and taxAmount cannot be negative");
             }
 
             BigDecimal gross = money(quantity.multiply(unitPrice), scale);
             if (discount.compareTo(gross) > 0) {
-                throw new IllegalArgumentException("discountAmount cannot exceed the line amount");
+                throw new BadRequestException("discountAmount cannot exceed the line amount");
             }
 
             item.setQuantity(quantity);
@@ -341,11 +343,11 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
         if (byId.size() != productIds.size()) {
             Set<UUID> missing = new HashSet<>(productIds);
             missing.removeAll(byId.keySet());
-            throw new IllegalArgumentException("Products not found: " + missing);
+            throw new BadRequestException("Products not found: " + missing);
         }
         for (Product product : byId.values()) {
             if (!product.isActive()) {
-                throw new IllegalArgumentException("Product is inactive: " + product.getId());
+                throw new BadRequestException("Product is inactive: " + product.getId());
             }
         }
         return byId;
@@ -377,12 +379,12 @@ public class OrderService extends AbstractCrudService<Order, UUID, OrderResponse
 
     private static Currency currencyOf(String code) {
         if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("currency is required");
+            throw new BadRequestException("currency is required");
         }
         try {
             return Currency.getInstance(code.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid ISO 4217 currency code: " + code);
+            throw new BadRequestException("Invalid ISO 4217 currency code: " + code);
         }
     }
 

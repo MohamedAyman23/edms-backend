@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.almanara.edms.common.exception.ConflictException;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.entity.BaseEntity;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.customer.repository.CustomerRepository;
@@ -98,10 +100,10 @@ public class EmailController {
         add(recipients, EmailRecipient.Type.CC, request.cc());
         add(recipients, EmailRecipient.Type.BCC, request.bcc());
         if (recipients.isEmpty()) {
-            throw new IllegalArgumentException("At least one recipient is required");
+            throw new BadRequestException("At least one recipient is required");
         }
         if (recipients.size() > maxRecipients) {
-            throw new IllegalArgumentException("Too many recipients: " + recipients.size() + " (maximum "
+            throw new BadRequestException("Too many recipients: " + recipients.size() + " (maximum "
                     + maxRecipients + ")");
         }
         return recipients;
@@ -119,7 +121,7 @@ public class EmailController {
     private void validateBody(CreateEmailRequest request) {
         int length = request.bodyHtml().length() + (request.bodyText() == null ? 0 : request.bodyText().length());
         if (length > maxBodyChars) {
-            throw new IllegalArgumentException("Email body is too large: " + length + " characters (maximum "
+            throw new BadRequestException("Email body is too large: " + length + " characters (maximum "
                     + maxBodyChars + ")");
         }
     }
@@ -137,7 +139,7 @@ public class EmailController {
             documentIds.add(attachment.documentId());
         }
         if (documentIds.size() > maxAttachments) {
-            throw new IllegalArgumentException("Too many attachments: " + documentIds.size() + " (maximum "
+            throw new BadRequestException("Too many attachments: " + documentIds.size() + " (maximum "
                     + maxAttachments + ")");
         }
         requireAuthority("DOCUMENT_DOWNLOAD", "Attaching a document requires DOCUMENT_DOWNLOAD");
@@ -146,12 +148,12 @@ public class EmailController {
             GeneratedDocument document = documents.getEntityOrThrow(documentId);
             documentDataAccess.requireDocumentDataReadable(documentId);
             if (document.getFileSize() == null) {
-                throw new IllegalStateException("Document has not been generated yet: " + documentId);
+                throw new ConflictException("Document has not been generated yet: " + documentId);
             }
             totalBytes += document.getFileSize();
         }
         if (totalBytes > maxAttachmentBytes) {
-            throw new IllegalArgumentException("Attachments are too large: " + totalBytes + " bytes (maximum "
+            throw new BadRequestException("Attachments are too large: " + totalBytes + " bytes (maximum "
                     + maxAttachmentBytes + ")");
         }
         return new ArrayList<>(documentIds);
