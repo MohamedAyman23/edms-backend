@@ -1,0 +1,211 @@
+# Security hardening handoff — Product Edition
+
+Bootstrap for the next security session. Read this before touching auth code.
+
+## 1. State (verified 2026-10-07; superseded in part by §7, updated 2026-10-10)
+
+- Branch `main`, HEAD `a827954`. **Nothing pushed.**
+- Security history: `c882b20` → `d596c46` → `ccddab3` → `3467457` (F1) → `27fdabf` (F2) → `dbd4b31` (F4) →
+  `0e2b702` (F5) → `a827954` (F3).
+- No tracked file is modified and nothing is staged. Four untracked items are intentional and must be
+  preserved. Never stage, edit or delete them unless explicitly asked:
+  `EDMS-BUG-AUDIT.md`, `SECURITY-HANDOFF.md` (this file), `specs/004-document-engine-hardening/`,
+  `specs/006-email-delivery-hardening/`.
+- Each security commit compiles and passes its targeted tests on its own.
+- The full suite (`mvn -q test`, 1308 tests, 0 failures) was last run before F1. It has not been run since;
+  each later fix ran only targeted tests and targeted regressions.
+
+## 2. Completed work
+
+### `d596c46` fix(auth): close session revocation gaps (fixes 1–3)
+
+- **Fix 1 — termination:** both `EmployeeService` termination paths (`update` to TERMINATED, `terminate`) call
+  `SessionRevocationService.revokeAllSessions`. Access tokens are rejected at once (`tokensValidAfter`), refresh
+  tokens are revoked, and re-enabling the user cannot bring old sessions back.
+- **Fix 2 — logout with Redis down:** `AuthService.logout` revokes the refresh-token family even when the Redis
+  blacklist write fails, then answers 503 instead of pretending success.
+- **Fix 3 — refresh vs revocation race:** `RefreshTokenService.rotate` share-locks the user row
+  (`RefreshTokenRepository.lockOwnerForShare`) before the token row, matching the order revocation uses
+  (users, then refresh_tokens). It also rejects a session whose first token was created at or before
+  `tokensValidAfter` (`isFamilyRevokedByUser`, `min(created_at)` per family, no migration).
+- Tests: `EmployeeServiceTerminationSessionTest`, `AuthServiceLogoutTest`, `AuthControllerErrorStatusTest`
+  (503 case), `RefreshTokenRevocationRacePostgresTest` (both race orderings + termination/re-enable). The race
+  tests were shown to fail without fix 3.
+
+### `ccddab3` fix(auth): ignore inactive grants and fail closed with 503 on Redis outage (Phase 0 A/B)
+
+- **A:** `AppUserPrincipal.from` ignores inactive (soft-deleted) roles and permissions; `active=false` makes the
+  user disabled even when `enabled=true`. JPQL queries and schema unchanged.
+- **B:** `JwtAuthenticationFilter` catches only `DataAccessException` around the blacklist check: it logs, does
+  not authenticate, marks the request, and continues. `AuthenticationUnavailableEntryPoint` (registered in
+  `SecurityConfig`) answers 503 with the `ApiError` body for marked requests (written directly, no `sendError`,
+  so no `/error` re-dispatch) and keeps the default 403 otherwise. Login, refresh and logout still run during an
+  outage. Before this fix, a Redis outage produced a bare 403 on every request carrying a token (verified on real
+  Tomcat), and logout never reached the controller.
+- Request path: JWT validation → Redis `jti` blacklist → DB security lookup (user + roles + permissions) →
+  enabled/active/locked/`tokensValidAfter` checks → authorities → `@PreAuthorize`.
+- Tests: `AppUserPrincipalTest`, `JwtAuthenticationFilterTest`, `AuthenticationUnavailableEntryPointTest`,
+  `SecurityRedisOutageFlowTest` (real `SecurityConfig` + filter + `AuthController`/`AuthService`).
+
+### `3467457` fix(auth): default-deny CRUD endpoints (F1)
+
+- The 7 `AbstractCrudController` handlers are `@PreAuthorize("denyAll()")`. A handler a subclass forgets to
+  override is denied instead of open to any authenticated user. Subclass overrides keep their own permission.
+- `CountryController` now overrides `listDeleted` (`COUNTRY_VIEW_DELETED`) and `purge` (`COUNTRY_PURGE`).
+  Before the fix any authenticated user could list deleted countries and permanently purge them.
+- Tests: `CrudEndpointAuthorizationTest` (MockMvc with the real security chain; needs
+  `@EnableSpringDataWebSupport` for `Pageable`) and `ControllerAuthorizationGuardTest` (reflection guard: every
+  production handler has `@PreAuthorize` except an explicit `AuthController` allowlist, and no CRUD controller
+  leaves a base handler un-overridden).
+- Targeted run: 5 classes, 26 tests, 0 failures, 0 skipped. The old behavior was reproduced (purge without
+  permission → 204; the guard named exactly `CountryController#listDeleted` and `#purge`) before restoring the
+  fix. The commit contains exactly the 4 reviewed files.
+
+### `27fdabf` fix(auth): prevent privilege escalation (F2)
+
+- Completed and tested. Do not reimplement unless a new concrete issue is found.
+
+### `dbd4b31` fix(audit): harden audit integrity and security events (F4)
+
+- Audit actor comes from the authenticated `AppUserPrincipal`; `created_by` comes from the authenticated request
+  context.
+- Audit writes are synchronous and transactional. The refresh-token reuse audit survives an outer rollback.
+- IP is `request.getRemoteAddr()`; forwarded headers are not trusted.
+- `LOGIN_FAILURE` does not reveal whether the account exists.
+- Audit FK uses `ON DELETE SET NULL`; self-purge fails closed.
+
+### `0e2b702` security: harden product configuration (F5)
+
+- Swagger/OpenAPI disabled in production.
+- `/actuator/prometheus` and `/actuator/info` require `SYSTEM_METRICS_READ`; `/actuator/health` stays public.
+- `server.forward-headers-strategy=none`; no separate management port.
+- 36 targeted tests passed.
+
+### `a827954` security: add authentication throttling and lockout hardening (F3)
+
+- Limits: username+IP 5/15 min; username 20/15 min; IP 100/15 min; forgot-password 3/hour per submitted email;
+  reset-password 30/15 min per IP.
+- Fixed-window Redis counters with an atomic Lua increment. Throttling runs before BCrypt. The key uses the exact
+  submitted username/email. IP comes from `getRemoteAddr()`.
+- Redis outage fails open with a WARN log; no in-memory fallback.
+- A successful login clears the username+IP and username counters, not the IP counter.
+- 429 is generic and carries `Retry-After`. `LOGIN_THROTTLED` is audited only when a counter crosses its
+  threshold.
+- Out of scope: DB account lockout, session revocation, progressive backoff, Flyway migration.
+- Verified: Redis throttle 12/12, controller 8/8, Redis outage 1/1, wiring 1/1, existing regressions 40/40,
+  compile, `git diff --check`, concurrency (only 5 concurrent attempts admitted for username+IP), final review.
+
+## 3. Architecture decisions (Product Edition)
+
+1. Product Edition first. SaaS is deferred: no `tenant_id`, RLS, `@TenantId`, `TenantContext`, `tid` claim or
+   tenant membership until a separate SaaS phase.
+2. Keep one DB security lookup per request. At current traffic it costs ~1 ms on requests that already hit the
+   DB, and it gives immediate revocation with no extra moving parts.
+3. PostgreSQL is the only security source of truth. The Redis `jti` blacklist is security state and fails
+   closed (503). Business caches are optimization only and never an authorization authority.
+4. No security caching or distributed permission synchronization now. Optimize only after profiling shows a
+   real need (for example, the security query taking a large share of DB load or a high p95).
+5. No microservice extraction for security reasons; stay a modular monolith.
+
+## 4. Remaining findings (priority order)
+
+F1–F5 are done; do not re-audit or reimplement them unless a new concrete issue is found. Do not widen the
+scope of the items below. Each one is its own audit, design approval and commit.
+
+| ID | Finding | Notes |
+|---|---|---|
+| **F7** | Cache-key correctness | `ShipmentService` `shipmentList` key is `Objects.hash(filters, search, pageable)` (32-bit; can collide). **Proposed next, together with F8.** **Update 2026-10-10 (superseded; the "proposed next" wording is stale): committed as `982371c`. `ListCacheKeyTest` passed 13/13 after the UTF-16 change, but the 19/19 regression set ran before that change and was not repeated, so post-change regression coverage is not established (BUG-REGISTRY.md §3; Spec 009 handoff §2a).** |
+| **F8** | Inactive assignment correctness | `UserService.validateAndGetRoles`, `EmployeeService.createLinkedUser` and `RoleService.validateAndGetPermissions` accept inactive role/permission ids (`findAllById`). Effect already neutralized by Phase 0 A. Re-check against F2 changes. **Update 2026-10-10 (superseded; the re-check note is stale): committed as `d720043`; 20/20 targeted and 22/22 regression tests, and 5 new tests that fail with the filter disabled (Spec 009 handoff §2a; BUG-REGISTRY.md §3).** |
+| F6 | Password-reset email | Legacy `GraphEmailService` inserts template values unescaped; escape them or move reset onto the new email pipeline. **Update 2026-10-10: escaping on the legacy send path was committed as BR-022 (`623a747`); per the user, the old frontend design that passed HTML in variables was intentionally removed and the frontend follows the backend contract (user report, not verified from Git); see §7.** |
+| F9 | Error handling | `GlobalExceptionHandler` returns `IllegalArgumentException`/`IllegalStateException` messages verbatim. Needs a domain-exception design, because app code relies on those messages. **Update 2026-10-10: committed as BR-008 (`ed793f4`); about 202 unmigrated call sites now return a generic message by design; see §7.** |
+
+These notes date from before F2–F5; verify each against current code before designing.
+
+### Deferred observations (policy decision or later)
+
+- **Queued work after revocation:** document generation and email delivery run without re-checking that the
+  initiator is still active.
+- **401 vs 403:** unauthenticated requests get 403. Changing it affects the frontend.
+- **JWT:** HMAC without `kid` (no key rotation). Access-token lifetime is a policy decision, out of scope.
+- **Filter double registration:** `JwtAuthenticationFilter` is a `@Component`, so Boot also registers it as a
+  servlet filter. It runs once per request (`OncePerRequestFilter`); safe today.
+- **Principal:** `AppUserPrincipal` carries the password hash; `User.roles` and `Role.permissions` are EAGER.
+- **Signature ownership:** keyed by username (`getAuthentication().getName()` passed as "userId").
+- **403 auditing:** deferred from F4.
+- **Out of scope so far:** CORS (already environment-configured), RabbitMQ/Redis ports exposed in compose
+  (infrastructure).
+
+Do not assume every deferred observation becomes the next task.
+
+## 5. Next action
+
+Proposed: F7/F8 (cache-key and inactive-assignment correctness). Not started. Audit the exact code paths first,
+report VERIFIED vs INFERENCE, propose the smallest design, and wait for approval. Do not implement F6/F7/F8/F9
+before approval.
+
+**Superseded 2026-10-10:** F7 (`982371c`) and F8 (`d720043`) are committed, as are F6 (legacy-path escaping, BR-022 `623a747`) and F9 (BR-008 `ed793f4`); see the dated notes on the F6-F9 rows in §4. The paragraph above is kept as historical context. Current status and next actions: §7 and `BUG-REGISTRY.md` §4.
+
+## 6. Mandatory workflow
+
+`audit/inspect → report VERIFIED vs INFERENCE → approve design → minimal implementation → targeted regression
+tests → targeted test run → final diff review → isolated commit`
+
+- Keep changes minimal; preserve unrelated working-tree changes.
+- Stage explicit paths only. Never `git add .` or `git add -A`.
+- Never push, amend, reset or stash unless explicitly requested.
+- Commit only when asked, with the user's exact message and no Co-Authored-By trailer.
+- Prefer targeted inspection over broad repository scans.
+- After each fix, add a regression test that reproduces the old vulnerability when practical.
+- Do not run the full test suite unless specifically justified.
+- A commit must build on its own: if a test depends on uncommitted work, commit that work first.
+- Practical notes: when temporarily reverting code to reproduce a bug, update the file timestamp after restoring
+  it, or Maven may skip recompiling; Spring web-context tests need `@EnableSpringDataWebSupport` for `Pageable`.
+
+## 7. Update 2026-10-10 (after commit `65acc08`)
+
+Sections 1–6 above are the 2026-10-07 bootstrap and are kept as written. `BUG-REGISTRY.md` is the tracking source for the items below (evidence tags V/R/I/P; user-reported items are marked as such).
+
+**State (verified from Git on 2026-10-10).** Branch `main`, HEAD `65acc08`, 13 commits above `9b879bd`; the index and stash are empty and no tracked file is modified. No push was made in this work; the remote state was not re-checked. Seven untracked entries are intentionally preserved and must not be staged, edited or deleted unless explicitly asked: `BUG-REGISTRY.md`, `EDMS-BUG-AUDIT.md`, `SECURITY-HANDOFF.md` (this file), `specs/004-document-engine-hardening/`, `specs/006-email-delivery-hardening/`, `specs/009-remote-main-integration/`, and `specs/010-post-merge-integration-hardening/commit-plan/` (8 patch files, kept until the user decides). The full suite has not been run; each commit ran `mvn -q test-compile` and targeted tests on the combined working tree (not on each isolated commit).
+
+**Committed in this series** (`git log 9b879bd..65acc08`): `3cb1ea4` BR-021 (V25 audit columns for password-reset tokens), `d0d1e58` BR-043 (`template_versions.definition` as text), `b57bbc5` BR-039 (inactive-duplicate email lookups only), `e391720` BR-014 (shipment cache eviction), `f5e100a` BR-011 and BR-030(a) (413 for oversized uploads, 400 for unconvertible parameters), `623a747` BR-022 (legacy email escaping), `3f1596c` BR-024 (read authority for linked shipments/customers), `ed793f4` BR-008 (client-safe error messages), `0009b9a` BR-012 (deactivated numbering refused), `0ffbb96` BR-037 (unsupported `spring.flyway.repair` removed), `90390b5` BR-034 (integration-test documentation), `95771e1` BR-044 (Flyway default ignored-migration pattern), `65acc08` BR-045 (Compose no longer disables Flyway validation).
+
+**BR-022 contract note.** The backend fix is `623a747`: template `variables` on the legacy send path are plain text and are escaped. Per the user's report of 2026-10-10, the earlier frontend design that passed HTML in `variables` was the source of the incompatibility; it was intentionally removed, and the frontend is expected to follow the backend contract rather than the backend accommodating the old design. This is attributed to the user's report: no frontend code or removal commit is in this repository, so it is not verified from Git, and no end-to-end verification is recorded.
+
+### BR-009 — Cloudflare R2 credentials (production-blocking, tier B1)
+
+**PARTIALLY RESOLVED — USER-REPORTED; APPLICATION VERIFICATION PENDING.** The user reported on 2026-10-10 that the old Cloudflare R2 API key was revoked/removed in Cloudflare and that replacement credentials were generated. This is a user statement, not independently verified. The old key remains in git history (`0cc2772`; removed from config in `18ed966`), which is acceptable only while it is revoked.
+
+- Configuration variable names expected (names only; no value was read): `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET`. They are env placeholders in the dev and prod properties files and are passed through `docker-compose.yml` and `docker-compose.dev.yml`. No env file is tracked, and `.gitignore` excludes `.env`, `.env.local`, `.env.prod` and `*.env`.
+- **Standalone R2 check — PASSED, USER-REPORTED EXECUTION (2026-10-10; not independently witnessed).** A temporary single-file Java program (AWS SDK v2.50.2, same client settings as `R2Config`; no application, database or Spring) was run by the user in their own PowerShell with the endpoint, bucket and keys typed at prompts. Reported sanitized output: `KEY=r2-check/a7c48206-f5ae-4966-9a4b-133db5382bef.txt`, `PUT=ok GET=ok MATCH=yes DELETE=ok ABSENT=yes`, exit code 0. The temporary test object was deleted and its absence was confirmed by the program's HEAD request (explicit not-found). The temporary program, classpath file and helper script were removed from the session scratchpad (outside the repository).
+- **Still not verified:** that the running `edms-app` container (or any application instance) uses the replacement credentials, and an upload/read/delete through the application path; that the old key is rejected (revocation is user-reported only); that dev and prod hold separate credentials. The standalone check shows only that the credentials the user entered (understood to be the replacement credentials) can put, get, delete and head an object in the bucket.
+- **Application-path check (not run; the standalone credential check above has passed):** put the new `R2_ACCESS_KEY` and `R2_SECRET_KEY` in the target environment env file only (never in git), recreate the app container, upload, download and delete a small throwaway file through the authenticated API, and record pass or fail with date and environment name only. Confirm in Cloudflare that the old key is gone; do not test the old secret. Never write a key or secret value into this file, the registry, logs or commit messages.
+- Stays B1 until the application-path check passes and the old-key and dev/prod-separation points are evidenced. Note: recreating the dev `app` container starts the current source against `almanara_edms_dev` with Flyway enabled and would apply any pending migrations (see BUG-REGISTRY.md BR-045); do that only after the dev-database decision.
+
+### Flyway validation (BR-044, BR-045) — committed, not closed
+
+Removed `spring.flyway.ignore-migration-patterns=*:missing,*:ignored` from the three properties files (`95771e1`) and `SPRING_FLYWAY_VALIDATE_ON_MIGRATE: false` from `docker-compose.yml` and `docker-compose.dev.yml` (`65acc08`), restoring `validate-on-migrate=true` and Flyway's default `*:future`. Guard tests: `FlywayValidationPolicyConfigTest` (3/3), `ComposeFlywayOverridesTest` (4/4). A temporary disposable-PostgreSQL test (deleted) showed a skipped lower version, an applied version missing from the code and a checksum mismatch fail under the defaults, and a database ahead of the code passes.
+
+- **Not verified:** the shared development database has not been shown to pass validation and was not accessed. An authorized person must check it (read-only, or on a restored copy) before the Compose change reaches any shared environment. If validation fails, investigate the specific migration; never run `flyway repair`, delete migration history or disable validation to get past it.
+- **Rollback caveat:** `*:future` lets an older application version start against a newer database; it is not a guarantee that rollback is safe.
+
+### Still open (see `BUG-REGISTRY.md`)
+
+- **BR-010:** the production Compose invocation is unresolved (whether base and prod files are combined decides datastore port exposure and whether BR-045 reaches prod).
+- **BR-030(b):** the `expirySeconds` format/source-type rule is undecided; only (a) is committed.
+- **BR-039:** only the lookup fix is committed; the partial unique index design and duplicate-data checks need approval and no shared data was inspected.
+- **Housekeeping:** the `spring.flyway.repair` placeholder in `META-INF/additional-spring-configuration-metadata.json` is an IDE-hint entry with no runtime effect (left in place); two anonymous Docker volumes (ids starting `5eb318b30a73` and `540dcdeaee79`) were left by a disposable integration-test run, ownership inferred from timing and not verified, not removed.
+- **Spec 011** (shipment document auto-generation) is on hold.
+
+## 8. Update 2026-10-11 — Jackson dependency pins (committed in `09be728`; see `BUG-REGISTRY.md` BR-033, BR-046)
+
+This 2026-10-11 update supplements the dated 2026-10-10 snapshot in §7; live Git status, not that snapshot, determines the current repository state.
+
+Numbering note: this work extends **BR-033** (dependency advisories) and adds **BR-046**. It is not BR-034, which stays the committed `*IT` documentation item.
+
+- **Pins (committed in `09be728` on `main` (`fix(security): pin Jackson BOMs to patched versions`), `pom.xml` only):** `<jackson-bom.version>3.1.7</jackson-bom.version>` (Jackson 3, fixes the exposure to CVE-2026-89407 / GHSA-p6pp-m3f8-5c89) and `<jackson-2-bom.version>2.21.7</jackson-2-bom.version>` (Spring Boot 4.1.0 manages 2.21.4 and 3.1.4). Regression test `src/test/java/com/almanara/edms/common/config/JacksonNumericStringCveTest.java` was added in the same commit; its version assertion is the guard.
+- **Resolved versions (verified, `mvn dependency:tree`):** Jackson 2 core, databind, jsr310, YAML 2.21.7 (annotations 2.21); Jackson 3 core, databind 3.1.7.
+- **Tests (verified):** full suite 1,711 tests, 0 failures/errors/skips; targeted Excel/JWT/email/CVE set 386, green; 40 `*IT` tests green on disposable PostgreSQL 16 and Redis 7 (RabbitMQ not started; containers removed; `almanara_edms_dev` and the `edms-*` containers untouched).
+- **OSV scope (verified):** API queries for the seven Jackson artifacts above returned no advisories. Control: databind 2.21.4 returned 9 distinct advisory IDs (the earlier audit counted 11 matches; not reconciled). The rest of the dependency tree was not re-scanned and is not claimed clean.
+- **Remaining Jackson 2 (BR-046):** third-party consumer `jjwt-jackson` (verified in the resolved dependency tree) and, from the earlier audit and not re-verified in the 2026-10-11 review, `azure-core`, `swagger-core-jakarta` (springdoc) and `jwks-rsa`; application classes `ExcelTemplateMetadataService`, `RuntimeValuesConverter`. Recommendation: no full Jackson 3 migration now. Reachability is inference; the JWT parse order is unresolved.
+- **Coverage limitation (verified):** no test references `RuntimeValuesConverter`; `ShipmentDocumentIT.documentLinksToShipmentAndUnsyncFreezesShipmentData` exercises the write path only, so the converter read path and a round trip are not demonstrably covered.
+- **State:** the pins and `JacksonNumericStringCveTest.java` are committed in `09be728` on `main` (`fix(security): pin Jackson BOMs to patched versions`), not pushed. This documentation is separate from that dependency-fix commit. Its current state is not recorded here: `git status` shows whether it is staged or modified, and `git log -- BUG-REGISTRY.md SECURITY-HANDOFF.md` shows whether it has been committed.
