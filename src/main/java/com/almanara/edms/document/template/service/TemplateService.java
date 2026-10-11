@@ -75,8 +75,10 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
 
     @Override
     @Transactional
-    public TemplateResponse create(TemplateRequest request) {
-        log.debug("Creating template: {}", request.name());
+    public TemplateResponse create(TemplateRequest requested) {
+        log.debug("Creating template: {}", requested.name());
+
+        TemplateRequest request = withNormalizedFormat(requested);
 
         var documentType = documentTypeRepository.findById(request.documentTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
@@ -94,8 +96,10 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
 
     @Override
     @Transactional
-    public TemplateResponse update(UUID id, TemplateRequest request) {
+    public TemplateResponse update(UUID id, TemplateRequest requested) {
         log.debug("Updating template: {}", id);
+
+        TemplateRequest request = withNormalizedFormat(requested);
 
         Template existing = getOrThrow(id);
 
@@ -129,10 +133,14 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
     public CreateTemplateWithVersionResponse createWithVersion(CreateTemplateWithVersionRequest request) {
         log.debug("Creating template with version: {}", request.name());
 
+        // BR-030(b): format and source type are checked before anything is looked up, saved or stored.
+        String format = TemplateFormatRules.normalizeFormat(request.format());
+        TemplateFormatRules.requireSourceType(format, request.sourceType());
+
         var documentType = documentTypeRepository.findById(request.documentTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Document type not found"));
 
-        if (repository.existsByDocumentTypeIdAndFormat(request.documentTypeId(), request.format())) {
+        if (repository.existsByDocumentTypeIdAndFormat(request.documentTypeId(), format)) {
             throw new DuplicateResourceException("A template for this document type and format already exists.");
         }
 
@@ -145,7 +153,7 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
         Template template = new Template();
         template.setDocumentType(documentType);
         template.setName(request.name());
-        template.setFormat(request.format());
+        template.setFormat(format);
         template.setActive(true);
         Template savedTemplate = repository.save(template);
 
@@ -157,13 +165,6 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
         version.setActive(true);
 
         switch (request.sourceType()) {
-            case DESIGNER -> {
-                if (request.definition() == null || request.definition().isBlank()) {
-                    throw new BadRequestException("Definition is required for sourceType = DESIGNER");
-                }
-                version.setDefinition(request.definition());
-                version.setStorageKey(null);
-            }
             case UPLOADED_EXCEL -> {
                 if (request.storageKey() == null || request.storageKey().isBlank()) {
                     throw new BadRequestException("Storage key is required for sourceType = UPLOADED_EXCEL");
@@ -182,5 +183,11 @@ public class TemplateService extends AbstractCrudService<Template, UUID, Templat
         return new CreateTemplateWithVersionResponse(
                 mapper.toResponse(savedTemplate),
                 versionMapper.toResponse(savedVersion));
+    }
+
+    /** BR-030(b): the format is accepted in any case and stored upper case; an unknown one is a 400. */
+    private static TemplateRequest withNormalizedFormat(TemplateRequest request) {
+        return new TemplateRequest(request.documentTypeId(), request.name(),
+                TemplateFormatRules.normalizeFormat(request.format()));
     }
 }

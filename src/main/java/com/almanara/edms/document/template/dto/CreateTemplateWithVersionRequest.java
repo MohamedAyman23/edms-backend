@@ -10,8 +10,8 @@ import java.util.UUID;
 public record CreateTemplateWithVersionRequest(
     @NotNull UUID documentTypeId,
     @NotBlank @Size(max = 100) String name,
-    @NotBlank @Size(max = 10) String format,  // PDF | EXCEL
-    @NotNull TemplateVersion.SourceType sourceType,  // DESIGNER | UPLOADED_XLSX
-    String definition,        // required if sourceType = DESIGNER
-    String storageKey         // required if sourceType = UPLOADED_XLSX
+    @NotBlank @Size(max = 10) String format,  // PDF | EXCEL | WORD, any case (stored upper case)
+    @NotNull TemplateVersion.SourceType sourceType,  // UPLOADED_EXCEL | UPLOADED_WORD, suiting the format; this endpoint stores UPLOADED_EXCEL only
+    String definition,        // unused: DESIGNER is no longer accepted
+    String storageKey         // required: a server-generated templates/ key (UPLOADED_EXCEL)
 ) {}

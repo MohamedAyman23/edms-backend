@@ -166,6 +166,11 @@ public class TemplateMappingService {
             throw new IllegalArgumentException("Unsupported type: " + type);
         }
 
+        // BR-030(b): the output format must suit the uploaded file's type, before any storage call.
+        String format = TemplateFormatRules.normalizeFormat(request.format());
+        TemplateFormatRules.requireSourceType(format, type.equals("EXCEL")
+                ? TemplateVersion.SourceType.UPLOADED_EXCEL : TemplateVersion.SourceType.UPLOADED_WORD);
+
         // Before ANY storage call: fileId is client input and must be this user's own temp analysis file.
         String tempKey = requireOwnTempKey(request.fileId());
         byte[] fileBytes = fetchTempFile(tempKey);
@@ -234,12 +239,12 @@ public class TemplateMappingService {
                 .orElseThrow(() -> new RuntimeException("Document type not found"));
 
         Template template = templateRepository
-                .findByDocumentTypeIdAndFormat(request.documentTypeId(), request.format())
+                .findByDocumentTypeIdAndFormat(request.documentTypeId(), format)
                 .orElseGet(() -> {
                     Template newTemplate = new Template();
                     newTemplate.setDocumentType(documentType);
                     newTemplate.setName(request.name());
-                    newTemplate.setFormat(request.format());
+                    newTemplate.setFormat(format);
                     newTemplate.setActive(true);
                     return templateRepository.save(newTemplate);
                 });

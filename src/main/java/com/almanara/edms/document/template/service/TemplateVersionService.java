@@ -3,7 +3,6 @@ package com.almanara.edms.document.template.service;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -36,8 +35,6 @@ import com.almanara.edms.file.service.FileStorageService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
@@ -70,9 +67,8 @@ public class TemplateVersionService {
         Template template = templateRepository.findById(templateId)
                 .orElseThrow(() -> new ResourceNotFoundException("Template not found"));
 
-        if (request.sourceType() == TemplateVersion.SourceType.DESIGNER) {
-            validateDefinitionFields(request.definition());
-        }
+        // BR-030(b): the source type must suit the template's format (DESIGNER and UPLOADED_PDF are never accepted).
+        TemplateFormatRules.requireSourceType(template.getFormat(), request.sourceType());
 
         // A client-supplied storageKey must be a server-generated key of this template's document type.
         if (request.storageKey() != null && !request.storageKey().isBlank()) {
@@ -236,43 +232,6 @@ public class TemplateVersionService {
             wb.getNumberOfSheets();
         } catch (IOException e) {
             throw new IllegalStateException("Generated Excel file is invalid/corrupt.", e);
-        }
-    }
-
-    /**
-     * Validates the fields in a template definition (DESIGNER JSON).
-     * Retained because createDraft still accepts the DESIGNER source type.
-     */
-    private void validateDefinitionFields(String definitionJson) {
-        try {
-            JsonNode root = objectMapper.readTree(definitionJson);
-            JsonNode elements = root.path("elements");
-            if (!elements.isArray()) {
-                throw new IllegalArgumentException("Definition must contain an 'elements' array.");
-            }
-
-            for (JsonNode element : elements) {
-                String type = element.path("type").asString("");
-                if ("TABLE".equalsIgnoreCase(type)) {
-                    String tableName = element.path("tableName").asString("");
-                    if (tableName.isBlank()) {
-                        throw new IllegalArgumentException("Table element missing 'tableName'.");
-                    }
-
-                    JsonNode fieldsNode = element.path("fields");
-                    if (!fieldsNode.isArray() || fieldsNode.isEmpty()) {
-                        throw new IllegalArgumentException("Table '" + tableName + "' has no fields defined.");
-                    }
-
-                    List<String> fields = new ArrayList<>();
-                    for (JsonNode field : fieldsNode) {
-                        fields.add(field.asString(""));
-                    }
-                    dataFetcherService.validateFieldNames(tableName, fields);
-                }
-            }
-        } catch (JacksonException e) {
-            throw new IllegalArgumentException("Invalid JSON definition: " + e.getMessage(), e);
         }
     }
 }
