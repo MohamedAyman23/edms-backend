@@ -25,6 +25,8 @@
         <openhtmltopdf.version>1.0.10</openhtmltopdf.version>
         <spring-retry.version>2.0.13</spring-retry.version>
         <jsoup.version>1.23.2</jsoup.version>
+        <jackson-bom.version>3.1.7</jackson-bom.version>
+        <jackson-2-bom.version>2.21.7</jackson-2-bom.version>
     </properties>
 
     <dependencyManagement>
