@@ -69,7 +69,7 @@ class DocumentEngineSignatureTest {
         when(storage.downloadFile(anyString()))
                 .thenReturn(new FileDownloadResponse(new byte[] { 9 }, "s.png", "image/png", 1L));
         when(stamper.stampExcel(any(), any())).thenReturn(new byte[] { 2 });
-        when(storage.uploadFileWithKey(any(), anyString(), anyString()))
+        when(storage.uploadFile(any(byte[].class), anyString(), anyString(), anyString()))
                 .thenReturn(mock(FileUploadResponse.class));
         when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
     }

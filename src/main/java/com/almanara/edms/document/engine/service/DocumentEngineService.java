@@ -205,10 +205,9 @@ public class DocumentEngineService {
                 String docNumber = rendered.context().documentNumber();
                 String finalFileName = docTypeName + "_" + docNumber + fileExtension;
 
-                String customKey = "generated/" + formatFolder + "/" + finalFileName;
-
-                // The key is the document's, shared by every attempt: an attempt the document has moved on from must
-                // not upload over the file of a newer one. (Read afresh: the document may have changed while this
+                // Every attempt uploads under its own unique key (the storage service appends a random UUID), so an
+                // attempt can never overwrite the file of another. Still, one the document has moved on from is
+                // stopped before it uploads anything. (Read afresh: the document may have changed while this
                 // rendered; persisting checks again under the optimistic lock.)
                 int currentAttempt = generatedDocumentService.getEntityOrThrow(documentId).getGenerationAttempts();
                 if (currentAttempt != attempt) {
@@ -217,8 +216,8 @@ public class DocumentEngineService {
                                         + " is discarded before it is uploaded.");
                 }
 
-                FileUploadResponse uploadResponse = fileStorageService.uploadFileWithKey(
-                                fileContent, customKey, mimeType);
+                FileUploadResponse uploadResponse = fileStorageService.uploadFile(
+                                fileContent, finalFileName, mimeType, "generated/" + formatFolder);
 
                 GeneratedDocumentResponse response;
                 try {
@@ -226,35 +225,40 @@ public class DocumentEngineService {
                                         mimeType);
                 } catch (GenerationSupersededException e) {
                         // The document moved on while rendering: its file stays, the object just uploaded goes.
-                        discardUploadIfSuperseded(documentId, uploadResponse.storageKey());
+                        discardUnreferencedUpload(documentId, uploadResponse.storageKey());
                         throw e;
                 } catch (OptimisticLockingFailureException e) {
                         // A concurrent change (a cancel, a delete, a duplicate delivery completing first) won the
                         // write. When it took the document out of generation, end like any superseded generation;
-                        // otherwise keep the conflict so the retry runs as before.
-                        if (!discardUploadIfSuperseded(documentId, uploadResponse.storageKey())) {
+                        // otherwise keep the conflict so the retry runs as before (it uploads under a new key).
+                        if (!discardUnreferencedUpload(documentId, uploadResponse.storageKey())) {
                                 throw e;
                         }
                         throw new GenerationSupersededException("Document " + documentId
                                         + " changed while its file was persisted; the generated file is discarded.");
+                } catch (RuntimeException e) {
+                        // Any other failed persist: a retry uploads under a new key, so this object would be orphaned.
+                        discardUnreferencedUpload(documentId, uploadResponse.storageKey());
+                        throw e;
                 }
 
                 // Only now, with the new file stored and persisted, is the replaced object safe to remove.
                 deleteReplacedFile(previousStorageKey, uploadResponse.storageKey(), documentId);
 
                 log.info("Document generated successfully: {} (version: {}) -> stored as {}",
-                                response.documentNumber(), response.documentVersion(), customKey);
+                                response.documentNumber(), response.documentVersion(), uploadResponse.storageKey());
                 return response;
         }
 
         /**
-         * When the document no longer awaits this generation, deletes the object this attempt uploaded unless the
-         * document now points at it (a duplicate delivery may have completed it under the same key). Compared with the
-         * document as it is now, never as it was before rendering. Best-effort: a failed read or delete is logged.
+         * After a failed persist, deletes the object this attempt uploaded unless the document now points at exactly
+         * that key (the persist may have committed, or a duplicate delivery of this attempt may have). Compared with
+         * the document as it is now, never as it was before rendering. Another attempt's object is never touched: each
+         * attempt has its own key. Best-effort, and nothing is deleted when the document cannot be re-read.
          *
          * @return true when the document is no longer generating; false when it still is or could not be read
          */
-        private boolean discardUploadIfSuperseded(UUID documentId, String uploadedKey) {
+        private boolean discardUnreferencedUpload(UUID documentId, String uploadedKey) {
                 DocumentGenerationTransactionService.CurrentDocument current;
                 try {
                         current = transactionService.currentDocument(documentId);
@@ -263,11 +267,8 @@ public class DocumentEngineService {
                                         e.getMessage());
                         return false;
                 }
-                if (current.generating()) {
-                        return false;
-                }
                 deleteReplacedFile(uploadedKey, current.storageKey(), documentId);
-                return true;
+                return !current.generating();
         }
 
         /**

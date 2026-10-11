@@ -147,7 +147,7 @@ class DocumentGenerationCompletionGuardTest {
             mock(DocumentSelectionRepository.class), mock(WordFileTemplateRenderer.class),
             mock(DataFetcherService.class), mock(DocumentDataResolver.class));
 
-    private static final String UPLOADED_KEY = "generated/excel/Invoice_N2.xlsx";
+    private static final String UPLOADED_KEY = "generated/excel/Invoice_N2_5c1f6a52-3333-4333-8333-333333333333.xlsx";
 
     @Test
     void aSupersededGenerationDeletesOnlyTheObjectItUploaded() {
@@ -163,8 +163,8 @@ class DocumentGenerationCompletionGuardTest {
 
     @Test
     void aSupersededGenerationNeverDeletesTheDocumentsOwnFile() {
-        givenEngineGeneration(OLD_KEY, OLD_KEY, superseded()); // same deterministic key: the upload overwrote it
-        givenCurrentDocument(false, OLD_KEY);
+        givenEngineGeneration(OLD_KEY, UPLOADED_KEY, superseded());
+        givenCurrentDocument(false, UPLOADED_KEY); // the document points at exactly the key this attempt uploaded
 
         assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice"))
                 .isInstanceOf(GenerationSupersededException.class);
@@ -187,9 +187,9 @@ class DocumentGenerationCompletionGuardTest {
     }
 
     @Test
-    void aDuplicateDeliveryThatCompletedUnderTheSameKeyKeepsItsFile() {
+    void aPersistThatCommittedDespiteTheConflictKeepsItsFile() {
         givenEngineGeneration(OLD_KEY, UPLOADED_KEY, conflict());
-        givenCurrentDocument(false, UPLOADED_KEY); // completed first by the other delivery, under the same key
+        givenCurrentDocument(false, UPLOADED_KEY); // the document references exactly this upload
 
         assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice"))
                 .isInstanceOf(GenerationSupersededException.class);
@@ -198,14 +198,16 @@ class DocumentGenerationCompletionGuardTest {
     }
 
     @Test
-    void aConflictLeavingTheDocumentGeneratingIsRetriedAsBeforeAndKeepsTheUpload() {
+    void aConflictLeavingTheDocumentGeneratingIsRetriedAsBeforeAndDiscardsTheUpload() {
         ObjectOptimisticLockingFailureException conflict = conflict();
         givenEngineGeneration(OLD_KEY, UPLOADED_KEY, conflict);
         givenCurrentDocument(true, OLD_KEY);
 
         assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice")).isSameAs(conflict);
 
-        verify(storage, never()).deleteFile(anyString());
+        // the retry uploads under a new key, so this one would be orphaned; the document's own file stays
+        verify(storage).deleteFile(UPLOADED_KEY);
+        verify(storage, never()).deleteFile(OLD_KEY);
     }
 
     @Test
@@ -244,7 +246,7 @@ class DocumentGenerationCompletionGuardTest {
 
     @Test
     void anAttemptTheDocumentMovedOnFromWhileRenderingUploadsNothing() {
-        GeneratedDocument doc = givenEngineGeneration(OLD_KEY, OLD_KEY, null);
+        GeneratedDocument doc = givenEngineGeneration(OLD_KEY, UPLOADED_KEY, null);
         doc.setGenerationAttempts(1);
         when(excelRenderer.render(anyString(), any())).thenAnswer(inv -> {
             doc.setGenerationAttempts(2); // requeued while attempt 1 rendered
@@ -255,8 +257,8 @@ class DocumentGenerationCompletionGuardTest {
                 .isInstanceOf(GenerationSupersededException.class)
                 .hasMessageContaining("moved on to generation attempt 2");
 
-        // nothing written under the key the newer attempt shares, nothing stored, nothing deleted
-        verify(storage, never()).uploadFileWithKey(any(), anyString(), anyString());
+        // nothing uploaded, nothing stored, nothing deleted
+        verify(storage, never()).uploadFile(any(byte[].class), anyString(), anyString(), anyString());
         verify(engineTx, never()).persistGeneratedFile(any(), anyInt(), any(), anyString());
         verify(storage, never()).deleteFile(anyString());
     }
@@ -268,7 +270,7 @@ class DocumentGenerationCompletionGuardTest {
 
         engine.generateDocument(docId, "EXCEL", null, "alice", 2);
 
-        verify(storage).uploadFileWithKey(any(), anyString(), anyString());
+        verify(storage).uploadFile(any(byte[].class), anyString(), anyString(), anyString());
         verify(engineTx).persistGeneratedFile(eq(docId), eq(2), any(), anyString());
     }
 
@@ -311,7 +313,7 @@ class DocumentGenerationCompletionGuardTest {
         when(rendered.context().documentNumber()).thenReturn("N1");
         when(engineTx.loadAndRender(any(), any(DocumentFormat.class))).thenReturn(rendered);
         when(excelRenderer.render(anyString(), any())).thenReturn(new byte[] { 1 });
-        when(storage.uploadFileWithKey(any(), anyString(), anyString())).thenReturn(
+        when(storage.uploadFile(any(byte[].class), anyString(), anyString(), anyString())).thenReturn(
                 new FileUploadResponse("f.xlsx", uploadedKey, null, "x", 1L, "ok"));
         if (persistFailure == null) {
             when(engineTx.persistGeneratedFile(any(), anyInt(), any(), anyString()))

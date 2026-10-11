@@ -15,7 +15,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
 
 import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
@@ -61,7 +60,7 @@ class DocumentEngineExcelOutputTest {
         when(tx.loadAndRender(any(), any(DocumentFormat.class))).thenReturn(rendered);
         when(excelRenderer.render(anyString(), any())).thenReturn(new byte[] { 1 });
         when(conversion.toPdf(any(), anyString())).thenReturn(new byte[] { 2 });
-        when(storage.uploadFileWithKey(any(), anyString(), anyString())).thenReturn(
+        when(storage.uploadFile(any(byte[].class), anyString(), anyString(), anyString())).thenReturn(
                 new FileUploadResponse("x", "generated/excel/Invoice_N1.xlsx", null, "x", 1L, "ok"));
         when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
     }
@@ -78,9 +77,7 @@ class DocumentEngineExcelOutputTest {
 
         engine.generateDocument(docId, "EXCEL", null, "alice");
 
-        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
-        verify(storage).uploadFileWithKey(any(), key.capture(), eq(XLSX_MIME));
-        assertThat(key.getValue()).isEqualTo("generated/excel/Invoice_N1.xlsx");
+        verify(storage).uploadFile(any(byte[].class), eq("Invoice_N1.xlsx"), eq(XLSX_MIME), eq("generated/excel"));
         verify(tx).persistGeneratedFile(any(), anyInt(), any(), eq(XLSX_MIME));
     }
 

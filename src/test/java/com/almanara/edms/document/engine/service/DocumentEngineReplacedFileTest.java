@@ -36,7 +36,7 @@ import com.almanara.edms.file.service.FileStorageService;
 /** The previous object of a requeued document is deleted only after its replacement is stored and persisted. */
 class DocumentEngineReplacedFileTest {
 
-    private static final String NEW_KEY = "generated/excel/Invoice_N1.xlsx";
+    private static final String NEW_KEY = "generated/excel/Invoice_N1_5c1f6a52-2222-4222-8222-222222222222.xlsx";
     private static final String OLD_KEY = "generated/excel/inv/INV-1_5c1f6a52-1111-4111-8111-111111111111.xlsx";
 
     private final DocumentGenerationTransactionService tx = mock(DocumentGenerationTransactionService.class);
@@ -66,7 +66,7 @@ class DocumentEngineReplacedFileTest {
         when(rendered.context().documentNumber()).thenReturn("N1");
         when(tx.loadAndRender(any(), any(DocumentFormat.class))).thenReturn(rendered);
         when(excelRenderer.render(anyString(), any())).thenReturn(new byte[] { 1 });
-        when(storage.uploadFileWithKey(any(), anyString(), anyString())).thenReturn(
+        when(storage.uploadFile(any(byte[].class), anyString(), anyString(), anyString())).thenReturn(
                 new FileUploadResponse("Invoice_N1.xlsx", NEW_KEY, null, "x", 1L, "ok"));
         when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenReturn(mock(GeneratedDocumentResponse.class));
     }
@@ -78,7 +78,7 @@ class DocumentEngineReplacedFileTest {
         engine.generateDocument(docId, "EXCEL", null, "alice");
 
         InOrder order = inOrder(storage, tx);
-        order.verify(storage).uploadFileWithKey(any(), anyString(), anyString());
+        order.verify(storage).uploadFile(any(byte[].class), anyString(), anyString(), anyString());
         order.verify(tx).persistGeneratedFile(any(), anyInt(), any(), anyString());
         order.verify(storage).deleteFile(OLD_KEY);
         verify(storage, times(1)).deleteFile(anyString());
@@ -88,7 +88,7 @@ class DocumentEngineReplacedFileTest {
 
     @Test
     void anUnchangedKeyIsNeverDeleted() {
-        doc.setStorageKey(NEW_KEY); // the same deterministic key is simply overwritten
+        doc.setStorageKey(NEW_KEY); // a document already pointing at the new key keeps it
 
         engine.generateDocument(docId, "EXCEL", null, "alice");
 
@@ -109,8 +109,8 @@ class DocumentEngineReplacedFileTest {
 
     @Test
     void aFailedUploadKeepsThePreviousObject() {
-        doThrow(new IllegalStateException("R2 unavailable")).when(storage).uploadFileWithKey(any(), anyString(),
-                anyString());
+        doThrow(new IllegalStateException("R2 unavailable")).when(storage).uploadFile(any(byte[].class), anyString(),
+                anyString(), anyString());
 
         assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice"))
                 .isInstanceOf(IllegalStateException.class);
@@ -120,13 +120,16 @@ class DocumentEngineReplacedFileTest {
     }
 
     @Test
-    void aFailedPersistKeepsThePreviousObject() {
+    void aFailedPersistKeepsThePreviousObjectAndDiscardsOnlyTheNewUpload() {
         when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenThrow(new IllegalStateException("db down"));
+        when(tx.currentDocument(docId))
+                .thenReturn(new DocumentGenerationTransactionService.CurrentDocument(true, OLD_KEY));
 
         assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice"))
                 .isInstanceOf(IllegalStateException.class);
 
-        verify(storage, never()).deleteFile(anyString());
+        verify(storage).deleteFile(NEW_KEY);
+        verify(storage, never()).deleteFile(OLD_KEY);
     }
 
     @Test
@@ -136,7 +139,7 @@ class DocumentEngineReplacedFileTest {
         assertThatThrownBy(() -> engine.generateDocument(docId, "EXCEL", null, "alice"))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        verify(storage, never()).uploadFileWithKey(any(), anyString(), anyString());
+        verify(storage, never()).uploadFile(any(byte[].class), anyString(), anyString(), anyString());
         verify(storage, never()).deleteFile(anyString());
     }
 
