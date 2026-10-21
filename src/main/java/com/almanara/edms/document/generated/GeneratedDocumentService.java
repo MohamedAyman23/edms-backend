@@ -643,6 +643,51 @@ public class GeneratedDocumentService
         return mapper.toResponse(saved);
     }
 
+    /**
+     * Bulk path (spec 011): stores a snapshot composed by the caller on a just-created DRAFT document, which stops
+     * following its source records, and marks it bulk-generated. Unlike {@link #unsync} nothing is resolved here.
+     */
+    @Transactional
+    public GeneratedDocumentResponse freezeWithSnapshot(UUID id, List<TableData> snapshot) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.getStatus() != GeneratedDocument.DocumentStatus.DRAFT || !doc.isSynced()) {
+            throw new ConflictException("Only a new, synced draft can be frozen with a snapshot: "
+                    + doc.getDocumentNumber());
+        }
+
+        doc.setDataSnapshot(snapshot);
+        doc.setSynced(false);
+        doc.setBulkGenerated(true);
+        GeneratedDocument saved = repository.save(doc);
+
+        auditLogService.logAction("GeneratedDocument", id.toString(), "UNSYNC", "synced=true", "synced=false");
+        return mapper.toResponse(saved);
+    }
+
+    /**
+     * Bulk path (spec 011): an explicit retry replaces the snapshot of a FAILED bulk-generated document with one the
+     * caller recomposed from current data. Any other document is refused, so a hand-made or edited snapshot is
+     * never overwritten.
+     */
+    @Transactional
+    public GeneratedDocumentResponse replaceBulkSnapshot(UUID id, List<TableData> snapshot) {
+        GeneratedDocument doc = getOrThrow(id);
+        if (doc.getStatus() != GeneratedDocument.DocumentStatus.FAILED || doc.isSynced()
+                || !doc.isBulkGenerated()) {
+            throw new ConflictException("Only a failed, unsynced bulk-generated document can have its snapshot "
+                    + "replaced: " + doc.getDocumentNumber());
+        }
+
+        documentDataResolver.requireRegisteredTables(snapshot);
+
+        Object before = DocumentDataAuditSummary.ofSnapshot(doc.getDataSnapshot());
+        doc.setDataSnapshot(snapshot);
+        GeneratedDocument saved = repository.save(doc);
+        auditLogService.logAction("GeneratedDocument", id.toString(), "SNAPSHOT_UPDATE", before,
+                DocumentDataAuditSummary.ofSnapshot(snapshot));
+        return mapper.toResponse(saved);
+    }
+
     /** What the document renders from right now: live data while synced, the frozen snapshot after. */
     @Transactional(readOnly = true)
     public List<TableData> getData(UUID id) {

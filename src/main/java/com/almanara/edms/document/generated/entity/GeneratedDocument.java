@@ -83,6 +83,10 @@ public class GeneratedDocument extends BaseEntity {
     @Column(name = "data_snapshot", columnDefinition = "jsonb")
     private List<TableData> dataSnapshot;
 
+    /** True only for a document created by the bulk path. Server-owned: never set from a request or the mapper. */
+    @Column(name = "bulk_generated", nullable = false)
+    private boolean bulkGenerated = false;
+
     public enum DocumentStatus {
         DRAFT,
         PROCESSING,

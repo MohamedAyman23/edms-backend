@@ -35,6 +35,13 @@ public interface GeneratedDocumentRepository extends BaseRepository<GeneratedDoc
         /** The active documents linked to a shipment (the derived side of {@code generated_documents.shipment_id}). */
         List<GeneratedDocument> findByShipmentIdAndActiveTrue(UUID shipmentId);
 
+        /**
+         * The active documents of one type linked to a shipment whose status is not {@code status} (spec 011 DUP:
+         * callers pass CANCELLED). Bounded by the V21 shipment index and the V2 document-type index.
+         */
+        List<GeneratedDocument> findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(UUID shipmentId,
+                        UUID documentTypeId, GeneratedDocument.DocumentStatus status);
+
         // ========== EXISTENCE CHECK ==========
 
         boolean existsByDocumentNumber(String documentNumber);

@@ -47,6 +47,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "userStatus", ignore = true)
     @Mapping(target = "synced", ignore = true)
     @Mapping(target = "dataSnapshot", ignore = true)
+    @Mapping(target = "bulkGenerated", ignore = true)
     GeneratedDocument toEntity(GeneratedDocumentRequest request);
 
     @Override
@@ -78,5 +79,6 @@ public interface GeneratedDocumentMapper
             + "new java.util.LinkedHashMap<String, String>(request.runtimeValues()))")
     @Mapping(target = "synced", ignore = true)
     @Mapping(target = "dataSnapshot", ignore = true)
+    @Mapping(target = "bulkGenerated", ignore = true)
     void updateEntityFromRequest(GeneratedDocumentRequest request, @MappingTarget GeneratedDocument entity);
 }
