@@ -35,6 +35,7 @@ public interface DocumentTypeMapper
         @Mapping(target = "active", ignore = true)
         @Mapping(target = "userStatus", ignore = true)
         @Mapping(target = "defaultTemplate", ignore = true)
+        @Mapping(target = "shipmentDefault", ignore = true)
         DocumentType toEntity(DocumentTypeRequest request);
 
         @Override
@@ -48,6 +49,7 @@ public interface DocumentTypeMapper
         @Mapping(target = "active", ignore = true)
         @Mapping(target = "userStatus", ignore = true)
         @Mapping(target = "defaultTemplate", ignore = true)
+        @Mapping(target = "shipmentDefault", ignore = true)
         void updateEntityFromRequest(
                         DocumentTypeRequest request,
                         @MappingTarget DocumentType entity);

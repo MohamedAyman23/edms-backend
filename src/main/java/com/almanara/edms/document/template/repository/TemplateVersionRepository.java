@@ -5,6 +5,7 @@ import com.almanara.edms.document.template.entity.TemplateVersion;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,4 +31,15 @@ public interface TemplateVersionRepository extends BaseRepository<TemplateVersio
     Optional<TemplateVersion> findLatestPublishedVersionByDocumentTypeAndFormat(
         @Param("documentTypeId") UUID documentTypeId,
         @Param("format") String format);
+
+    /** One row per document type and format that has a published version (one query for any number of types). */
+    @Query("""
+        SELECT DISTINCT new com.almanara.edms.document.template.repository.PublishedFormat(
+            tv.template.documentType.id, tv.template.format)
+        FROM TemplateVersion tv
+        WHERE tv.template.documentType.id IN :documentTypeIds
+          AND tv.status = 'PUBLISHED'
+    """)
+    List<PublishedFormat> findPublishedFormatsByDocumentTypeIds(
+        @Param("documentTypeIds") Collection<UUID> documentTypeIds);
 }

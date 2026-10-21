@@ -37,4 +37,11 @@ public class DocumentType extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "default_template_id")
     private Template defaultTemplate;
+
+    /**
+     * Part of the set a shipment's bulk document generation falls back to (spec 011 DEF). Server-owned: it is
+     * changed only through {@code PUT /document-types/shipment-defaults}, never by the type's own request.
+     */
+    @Column(name = "shipment_default", nullable = false)
+    private boolean shipmentDefault = false;
 }

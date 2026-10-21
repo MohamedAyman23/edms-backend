@@ -4,12 +4,15 @@ import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.web.AbstractCrudController;
 import com.almanara.edms.document.type.dto.DocumentTypeRequest;
 import com.almanara.edms.document.type.dto.DocumentTypeResponse;
+import com.almanara.edms.document.type.dto.ShipmentDefaultView;
+import com.almanara.edms.document.type.dto.ShipmentDefaultsRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,10 +24,34 @@ import java.util.UUID;
 public class DocumentTypeController extends AbstractCrudController<UUID, DocumentTypeResponse, DocumentTypeRequest> {
 
     private final DocumentTypeService service;
+    private final ShipmentDefaultsService shipmentDefaults;
 
     @Override
     protected DocumentTypeService service() {
         return service;
+    }
+
+    /**
+     * Spec 011 DEF. Full readiness (reason, published formats) only for a holder of {@code DOCUMENT_TYPE_READ};
+     * a caller with just {@code DOCUMENT_GENERATE} gets id, code, name and ready.
+     */
+    @GetMapping("/shipment-defaults")
+    @PreAuthorize("hasAnyAuthority('DOCUMENT_TYPE_READ', 'DOCUMENT_GENERATE')")
+    public ResponseEntity<List<ShipmentDefaultView>> shipmentDefaults(Authentication authentication) {
+        return ResponseEntity.ok(shipmentDefaults.list(canReadDocumentTypes(authentication)));
+    }
+
+    @PutMapping("/shipment-defaults")
+    @PreAuthorize("hasAuthority('DOCUMENT_TYPE_UPDATE')")
+    public ResponseEntity<List<ShipmentDefaultView>> replaceShipmentDefaults(
+            @Valid @RequestBody ShipmentDefaultsRequest request, Authentication authentication) {
+        return ResponseEntity.ok(
+                shipmentDefaults.replace(request.documentTypeIds(), canReadDocumentTypes(authentication)));
+    }
+
+    private static boolean canReadDocumentTypes(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+                .anyMatch(authority -> "DOCUMENT_TYPE_READ".equals(authority.getAuthority()));
     }
 
     @Override
