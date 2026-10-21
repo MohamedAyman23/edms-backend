@@ -3,6 +3,7 @@ package com.almanara.edms.document.engine.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -59,7 +60,10 @@ class LibreOfficeExternalImageContainerTest {
     void startImageServer() throws Exception {
         assumeTrue(run(List.of("docker", "image", "inspect", IMAGE), 60).exit == 0,
                 "Docker or image " + IMAGE + " is not available");
-        server = HttpServer.create(new InetSocketAddress("0.0.0.0", 0), 0);
+        // Loopback only: Docker Desktop forwards host.docker.internal to the host's loopback, and an all-interfaces
+        // bind would expose the server to the LAN for the test's duration. Where the container cannot reach it (e.g.
+        // native Linux Docker, whose host-gateway is the bridge address), the fetch controls below fail the test.
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
             requests.add(exchange.getRequestURI().getPath());
             exchange.getResponseHeaders().add("Content-Type", "image/png");
@@ -166,6 +170,11 @@ class LibreOfficeExternalImageContainerTest {
 
     @Test
     void anExternalWorkbookFormulaStillRendersItsCachedValueAfterStripping() throws Exception {
+        // reachability control, so that "no request" below cannot come from a server the container cannot reach
+        convertInContainer(OoxmlLinkFixtures.docxLinkedImage(url("probe.png")), "docx");
+        assertThat(requests).contains("/probe.png");
+        requests.clear();
+
         byte[] source = OoxmlLinkFixtures.xlsxExternalWorkbookFormula(url("ext.xlsx"));
 
         String asIs = new String(convertInContainer(source, "xlsx", "csv"), StandardCharsets.UTF_8).trim();
