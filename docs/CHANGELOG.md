@@ -2,6 +2,29 @@
 
 All notable changes to the Raabit Trade EDMS project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- HR employee onboarding can no longer hand out a role that carries a user, role or permission administration
+  permission, `AUDIT_READ`, a system-settings change or purge permission, or `SYSTEM_METRICS_READ`. The previous block
+  list named five permissions that do not exist and let `USER_UPDATE` and the `PERMISSION_*` writes through (DOC-GAP-11).
+
+- A permission that a role holds can no longer be renamed, and no permission can be renamed from or to a
+  system-level name (renaming re-pointed an authority for every holder without any grant check).
+- A role's name no longer becomes an authority. A role named, for example, `UPDATE` gave its members the
+  `ROLE_UPDATE` permission without any grant check; only permission names are authorities now (DL-20).
+- A permission rename and a role edit that grants the same permission can no longer interleave so that the role ends
+  up holding the renamed permission unchecked; the two now wait for each other (DL-19).
+- Bulk document generation and retry-all re-check the caller's read permissions against the shipment tables actually
+  read, so a party or port linked to the shipment a moment after the access check is refused (403) instead of being
+  copied into a document snapshot (DL-21).
+
+### Fixed
+- Deleted lists and purge of document selections and system settings check their seeded permissions, so administrators
+  can use them (DOC-GAP-01; the generated-document equivalents stay closed until a permission is seeded).
+- `LIBREOFFICE_TIMEOUT_SECONDS` now sets the PDF conversion timeout (default 120); a value below 1 stops startup
+  (DOC-GAP-09).
+
 ## [0.1.0] - 2026-08-11
 
 ### Added
@@ -75,4 +98,4 @@ All notable changes to the Raabit Trade EDMS project will be documented in this 
 
 ---
 
-[Back to Documentation](./docs/README.md)
+[Back to Documentation](./README.md)

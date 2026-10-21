@@ -24,13 +24,13 @@ Authorization: Bearer <access_token>
 | **User Management** | `/users` | [authentication.md](./authentication.md) |
 | **Role Management** | `/roles` | [authentication.md](./authentication.md) |
 | **Permission Management** | `/permissions` | [authentication.md](./authentication.md) |
-| **Master Data** | Various | [master-data.md](./master-data.md) |
+| **Master Data** | Various | [API catalogue](../requirements/api-catalogue.md) |
 | **Document Management** | `/documents`, `/document-types`, etc. | [documents.md](./documents.md) |
-| **Shipment Management** | `/shipments`, `/containers` | [shipments.md](./shipments.md) |
-| **Email** | `/email` | [email.md](./email.md) |
-| **Audit** | `/audit-logs` | [audit.md](./audit.md) |
-| **Settings** | `/settings` | [settings.md](./settings.md) |
-| **Reports** | `/reports` | [settings.md](./settings.md) |
+| **Shipment Management** | `/shipments`, `/containers` | [API catalogue: shipment](../requirements/api-catalogue.md#shipment) |
+| **Email** | `/email` | [API catalogue: email](../requirements/api-catalogue.md#email) |
+| **Audit** | `/audit-logs` | [API catalogue: audit](../requirements/api-catalogue.md#audit) |
+| **Settings** | `/settings` | [API catalogue: settings](../requirements/api-catalogue.md#settings) |
+| **Reports** | `/reports` | [API catalogue: reporting](../requirements/api-catalogue.md#reporting) |
 
 ## Common Query Parameters
 

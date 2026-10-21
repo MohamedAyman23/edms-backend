@@ -35,9 +35,9 @@ The Raabit Trade EDMS follows a **Modular Monolith** architecture – a single d
 ## Related Documents
 
 - [System Architecture](./system-architecture.md)
-- [Database Schema](./database-schema.md)
-- [Security Architecture](./security-architecture.md)
-- [Document Generation Flow](./document-generation-flow.md)
+- [Database Schema](../requirements/data-model.md)
+- [Security Architecture](../requirements/SRS.md#10-security-requirements-nfr-sec)
+- [Document Generation Flow](./architecture-and-decisions.md#31-document-generation-manual--vt)
 
 ---
 

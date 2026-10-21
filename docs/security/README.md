@@ -86,7 +86,7 @@ The application includes security headers via Spring Security defaults:
 ## Related Documents
 
 - [Roles and Permissions](./roles-and-permissions.md)
-- [Authentication Flow](./authentication-flow.md)
+- [Authentication Flow](../requirements/SRS.md#41-security-fr-sec)
 
 ---
 

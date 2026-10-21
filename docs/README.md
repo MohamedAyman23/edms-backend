@@ -4,11 +4,13 @@ Welcome to the **Raabit Trade Export Documentation Management System (EDMS)** do
 
 ## Table of Contents
 
+**Start here: [Documentation index](./DOCUMENTATION-INDEX.md)** — BRD, SRS, user manual, operations guide, architecture and decisions, traceability (2026-10-19, verified against the code).
+
 1. [API Documentation](./api/README.md)
 2. [Architecture](./architecture/README.md)
 3. [Deployment Guide](./deployment/README.md)
 4. [User Manual](./user-manual/README.md)
-5. [Development Guide](./development/README.md)
+5. [Development Guide](./development/setup-guide.md)
 6. [Security](./security/README.md)
 
 ## Quick Links
@@ -36,14 +38,14 @@ The **Raabit Trade EDMS** is a comprehensive export documentation management sys
 | Layer | Technology |
 |-------|------------|
 | Language | Java 21 |
-| Framework | Spring Boot 4.1.0 |
+| Framework | Spring Boot 4.1 (4.1.0 at HEAD `cc32464`; 4.1.1 in the uncommitted BR-033 `pom.xml`) |
 | Security | Spring Security + JWT |
 | Database | PostgreSQL 16 |
 | Migration | Flyway |
 | Caching | Redis |
 | Messaging | RabbitMQ |
 | File Storage | Cloudflare R2 |
-| Document Generation | Thymeleaf + OpenHTMLToPDF + Apache POI |
+| Document Generation | Apache POI (Excel/Word templates), OpenHTMLToPDF/PDFBox, LibreOffice (Office → PDF) |
 | Email | Microsoft Graph API |
 | Container | Docker + Docker Compose |
 

@@ -1,5 +1,9 @@
 # Getting Started – User Manual
 
+> **Note (2026-10-19):** this page describes screens (Dashboard, menus) of a client application that is not part of
+> this repository; its navigation could not be verified. The verified, complete task reference is the
+> [user manual](user-manual.md); the [index](../DOCUMENTATION-INDEX.md) explains the status labels.
+
 ## Welcome
 
 Welcome to the **Almanara Export Documentation Management System (EDMS)**. This guide will help you set up and start using the system.
