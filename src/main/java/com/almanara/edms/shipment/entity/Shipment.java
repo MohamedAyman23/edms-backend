@@ -4,6 +4,7 @@ import com.almanara.edms.common.entity.BaseEntity;
 import com.almanara.edms.consignee.entity.Consignee;
 import com.almanara.edms.customer.entity.Customer;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
+import com.almanara.edms.document.generated.entity.RuntimeValuesConverter;
 import com.almanara.edms.freightforwarder.entity.FreightForwarder;
 import com.almanara.edms.incoterm.entity.Incoterm;
 import com.almanara.edms.notifyparty.entity.NotifyParty;
@@ -21,8 +22,10 @@ import lombok.Setter;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -158,6 +161,15 @@ public class Shipment extends BaseEntity {
      */
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
+
+    /**
+     * Custom values (spec 011 CV): string key/value pairs that seed the runtime values of the documents generated
+     * for this shipment. Changed only through the custom-values endpoint, never through the shipment DTOs. A NULL
+     * column reads back as an immutable empty map, so callers copy before changing.
+     */
+    @Convert(converter = RuntimeValuesConverter.class)
+    @Column(name = "custom_values", columnDefinition = "TEXT")
+    private Map<String, String> customValues = new HashMap<>();
 
     /**
      * List of containers in this shipment.

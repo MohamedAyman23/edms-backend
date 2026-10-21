@@ -20,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
  * snapshot or the typed values can hold customer, price or bank data, so the log gets table row counts (or value
  * keys) and a SHA-256 of the canonical JSON, which is enough to see that, and roughly how, the data changed.
  */
-final class DocumentDataAuditSummary {
+public final class DocumentDataAuditSummary {
 
     private static final JsonMapper CANONICAL = JsonMapper.builder()
             .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
@@ -45,7 +45,7 @@ final class DocumentDataAuditSummary {
     }
 
     /** {@code null} for no values, so the audit row has no old value. */
-    static Map<String, Object> ofRuntimeValues(Map<String, String> values) {
+    public static Map<String, Object> ofRuntimeValues(Map<String, String> values) {
         if (values == null) {
             return null;
         }

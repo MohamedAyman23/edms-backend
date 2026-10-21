@@ -530,6 +530,9 @@ public class DataFetcherService {
                         Attribute<?, ?> attribute;
 
                         try {
+                                if (isExcludedField(entityClass, field)) {
+                                        throw new IllegalArgumentException(field);
+                                }
                                 attribute = managedType.getAttribute(field);
 
                         } catch (IllegalArgumentException e) {
@@ -622,8 +625,20 @@ public class DataFetcherService {
                                 .filter(attribute -> !attribute.isAssociation()
                                                 && !attribute.isCollection())
                                 .map(attribute -> attribute.getName())
+                                .filter(name -> !isExcludedField(entityClass, name))
                                 .sorted()
                                 .toList();
+        }
+
+        /**
+         * Columns that are never document data. Shipment custom values reach documents only as runtime values
+         * (spec 011 CV, decision D-B), so they are neither snapshotted, resolved nor mappable as a field.
+         */
+        private static final Map<Class<?>, Set<String>> EXCLUDED_FIELDS = Map.of(
+                        com.almanara.edms.shipment.entity.Shipment.class, Set.of("customValues"));
+
+        private static boolean isExcludedField(Class<?> entityClass, String field) {
+                return EXCLUDED_FIELDS.getOrDefault(entityClass, Set.of()).contains(field);
         }
 
         /**

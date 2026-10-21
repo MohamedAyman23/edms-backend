@@ -67,6 +67,7 @@ public interface ShipmentMapper extends EntityMapper<Shipment, ShipmentResponse,
     @Mapping(target = "governmentFiles", ignore = true)
     @Mapping(target = "status", source = "status", qualifiedByName = "toStatus")
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "customValues", ignore = true)
     Shipment toEntity(ShipmentRequest request);
 
     @Override
@@ -95,6 +96,7 @@ public interface ShipmentMapper extends EntityMapper<Shipment, ShipmentResponse,
     // Number changes are validated and applied by ShipmentService.update; a request that omits it must not
     // null out the stored (NOT NULL) number.
     @Mapping(target = "shipmentNumber", ignore = true)
+    @Mapping(target = "customValues", ignore = true)
     void updateEntityFromRequest(ShipmentRequest request, @MappingTarget Shipment entity);
 
     @Named("toStatus")
