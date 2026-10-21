@@ -1084,3 +1084,10 @@ under the existing authorization, then PC-VERIFY after the user approves the wor
 
 Production deployment readiness: not verifiable (no infrastructure); classified in `release-readiness.md` 4.1.
 Any build-input change voids EV-R21-5 and the delegated acceptance record.
+
+### 24.8 Local commits (2026-10-21; evidence EV-R21-8, EV-R21-9)
+| Gate | State | Missing prerequisites |
+|---|---|---|
+| COMMIT-GATE | **DONE for C-0..C-12** (13 local commits, `83f24d6`..`9ffca42`) | C-13: the owner's execution-plan section 11 exception for the `pom.xml` F2 hunk |
+| PC-VERIFY | **NOT PASSED** (informative full suite on `9ffca42` green, EV-R21-9) | C-13 decision; the owner's approval of the worktree add/remove |
+| Push | not authorized | the owner's decision after review |
