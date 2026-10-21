@@ -72,7 +72,10 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "userStatus", ignore = true) // ignore userStatus when updating entity from request
     @Mapping(target = "documentNumber", ignore = true) // allocated by the numbering service; immutable
     // ===== CHANGED: Removed "ignore = true" so MapStruct maps it =====
-    @Mapping(target = "runtimeValues", source = "runtimeValues")
+    // The loaded map can be the converter's immutable Map.of() (NULL column) and Hibernate may not see an in-place
+    // change, so the update replaces the map instead of letting MapStruct clear() and putAll() into it.
+    @Mapping(target = "runtimeValues", expression = "java(request.runtimeValues() == null ? null : "
+            + "new java.util.LinkedHashMap<String, String>(request.runtimeValues()))")
     @Mapping(target = "synced", ignore = true)
     @Mapping(target = "dataSnapshot", ignore = true)
     void updateEntityFromRequest(GeneratedDocumentRequest request, @MappingTarget GeneratedDocument entity);
