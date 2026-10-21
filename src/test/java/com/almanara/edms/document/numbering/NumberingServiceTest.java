@@ -166,6 +166,30 @@ class NumberingServiceTest {
         verify(repository).save(existing);
     }
 
+    // T030.1: both deactivation sites throw the typed subtype, still a ConflictException with the same message
+    @Test
+    void deactivatedConfigurationThrowsNumberingInactiveException() {
+        givenConfig(ResetPolicy.NEVER);
+        NumberingConfiguration config = repository.findByDocumentTypeCode("INV").orElseThrow();
+        config.setActive(false);
+
+        assertThatThrownBy(() -> service.generateNextNumber("INV"))
+                .isExactlyInstanceOf(NumberingInactiveException.class)
+                .isInstanceOf(com.almanara.edms.common.exception.ConflictException.class)
+                .hasMessage("Numbering is deactivated for document type: INV");
+        verify(entityManager, never()).createNativeQuery(anyString(), eq(Long.class));
+    }
+
+    @Test
+    void configurationDeactivatedBeforeTheAtomicUpdateThrowsNumberingInactiveException() {
+        givenConfig(ResetPolicy.NEVER);
+        when(query.getSingleResult()).thenThrow(new jakarta.persistence.NoResultException());
+
+        assertThatThrownBy(() -> service.generateNextNumber("INV"))
+                .isExactlyInstanceOf(NumberingInactiveException.class)
+                .hasMessage("Numbering is deactivated for document type: INV");
+    }
+
     private void givenConfig(ResetPolicy policy) {
         NumberingConfiguration config = new NumberingConfiguration();
         config.setId(configId);

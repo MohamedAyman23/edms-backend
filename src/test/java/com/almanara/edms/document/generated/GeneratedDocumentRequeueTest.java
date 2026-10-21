@@ -19,9 +19,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mapstruct.factory.Mappers;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.generated.entity.GeneratedDocument.DocumentStatus;
 import com.almanara.edms.document.generated.entity.GenerationStatus;
@@ -186,8 +188,11 @@ class GeneratedDocumentRequeueTest {
         doThrow(new ObjectOptimisticLockingFailureException(GeneratedDocument.class, id)).when(repository)
                 .saveAndFlush(any());
 
+        // the bulk retry classifies a lost race by this cause, so the real service must keep it
         assertThatThrownBy(() -> service.requeueForGeneration(id, "bob")).isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("already being requeued");
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("already being requeued")
+                .hasCauseInstanceOf(OptimisticLockingFailureException.class);
 
         verify(audit, never()).logAction(any(), any(), any(), any(), any());
     }

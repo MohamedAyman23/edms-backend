@@ -136,7 +136,7 @@ public class NumberingService {
     }
 
     private static ConflictException deactivated(String documentTypeCode) {
-        return new ConflictException("Numbering is deactivated for document type: " + documentTypeCode);
+        return new NumberingInactiveException("Numbering is deactivated for document type: " + documentTypeCode);
     }
 
     /**

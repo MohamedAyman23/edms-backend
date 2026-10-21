@@ -195,7 +195,7 @@ public class GeneratedDocumentService
         TemplateVersion templateVersion = defaultTemplateVersion(documentType, format)
                 .or(() -> templateVersionRepository
                         .findLatestPublishedVersionByDocumentTypeAndFormat(documentType.getId(), format))
-                .orElseThrow(() -> new ConflictException(
+                .orElseThrow(() -> new NoPublishedTemplateException(
                         "No published template found for format: " + format + ". Please publish a template first."));
 
         UUID templateVersionId = templateVersion.getId();
@@ -537,7 +537,7 @@ public class GeneratedDocumentService
         try {
             saved = repository.saveAndFlush(doc);
         } catch (org.springframework.dao.OptimisticLockingFailureException e) {
-            throw new ConflictException("Document is already being requeued: " + id);
+            throw new ConflictException("Document is already being requeued: " + id, e);
         }
 
         auditLogService.logAction("GeneratedDocument", id.toString(), "REQUEUE", old.name(),
