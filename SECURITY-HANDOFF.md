@@ -196,7 +196,7 @@ Removed `spring.flyway.ignore-migration-patterns=*:missing,*:ignored` from the t
 - **Housekeeping:** the `spring.flyway.repair` placeholder in `META-INF/additional-spring-configuration-metadata.json` is an IDE-hint entry with no runtime effect (left in place); two anonymous Docker volumes (ids starting `5eb318b30a73` and `540dcdeaee79`) were left by a disposable integration-test run, ownership inferred from timing and not verified, not removed.
 - **Spec 011** (shipment document auto-generation) is on hold. *(Superseded by §7a.)*
 
-## 7a. Update 2026-10-19 — Spec 011 (BR-042): security-relevant state (working tree, uncommitted)
+## 7a. Update 2026-10-19 — Spec 011 (BR-042): security-relevant state (recorded 2026-10-19 on the uncommitted working tree)
 
 - **Access:** bulk generation and retry-all require `DOCUMENT_GENERATE` + `SHIPMENT_READ` (method security, before
   any lookup, so the 403 is the same for existing and unknown shipments), then a strict check that the caller holds the
@@ -214,7 +214,12 @@ Removed `spring.flyway.ignore-migration-patterns=*:missing,*:ignored` from the t
 - **Test-only exposure fix (O6):** `LibreOfficeExternalImageContainerTest` binds its image server to loopback; the
   JVM's Private-profile inbound Allow rule had made the old wildcard listener LAN-reachable while the test ran. No host
   firewall setting was changed.
-- **Not verified:** effective grants and the V31/V33 status of any non-disposable database (operator handoff
+- **Database state (2026-10-21):** the local development database `almanara_edms_dev` was inspected read-only
+  (OPDB-1) and migrated to V32 under the owner's authorization; V33 was not applied and stays parked
+  (`spring.flyway.target=32`). The owner states that no production, staging or UAT database exists at present; none was
+  inspected. Before a v1 build first starts on any real target database, an authorized operator must run OPDB-1 on it
+  (`specs/011-shipment-document-auto-generation/opdb1/RUN-SHEET.md`).
+- **Not verified:** effective grants and the V31/V33 status of any future target database (operator handoff
   `specs/011-shipment-document-auto-generation/operator-handoff-db-status.md`); `.env.prod` and deploy-time overrides
   of `spring.flyway.*` (deploy checklist in the Spec 011 execution plan, section 18).
 
