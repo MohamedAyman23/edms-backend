@@ -1,24 +1,24 @@
 # Test inventory
 
-Generated on 2026-10-19 (counts refreshed 2026-10-20 from EV-R18-14) from the working tree (branch `main`, HEAD `cc32464` plus uncommitted work) by reading the source and by migrating a disposable Testcontainers PostgreSQL 16 database to V32 (the deployed chain). Regenerate rather than hand-edit; status legend in [the documentation index](../DOCUMENTATION-INDEX.md#status-legend).
+Generated on 2026-10-19 (counts refreshed 2026-10-21 from EV-R20-11) from the working tree (branch `main`, HEAD `5f54fab` plus uncommitted work) by reading the source and by migrating a disposable Testcontainers PostgreSQL 16 database to V32 (the deployed chain). Regenerate rather than hand-edit; status legend in [the documentation index](../DOCUMENTATION-INDEX.md#status-legend).
 
-Source: the surefire reports of the final O1 main required suite, Spec 011 evidence **EV-R18-14** (2026-10-20T19:18:19 to 19:36:22+03:00, exit 0): **275 classes, 2592 tests, 0 failures, 0 errors, 0 skipped** (EV-R15-8 had 274 / 2580 and EV-R13-16 270 / 2539; the eighth session added RoleServiceNeverOnboardableTest 14, PermissionCatalogueConsistencyPostgresTest 7, LibreOfficeTimeoutPropertyTest 11 and one EmployeeServiceRoleGrantTest test; the ninth session PermissionServiceSystemNameTest 7 and one more EmployeeServiceRoleGrantTest test; the tenth and eleventh sessions PermissionRenameGrantLockPostgresTest 2 and 9 tests in six existing classes; the twelfth session one ShipmentBulkGenerationIT test), including the `*IT` full-stack classes on throwaway containers. The 11 parked classes (125 tests, EV-R13-17) are outside v1 and not listed. A class whose name ends in "Postgres" + "Test" runs on a disposable PostgreSQL 16 (Testcontainers); `IT` runs the whole application over HTTP.
+Source: the surefire reports of the final O1 main required suite, Spec 011 evidence **EV-R20-11** (2026-10-21T11:42:56 to 12:01:55+03:00, exit 0): **279 classes, 2678 tests, 0 failures, 0 errors, 0 skipped** (EV-R18-14 had 275 / 2592; the fourteenth and fifteenth sessions added E2eFindingsRegressionIT 21, EntityMapperNotNullUpdateGuardTest 51, StorageObjectNotFoundTest 5, TemplateVersionPublishFileCheckTest 3, and 2 DocumentGenerationConsumerTest, 1 PasswordResetServiceTest and 3 ShipmentChildWriteCacheEvictionTest tests (E2E-F1..F13); EV-R15-8 had 274 / 2580 and EV-R13-16 270 / 2539; the eighth session added RoleServiceNeverOnboardableTest 14, PermissionCatalogueConsistencyPostgresTest 7, LibreOfficeTimeoutPropertyTest 11 and one EmployeeServiceRoleGrantTest test; the ninth session PermissionServiceSystemNameTest 7 and one more EmployeeServiceRoleGrantTest test; the tenth and eleventh sessions PermissionRenameGrantLockPostgresTest 2 and 9 tests in six existing classes; the twelfth session one ShipmentBulkGenerationIT test), including the `*IT` full-stack classes on throwaway containers. The 11 parked classes (125 tests, EV-R13-17) are outside v1 and not listed. A class whose name ends in "Postgres" + "Test" runs on a disposable PostgreSQL 16 (Testcontainers); `IT` runs the whole application over HTTP.
 
 | Area | Classes | Tests |
 |---|---|---|
 | [audit](#audit) | 10 | 44 |
-| [common](#common) | 22 | 154 |
+| [common](#common) | 24 | 226 |
 | [customer](#customer) | 1 | 5 |
-| [document.engine](#documentengine) | 91 | 980 |
+| [document.engine](#documentengine) | 91 | 983 |
 | [document.generated](#documentgenerated) | 17 | 287 |
 | [document.numbering](#documentnumbering) | 5 | 40 |
 | [document.selection](#documentselection) | 9 | 149 |
 | [document.signature](#documentsignature) | 3 | 24 |
-| [document.template](#documenttemplate) | 11 | 125 |
+| [document.template](#documenttemplate) | 12 | 128 |
 | [document.type](#documenttype) | 9 | 73 |
 | [email](#email) | 17 | 182 |
 | [evidence](#evidence) | 2 | 12 |
-| [file](#file) | 2 | 12 |
+| [file](#file) | 3 | 17 |
 | [finance.document](#financedocument) | 1 | 5 |
 | [finance.settings](#financesettings) | 3 | 17 |
 | [finance.summary](#financesummary) | 1 | 5 |
@@ -27,8 +27,8 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 | [order](#order) | 6 | 42 |
 | [partner](#partner) | 2 | 19 |
 | [product](#product) | 2 | 13 |
-| [security](#security) | 30 | 138 |
-| [shipment](#shipment) | 20 | 189 |
+| [security](#security) | 30 | 139 |
+| [shipment](#shipment) | 20 | 192 |
 | [support](#support) | 1 | 3 |
 
 ## audit
@@ -54,6 +54,7 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 | `ActuatorAuthorizationTest` | common.config | 5 |
 | `JacksonNumericStringCveTest` | common.config | 3 |
 | `SecurityConfigurationPropertiesTest` | common.config | 5 |
+| `EntityMapperNotNullUpdateGuardTest` | common.dto | 51 |
 | `LockNotAvailableClassifierTest` | common.exception | 30 |
 | `LockNotAvailablePostgresTest` | common.exception | 5 |
 | `UniqueIndexViolationsTest` | common.exception | 9 |
@@ -66,6 +67,7 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 | `OutboxPublisherRabbitConfirmTest` | common.outbox.service | 3 |
 | `ControllerAuthorizationGuardTest` | common.web | 4 |
 | `CrudEndpointAuthorizationTest` | common.web | 5 |
+| `E2eFindingsRegressionIT` | common.web | 21 |
 | `GlobalExceptionHandlerAuthTest` | common.web | 8 |
 | `GlobalExceptionHandlerLeakTest` | common.web | 5 |
 | `GlobalExceptionHandlerPartnerEmailConflictTest` | common.web | 7 |
@@ -95,7 +97,7 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 | `ChildRowsTest` | document.engine.dto | 7 |
 | `BulkTransactionRunnerPostgresTest` | document.engine.ledger | 10 |
 | `BulkTransactionRunnerTest` | document.engine.ledger | 3 |
-| `DocumentGenerationConsumerTest` | document.engine.messaging | 15 |
+| `DocumentGenerationConsumerTest` | document.engine.messaging | 17 |
 | `DocumentGenerationFailureRecovererTest` | document.engine.messaging | 7 |
 | `DocumentGenerationRetryFlowTest` | document.engine.messaging | 12 |
 | `ExcelTemplateAnalyzerTest` | document.engine.parser | 11 |
@@ -244,6 +246,7 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 | `TemplateServiceIdentityTest` | document.template.service | 7 |
 | `TemplateStorageKeyEnforcementTest` | document.template.service | 5 |
 | `TemplateStorageKeysTest` | document.template.service | 23 |
+| `TemplateVersionPublishFileCheckTest` | document.template.service | 3 |
 
 ## document.type
 
@@ -294,6 +297,7 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 |---|---|---|
 | `UploadLimitTest` | file | 3 |
 | `R2StorageConfigurationTest` | file.config | 9 |
+| `StorageObjectNotFoundTest` | file.service | 5 |
 
 ## finance.document
 
@@ -384,7 +388,7 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 | `LoginThrottleServiceOutageTest` | security.service | 1 |
 | `LoginThrottleServiceRedisTest` | security.service | 12 |
 | `LoginThrottleServiceWiringTest` | security.service | 1 |
-| `PasswordResetServiceTest` | security.service | 2 |
+| `PasswordResetServiceTest` | security.service | 3 |
 | `RefreshTokenRevocationRacePostgresTest` | security.service | 3 |
 | `RoleServicePermissionGrantTest` | security.service | 9 |
 | `PermissionServiceSystemNameTest` | security.service | 9 |
@@ -412,7 +416,7 @@ Source: the surefire reports of the final O1 main required suite, Spec 011 evide
 | `ShipmentDtosCustomValuesContractTest` | shipment.dto | 3 |
 | `ShipmentMapperTest` | shipment.mapper | 6 |
 | `ShipmentMapperUpdateTest` | shipment.mapper | 13 |
-| `ShipmentChildWriteCacheEvictionTest` | shipment.service | 8 |
+| `ShipmentChildWriteCacheEvictionTest` | shipment.service | 11 |
 | `ShipmentCustomValuesDataLossGuardTest` | shipment.service | 6 |
 | `ShipmentCustomValuesServiceTest` | shipment.service | 26 |
 | `ShipmentDocumentSelectionServiceTest` | shipment.service | 32 |

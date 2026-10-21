@@ -16,6 +16,7 @@ import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.document.signature.service.InvalidSignatureImageException;
+import com.almanara.edms.file.exception.StorageObjectNotFoundException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -81,10 +82,10 @@ public class DocumentGenerationConsumer {
             documentEngineService.generateDocument(docId, format, message.signatureId(), message.userId(),
                     message.attempt());
         } catch (MissingSelectedRowsException | MissingTemplateDataException | TemplateResourceLimitException
-                | InvalidSignatureImageException e) {
+                | InvalidSignatureImageException | StorageObjectNotFoundException e) {
             // A selected row was deleted/deactivated after validation, the template reads data the selection does
-            // not include, the template exceeds a resource limit, or the stored signature image is unusable:
-            // retrying cannot help.
+            // not include, the template exceeds a resource limit, the stored signature image is unusable, or a
+            // stored object (the template file) does not exist (E2E-F12): retrying cannot help.
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
             generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
             return; // acknowledged: FAILED, no retry, no dead letter

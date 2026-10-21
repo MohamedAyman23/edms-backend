@@ -3,6 +3,7 @@ package com.almanara.edms.audit.service;
 import com.almanara.edms.audit.entity.AuditLog;
 import com.almanara.edms.audit.repository.AuditLogRepository;
 import com.almanara.edms.common.entity.BaseEntity;
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.security.principal.AppUserPrincipal;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -186,6 +187,6 @@ public class AuditLogService {
     @Transactional(readOnly = true)
     public AuditLog findById(UUID id) {
         return auditLogRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Audit log not found: " + id));
+                .orElseThrow(() -> ResourceNotFoundException.of("Audit log", id));
     }
 }

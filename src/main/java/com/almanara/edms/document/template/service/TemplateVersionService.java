@@ -13,6 +13,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.document.engine.dto.AnalyzedTemplate;
 import com.almanara.edms.document.engine.dto.DocumentContext;
@@ -103,6 +104,12 @@ public class TemplateVersionService {
 
         if (version.getStatus() != TemplateVersion.Status.DRAFT) {
             throw new IllegalStateException("Only DRAFT versions can be published.");
+        }
+        // A published version is what generation renders: its template file must exist (E2E-F11).
+        if (version.getStorageKey() == null || version.getStorageKey().isBlank()
+                || !fileStorageService.fileExists(version.getStorageKey())) {
+            throw new ConflictException(
+                    "The template file of this version is not in storage; upload it again before publishing.");
         }
 
         version.setStatus(TemplateVersion.Status.PUBLISHED);

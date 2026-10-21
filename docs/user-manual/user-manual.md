@@ -151,7 +151,8 @@ or changing the shipment. A document linked to a shipment reads that shipment's 
 
 ### 6.4 Government files (FEAT-19)
 Upload a PDF, Word, Excel or text file to a shipment, give it a name and description, list (also filtered), download,
-delete. *Needs* `SHIPMENT_UPDATE` to upload, `SHIPMENT_READ` to list or download, `SHIPMENT_DELETE` to delete.
+delete. A shipment shows and changes only its own files, and a deleted file can no longer be downloaded. *Needs*
+`SHIPMENT_UPDATE` to upload, `SHIPMENT_READ` to list or download, `SHIPMENT_DELETE` to delete.
 
 ## 7. Documents
 

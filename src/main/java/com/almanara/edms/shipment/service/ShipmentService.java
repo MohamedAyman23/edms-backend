@@ -496,6 +496,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     public ShipmentResponse findById(UUID id) {
         // Overridden findById with EntityGraph loads all associations
         Shipment shipment = repository.findById(id)
+                .filter(Shipment::isActive) // a soft-deleted shipment is not readable by id (E2E-F6)
                 .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + id));
         return mapper.toResponse(shipment);
     }

@@ -6,6 +6,7 @@ import com.almanara.edms.standardclause.entity.StandardClause;
 import com.almanara.edms.common.dto.EntityMapper;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.MappingTarget;
 
 @Mapper(componentModel = "spring")
@@ -34,5 +35,6 @@ public interface StandardClauseMapper
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(StandardClauseRequest request, @MappingTarget StandardClause entity);
 }

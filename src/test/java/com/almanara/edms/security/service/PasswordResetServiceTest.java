@@ -1,12 +1,14 @@
 package com.almanara.edms.security.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -17,8 +19,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.service.GraphEmailService;
+import com.almanara.edms.security.entity.PasswordResetToken;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.PasswordResetTokenRepository;
 import com.almanara.edms.security.repository.UserRepository;
@@ -75,5 +79,36 @@ class PasswordResetServiceTest {
 
         verify(graphEmailService, never()).sendEmailFromTemplate(any());
         verify(graphEmailService, never()).sendHtmlEscapedEmailFromTemplate(any());
+    }
+
+    // Decision O1 (E2E-D9): every invalid token is the same client error (400), never a 409, and leaves no oracle
+    @Test
+    void anUnknownUsedExpiredOrDisabledAccountTokenIsTheSameBadRequest() {
+        when(tokenRepository.findByTokenHashForUpdate(any())).thenReturn(Optional.empty());
+        assertInvalid();
+
+        PasswordResetToken token = new PasswordResetToken();
+        User user = new User();
+        user.setEnabled(true);
+        token.setUser(user);
+        token.setExpiresAt(Instant.now().plusSeconds(600));
+        token.setUsed(true);
+        when(tokenRepository.findByTokenHashForUpdate(any())).thenReturn(Optional.of(token));
+        assertInvalid();
+
+        token.setUsed(false);
+        token.setExpiresAt(Instant.now().minusSeconds(1));
+        assertInvalid();
+
+        token.setExpiresAt(Instant.now().plusSeconds(600));
+        user.setEnabled(false);
+        assertInvalid();
+
+        verify(userRepository, never()).save(any());
+    }
+
+    private void assertInvalid() {
+        assertThatThrownBy(() -> service.resetPassword("raw-token", "NewPassw0rd!"))
+                .isInstanceOf(BadRequestException.class).hasMessage("Invalid or expired token");
     }
 }

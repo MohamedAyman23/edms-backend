@@ -37,7 +37,7 @@ All project documentation (architecture, API reference, deployment guides, user 
 `mvn test` runs the unit tests and the Testcontainers tests (`*PostgresTest`, which need Docker and skip themselves
 without it). The full-stack integration tests (`*IT`: `CrudAuditIT`, `DocumentTypeIT`, `ShipmentDocumentIT`,
 `ShipmentDocumentLinkIT`, `TemplateUploadIT`, `NumberingDeactivatedIT`, `ShipmentDefaultsRepositoryIT`,
-`ShipmentDocumentSelectionRepositoryIT`, `ShipmentBulkGenerationIT`, `ShipmentBulkAuthorizationIT`) are **skipped unless
+`ShipmentDocumentSelectionRepositoryIT`, `ShipmentBulkGenerationIT`, `ShipmentBulkAuthorizationIT`, `E2eFindingsRegressionIT`) are **skipped unless
 `EDMS_TEST_JDBC_URL` is set**, so a plain
 `mvn test` is green without having run them.
 

@@ -2,6 +2,7 @@ package com.almanara.edms.file.service;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
@@ -13,6 +14,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.dto.FileUploadResponse;
+import com.almanara.edms.file.exception.StorageObjectNotFoundException;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -80,6 +82,8 @@ public class LocalFileStorageService implements FileStorageService {
             byte[] bytes = Files.readAllBytes(resolve(storageKey));
             String name = storageKey.substring(storageKey.lastIndexOf('/') + 1);
             return new FileDownloadResponse(bytes, name, "application/octet-stream", bytes.length);
+        } catch (NoSuchFileException e) {
+            throw new StorageObjectNotFoundException(storageKey, e);
         } catch (IOException e) {
             throw new RuntimeException("File not found: " + storageKey, e);
         }

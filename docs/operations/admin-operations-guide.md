@@ -152,7 +152,7 @@ documentation can verify.
 | What | Where | Status |
 |---|---|---|
 | Liveness | `GET /actuator/health` | OBS |
-| Metrics | `GET /actuator/prometheus` (needs a user with `SYSTEM_METRICS_READ`) | VT (ActuatorAuthorizationTest) |
+| Metrics | `GET /actuator/prometheus` (needs a user with `SYSTEM_METRICS_READ`; Prometheus text format from `micrometer-registry-prometheus`) | VT (ActuatorAuthorizationTest, E2eFindingsRegressionIT on the real endpoint) |
 | Build info | `GET /actuator/info` (`SYSTEM_METRICS_READ`) | VT |
 | Logs | stdout, pattern `logging.pattern.console`; level INFO (base), DEBUG (dev), WARN (prod) | OBS |
 

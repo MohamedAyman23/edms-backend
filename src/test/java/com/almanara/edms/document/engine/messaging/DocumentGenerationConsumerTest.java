@@ -126,6 +126,30 @@ class DocumentGenerationConsumerTest {
         verify(documents, never()).updateStatus(any(), any(), any());
     }
 
+    // E2E-F12: a template object missing from storage cannot appear by retrying — FAILED at once, no retry loop
+    @Test
+    void aMissingStoredObjectFailsPermanently() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new com.almanara.edms.file.exception.StorageObjectNotFoundException(
+                "templates/x.xlsx", null)).when(engine).generateDocument(docId, "EXCEL", null, "user", 0);
+
+        consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
+
+        verify(documents).markGenerationFailed(docId, 0, "File not found: templates/x.xlsx");
+    }
+
+    // E2E-F12 boundary: any other storage failure may be transient and is still thrown for the listener's retry
+    @Test
+    void anOtherStorageFailureIsStillRetried() {
+        givenProcessingDocument();
+        org.mockito.Mockito.doThrow(new RuntimeException("File download failed: timeout"))
+                .when(engine).generateDocument(docId, "EXCEL", null, "user", 0);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.process(message("EXCEL", false, null)))
+                .hasMessage("File download failed: timeout");
+        verify(documents, never()).markGenerationFailed(any(), anyInt(), anyString());
+    }
+
     // E8a: a template over a resource limit (unsafe ZIP, over-long/deep formula, too large to render) never succeeds
     @Test
     void aTemplateOverAResourceLimitFailsPermanently() {

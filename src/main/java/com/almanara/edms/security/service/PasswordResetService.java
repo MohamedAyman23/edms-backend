@@ -1,6 +1,7 @@
 package com.almanara.edms.security.service;
 
 import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.email.service.GraphEmailService;
 import com.almanara.edms.security.entity.PasswordResetToken;
@@ -131,7 +132,11 @@ public class PasswordResetService {
         }
     }
 
-    private static IllegalStateException invalidToken() {
-        return new IllegalStateException("Invalid or expired token");
+    /**
+     * Unknown, used, expired and disabled-account tokens give the same 400: the token is invalid client input (decision
+     * O1, E2E-D9), and one answer for every case leaves no oracle.
+     */
+    private static BadRequestException invalidToken() {
+        return new BadRequestException("Invalid or expired token");
     }
 }

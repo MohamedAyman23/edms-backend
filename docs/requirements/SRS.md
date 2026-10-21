@@ -68,7 +68,7 @@ Each requirement: ID, statement, evidence, status. "Endpoint" paths are relative
 | ID | Requirement | Evidence | Status |
 |---|---|---|---|
 | FR-SET-01 | Key/value system settings CRUD and `GET settings/key/{key}`; cached (`systemSettings`) | `SystemSettingController` | VI; deleted/purge need the seeded `SYSTEM_SETTING_VIEW_DELETED`/`SYSTEM_SETTING_PURGE` (ADMINISTRATOR; DOC-GAP-01 fixed 2026-10-20) |
-| FR-OPS-01 | `/actuator/health` public; `/actuator/prometheus` and `/actuator/info` need `SYSTEM_METRICS_READ` | `SecurityConfig`, ActuatorAuthorizationTest | VT |
+| FR-OPS-01 | `/actuator/health` public; `/actuator/prometheus` and `/actuator/info` need `SYSTEM_METRICS_READ` (an authenticated caller without it gets 403) | `SecurityConfig`, `micrometer-registry-prometheus`; ActuatorAuthorizationTest, E2eFindingsRegressionIT (real endpoint, E2E-F2/F3) | VT |
 
 ### 4.4 Master data (FR-MD)
 
@@ -310,7 +310,7 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 | NFR-REL-01 | Every document generation or email is delivered at least once (outbox + poller + recovery); consumers are idempotent (generation attempt check, email claim) | outbox, consumer tests | VT |
 | NFR-LIM-01 | Upload ≤ 10 MB (request ≤ 12 MB); row limits 5000/5000/10000/50000; LibreOffice 120 s; presigned URL ≤ 3600 s; list page size default 20 (signatures max 100) | config, UploadLimitTest, DocumentRowLimitTest | VT |
 | NFR-DATA-01 | Schema changes only by Flyway; validate on migrate; deployed chain pinned at V32; Hibernate `validate` (base and dev properties) or `none` (prod; the compose files also force `none`) | FlywayTargetGuardTest, FlywayValidationPolicyConfigTest | VT |
-| NFR-OBS-01 | Health, Prometheus metrics, structured logs (no exception text to clients) | ActuatorAuthorizationTest | VT |
+| NFR-OBS-01 | Health, Prometheus metrics, structured logs (no exception text to clients); client errors (unknown route, wrong method or media type, missing parameter) keep their 4xx status instead of a logged 500 | ActuatorAuthorizationTest, E2eFindingsRegressionIT (E2E-F1/F2) | VT |
 | NFR-PORT-01 | Runs in Docker (`Dockerfile.dev/prod`, compose files) with LibreOffice in the image | Docker files | VI (image not reproducible: floating base tag, unpinned packages; Spec 011 O3) |
 
 ## 14. Conflicts between requirements and implementation

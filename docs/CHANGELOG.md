@@ -20,6 +20,29 @@ All notable changes to the Raabit Trade EDMS project will be documented in this 
   copied into a document snapshot (DL-21).
 
 ### Fixed
+- Defects found by the Spec 011 end-to-end run and its review (E2E-F1..F13):
+  - Unknown routes, unsupported methods or content types, unacceptable `Accept` headers and missing parameters or
+    multipart parts answer 404, 405 (with `Allow`), 415, 406 and 400 instead of 500 or 401 (F1). Error bodies are
+    always JSON, so a client that accepts only another type still gets the 4xx instead of a 500.
+  - `GET /actuator/prometheus` exists (Micrometer Prometheus registry added) (F2); a signed-in user without
+    `SYSTEM_METRICS_READ` gets 403 instead of 401 on the actuator endpoints (F3).
+  - An unknown audit-log id is a 404 (F4).
+  - A PUT that leaves out an optional field no longer clears a required column: `userStatus` on 16 resources, supplier
+    code, employee employment type, salary currency and status, numbering sequence start, padding and reset policy (an
+    omitted reset policy no longer resets the series to `NEVER`) (F5).
+  - A deleted shipment is no longer readable by id (F6).
+  - Deleting an employee answers 409 pointing to terminate (404 for an unknown id) instead of 500 (F7).
+  - Creating a government file from JSON answers 400 pointing to the multipart upload (F8); the filtered
+    government-file list works with and without a search, lists active files only and checks its sort field (F9);
+    uploads to a deleted shipment are refused (404).
+  - An unparseable termination date is a 400 (F10).
+  - A template version whose stored file is missing can no longer be published (409) (F11), and a generation whose
+    template file is missing fails at once instead of being retried as a transient error (F12). A storage error
+    during the publish check is a server error, not "file missing".
+  - Government-file routes under `/shipments/{shipmentId}/government-files` act only on that shipment's files: another
+    shipment's file is a 404, the list and the deleted list show only that shipment's files, and a deleted file's
+    download is a 404 instead of 500 (F13).
+  - An invalid or expired password-reset token answers 400 instead of 409 (decision O1).
 - Deleted lists and purge of document selections and system settings check their seeded permissions, so administrators
   can use them (DOC-GAP-01; the generated-document equivalents stay closed until a permission is seeded).
 - `LIBREOFFICE_TIMEOUT_SECONDS` now sets the PDF conversion timeout (default 120); a value below 1 stops startup

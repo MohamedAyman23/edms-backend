@@ -362,9 +362,10 @@ public class EmployeeService
     @Override
     @Transactional
     public void delete(UUID id) {
-        throw new UnsupportedOperationException(
-                "Employees cannot be deleted. Use terminate() to end employment; "
-                        + "the row must remain for audit and historical document generation.");
+        getOrThrow(id); // an unknown employee is a 404 like any other resource; a known one is refused (E2E-F7)
+        throw new ConflictException(
+                "Employees cannot be deleted. Use terminate to end employment; "
+                        + "the record must remain for audit and historical document generation.");
     }
 
     // ==================== Helpers ====================

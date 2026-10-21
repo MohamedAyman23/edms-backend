@@ -120,14 +120,19 @@ class ShipmentChildWriteCacheEvictionTest {
         when(containerRepo.findById(any())).thenReturn(Optional.of(container));
         when(containerRepo.save(any())).thenAnswer(i -> i.getArgument(0));
 
+        Shipment shipment = new Shipment();
+        shipment.setId(ID);
+        shipment.setActive(true);
         GovernmentFile file = new GovernmentFile();
         file.setActive(true);
         file.setStorageKey("k");
+        file.setShipment(shipment);
         when(govFileRepo.findById(any())).thenReturn(Optional.of(file));
         when(govFileRepo.save(any())).thenAnswer(i -> i.getArgument(0));
         GovernmentFile deleted = new GovernmentFile();
         deleted.setActive(false);
         deleted.setStorageKey("k");
+        deleted.setShipment(shipment);
         when(govFileRepo.findDeletedById(any())).thenReturn(Optional.of(deleted));
         when(shipmentRepo.findById(any())).thenReturn(Optional.of(new Shipment()));
         when(containerMapper.toEntity(any())).thenReturn(new Container());
@@ -196,6 +201,30 @@ class ShipmentChildWriteCacheEvictionTest {
         inactive.setStorageKey("k");
         when(govFileRepo.findById(any())).thenReturn(Optional.of(inactive));
         govFiles.purge(ID);
+        assertBothEvicted();
+    }
+
+    // E2E-F13: the controller calls the shipment-scoped variants, which carry their own eviction.
+
+    @Test
+    void governmentFileScopedUpdateEvicts() {
+        govFiles.update(ID, ID, mock(GovernmentFileRequest.class));
+        assertBothEvicted();
+    }
+
+    @Test
+    void governmentFileScopedDeleteEvicts() {
+        govFiles.delete(ID, ID);
+        assertBothEvicted();
+    }
+
+    @Test
+    void governmentFileScopedPurgeEvicts() {
+        GovernmentFile inactive = new GovernmentFile();
+        inactive.setActive(false);
+        inactive.setStorageKey("k");
+        when(govFileRepo.findById(any())).thenReturn(Optional.of(inactive));
+        govFiles.purge(ID, ID);
         assertBothEvicted();
     }
 }

@@ -6,6 +6,7 @@ import com.almanara.edms.company.entity.Company;
 import com.almanara.edms.common.dto.EntityMapper;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.MappingTarget;
 
 @Mapper(componentModel = "spring")
@@ -33,5 +34,6 @@ public interface CompanyMapper extends EntityMapper<Company, CompanyResponse, Co
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(CompanyRequest request, @MappingTarget Company entity);
 }

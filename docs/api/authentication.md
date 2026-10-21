@@ -88,6 +88,9 @@ All endpoints are public (no authentication required).
 
 **Response (200 OK):** No body.
 
+**Response (400 Bad Request)** `"Invalid or expired token"`: the token is unknown, already used, expired, or belongs to a
+disabled account. All four cases give the same answer, so the response reveals nothing about the account.
+
 ## Error Responses
 
 | Status | Meaning |
@@ -95,7 +98,7 @@ All endpoints are public (no authentication required).
 | 403 Forbidden | Registration disabled (users already exist) |
 | 409 Conflict | Username or email already exists |
 | 401 Unauthorized | Invalid credentials |
-| 400 Bad Request | Validation fails |
+| 400 Bad Request | Validation fails, or an invalid or expired reset token |
 
 ---
 

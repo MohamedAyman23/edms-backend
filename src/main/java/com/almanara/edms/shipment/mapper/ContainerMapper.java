@@ -6,6 +6,7 @@ import com.almanara.edms.shipment.dto.ContainerResponse;
 import com.almanara.edms.shipment.entity.Container;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.MappingTarget;
 
 /**
@@ -44,5 +45,6 @@ public interface ContainerMapper extends EntityMapper<Container, ContainerRespon
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "shipment", ignore = true)
     @Mapping(target = "containerType", ignore = true)
+    @Mapping(target = "userStatus", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(ContainerRequest request, @MappingTarget Container entity);
 }

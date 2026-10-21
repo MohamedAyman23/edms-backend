@@ -2,6 +2,7 @@ package com.almanara.edms.packingtype;
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.MappingTarget;
 
 import com.almanara.edms.common.dto.EntityMapper;
@@ -37,5 +38,6 @@ public interface PackingTypeMapper extends EntityMapper<PackingType, PackingType
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(PackingTypeRequest request, @MappingTarget PackingType entity);
 }

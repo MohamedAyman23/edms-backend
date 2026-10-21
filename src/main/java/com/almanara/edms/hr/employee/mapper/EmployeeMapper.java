@@ -7,6 +7,7 @@ import com.almanara.edms.hr.employee.entity.Employee;
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.MappingTarget;
 
 @Mapper(componentModel = "spring")
@@ -53,5 +54,8 @@ public interface EmployeeMapper extends EntityMapper<Employee, EmployeeResponse,
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "employmentType", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    @Mapping(target = "salaryCurrency", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    @Mapping(target = "status", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(EmployeeRequest request, @MappingTarget Employee entity);
 }

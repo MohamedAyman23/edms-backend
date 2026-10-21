@@ -12,6 +12,7 @@ import org.springframework.web.multipart.MultipartFile;
 import com.almanara.edms.file.config.R2StorageProperties;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.dto.FileUploadResponse;
+import com.almanara.edms.file.exception.StorageObjectNotFoundException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -154,7 +155,7 @@ public class R2FileStorageService implements FileStorageService {
                     metadata.contentLength());
         } catch (NoSuchKeyException e) {
             log.error("File not found: {}", storageKey);
-            throw new RuntimeException("File not found: " + storageKey);
+            throw new StorageObjectNotFoundException(storageKey, e);
         } catch (S3Exception e) {
             log.error("R2 download failed: {}", e.getMessage());
             throw new RuntimeException("File download failed: " + e.getMessage());
@@ -219,8 +220,13 @@ public class R2FileStorageService implements FileStorageService {
         } catch (NoSuchKeyException e) {
             return false;
         } catch (S3Exception e) {
+            // A HEAD response has no body, so a missing key may arrive as a bare 404. Anything else (throttling, an
+            // outage, wrong credentials) says nothing about the object and must not be reported as "missing".
+            if (e.statusCode() == 404) {
+                return false;
+            }
             log.error("Failed to check file existence: {}", e.getMessage());
-            return false;
+            throw new RuntimeException("File existence check failed: " + e.getMessage(), e);
         }
     }
 

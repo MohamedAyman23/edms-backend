@@ -6,10 +6,21 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -92,14 +103,14 @@ public class GlobalExceptionHandler {
         String phrase = status != null ? status.getReasonPhrase() : "Error";
         String message = ex.getReason() != null ? ex.getReason() : phrase;
         log.warn("Request failed with {}: {}", code.value(), message);
-        return ResponseEntity.status(code)
+        return error(code)
                 .body(ApiError.of(code.value(), phrase, message, req.getRequestURI()));
     }
 
     @ExceptionHandler(TooManyRequestsException.class)
     public ResponseEntity<ApiError> handleTooManyRequests(TooManyRequestsException ex, HttpServletRequest req) {
         log.warn("Rate limited on {}: retry after {}s", req.getRequestURI(), ex.getRetryAfterSeconds());
-        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+        return error(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
                 .body(ApiError.of(HttpStatus.TOO_MANY_REQUESTS.value(), HttpStatus.TOO_MANY_REQUESTS.getReasonPhrase(),
                         ex.getMessage(), req.getRequestURI()));
@@ -111,7 +122,7 @@ public class GlobalExceptionHandler {
                 .map(fe -> fe.getField() + ": " + fe.getDefaultMessage())
                 .toList();
         log.warn("Validation failed: {}", details);
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+        return error(HttpStatus.BAD_REQUEST)
                 .body(ApiError.of(400, "VALIDATION_ERROR", "Request validation failed", req.getRequestURI(), details));
     }
 
@@ -191,7 +202,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(TemplateValidationException.class)
     public ResponseEntity<TemplateValidationResult> handleTemplateValidation(TemplateValidationException ex) {
-        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(ex.getResult());
+        return error(HttpStatus.UNPROCESSABLE_CONTENT).body(ex.getResult());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -204,6 +215,42 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, "Data integrity constraint violated", req);
     }
 
+    /**
+     * E2E-F1: Spring MVC's own client errors (unknown route, unsupported method or media type, missing parameter or
+     * part) keep their status instead of falling into the 500 below. Client-supplied values are not echoed; the
+     * {@code Allow} / {@code Accept} headers the framework computed are kept. A 406 gets the JSON body too: see
+     * {@link #error}.
+     */
+    @ExceptionHandler({ NoHandlerFoundException.class, NoResourceFoundException.class,
+            HttpRequestMethodNotSupportedException.class, HttpMediaTypeNotSupportedException.class,
+            HttpMediaTypeNotAcceptableException.class, MissingServletRequestPartException.class,
+            ServletRequestBindingException.class, HandlerMethodValidationException.class })
+    public ResponseEntity<ApiError> handleFrameworkClientError(Exception ex, HttpServletRequest req) {
+        ErrorResponse framework = (ErrorResponse) ex;
+        HttpStatusCode code = framework.getStatusCode();
+        if (code.is5xxServerError()) {
+            log.error("Request mapping error", ex);
+        } else {
+            log.warn("Request rejected with {} ({})", code.value(), ex.getClass().getSimpleName());
+        }
+        String message = switch (ex) {
+            case NoHandlerFoundException e -> "No endpoint matches the request";
+            case NoResourceFoundException e -> "No endpoint matches the request";
+            case HttpRequestMethodNotSupportedException e -> "HTTP method not supported for this endpoint";
+            case HttpMediaTypeNotSupportedException e -> "Content type not supported for this endpoint";
+            case MissingServletRequestParameterException e -> "Required parameter '" + e.getParameterName() + "' is missing";
+            case MissingServletRequestPartException e -> "Required part '" + e.getRequestPartName() + "' is missing";
+            default -> {
+                HttpStatus status = HttpStatus.resolve(code.value());
+                yield status != null ? status.getReasonPhrase() : "Invalid request";
+            }
+        };
+        HttpStatus status = HttpStatus.resolve(code.value());
+        return error(code).headers(framework.getHeaders())
+                .body(ApiError.of(code.value(), status != null ? status.getReasonPhrase() : "Error", message,
+                        req.getRequestURI()));
+    }
+
     // ---------- Generic Fallback ----------
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleGeneric(Exception ex, HttpServletRequest req) {
@@ -212,7 +259,16 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ApiError> build(HttpStatus status, String message, HttpServletRequest req) {
-        return ResponseEntity.status(status)
+        return error(status)
                 .body(ApiError.of(status.value(), status.getReasonPhrase(), message, req.getRequestURI()));
+    }
+
+    /**
+     * Error bodies are always JSON. A preset content type skips {@code Accept} negotiation; without it a client that
+     * accepts only, say, XML gets no 4xx at all: the body cannot be written, the original exception reaches the
+     * container, and its error page answers 500.
+     */
+    private static ResponseEntity.BodyBuilder error(HttpStatusCode status) {
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON);
     }
 }

@@ -6,6 +6,7 @@ import com.almanara.edms.freightforwarder.entity.FreightForwarder;
 import com.almanara.edms.common.dto.EntityMapper;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.MappingTarget;
 
 /**
@@ -37,5 +38,6 @@ public interface FreightForwarderMapper
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "version", ignore = true)
     @Mapping(target = "active", ignore = true)
+    @Mapping(target = "userStatus", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(FreightForwarderRequest request, @MappingTarget FreightForwarder entity);
 }

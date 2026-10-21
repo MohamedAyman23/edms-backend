@@ -1,7 +1,9 @@
 package com.almanara.edms.document.numbering;
 
+import org.mapstruct.Condition;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.Named;
 
@@ -52,9 +54,21 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     // Same reasoning as toEntity above — documentType is resolved and set
     // explicitly in NumberingService, not here.
     @Mapping(target = "documentType", ignore = true)
-    @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy")
+    // An omitted (null or blank) policy keeps the stored one; NEVER is only the default of a new configuration
+    // (toEntity).
+    @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy",
+            conditionQualifiedByName = "resetPolicyProvided",
+            nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "sequenceStart", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    @Mapping(target = "padding", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     void updateEntityFromRequest(NumberingConfigurationRequest request, @MappingTarget NumberingConfiguration entity);
+
+    @Condition
+    @Named("resetPolicyProvided")
+    default boolean resetPolicyProvided(String value) {
+        return value != null && !value.isBlank();
+    }
 
     @Named("toResetPolicy")
     default NumberingConfiguration.ResetPolicy toResetPolicy(String value) {
