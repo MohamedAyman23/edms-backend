@@ -1091,3 +1091,13 @@ Any build-input change voids EV-R21-5 and the delegated acceptance record.
 | COMMIT-GATE | **DONE for C-0..C-12** (13 local commits, `83f24d6`..`9ffca42`) | C-13: the owner's execution-plan section 11 exception for the `pom.xml` F2 hunk |
 | PC-VERIFY | **NOT PASSED** (informative full suite on `9ffca42` green, EV-R21-9) | C-13 decision; the owner's approval of the worktree add/remove |
 | Push | not authorized | the owner's decision after review |
+
+### 24.9 C-13, section 7a and PC-VERIFY (2026-10-21; evidence EV-R21-10, EV-R21-11)
+| Gate | State | Missing prerequisites |
+|---|---|---|
+| COMMIT-GATE | **DONE** (C-0..C-13; C-13 `ce57a6f` under the owner's section 11 exception for the `pom.xml` F2 hunk) | - |
+| PC-VERIFY | **PASS** at `a135ff9` (EV-R21-11) | - |
+| Push / release / deployment | not authorized | the owner's decisions; production readiness unverifiable without infrastructure (`release-readiness.md` 4.1) |
+
+Residuals kept open: the C-0 shutdown-test evidence gap (the test does not prove the interrupt); owner items E2E-D11
+(metrics scraper token handling) and E2E-D14.
