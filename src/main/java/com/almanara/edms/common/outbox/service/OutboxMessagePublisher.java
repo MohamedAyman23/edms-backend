@@ -5,14 +5,21 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.ReturnedMessage;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -31,6 +38,7 @@ import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.email.delivery.EmailDeliveryMessage;
 
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -62,11 +70,42 @@ public class OutboxMessagePublisher {
     private final GeneratedDocumentService generatedDocumentService;
     private final TransactionTemplate publishTransaction;
     private final long confirmTimeoutMs;
+    /** Runs the after-commit fast path; in the application never the committing thread (AUD-27). */
+    private final Executor fastPath;
+    /** The pool this publisher owns and shuts down; null when the fast path runs on the committing thread. */
+    private final ExecutorService ownedFastPath;
+    private final AtomicLong droppedFastPublishes = new AtomicLong();
 
+    /**
+     * The application's constructor. The after-commit fast path is handed to a small bounded pool of its own (AUD-27):
+     * {@code afterCommit} runs before the committing transaction releases its connection, so publishing there held a
+     * second pool connection for the whole broker confirmation wait, on the request thread. A hand-off that does not
+     * fit (queue full, shutting down) is dropped: the row is committed PENDING and the poller delivers it.
+     */
+    @Autowired
     public OutboxMessagePublisher(OutboxRepository outboxRepository, RabbitTemplate rabbitTemplate,
             ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
             PlatformTransactionManager transactionManager,
-            @Value("${app.outbox.confirm-timeout-ms:5000}") long confirmTimeoutMs) {
+            @Value("${app.outbox.confirm-timeout-ms:5000}") long confirmTimeoutMs,
+            @Value("${app.outbox.fast-path.threads:2}") int fastPathThreads,
+            @Value("${app.outbox.fast-path.queue-capacity:500}") int fastPathQueueCapacity) {
+        this(outboxRepository, rabbitTemplate, jsonMapper, generatedDocumentService, transactionManager,
+                confirmTimeoutMs, fastPathPool(fastPathThreads, fastPathQueueCapacity));
+    }
+
+    /** Runs the fast path on the committing thread (tests that build the publisher directly). */
+    public OutboxMessagePublisher(OutboxRepository outboxRepository, RabbitTemplate rabbitTemplate,
+            ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
+            PlatformTransactionManager transactionManager, long confirmTimeoutMs) {
+        this(outboxRepository, rabbitTemplate, jsonMapper, generatedDocumentService, transactionManager,
+                confirmTimeoutMs, (ExecutorService) null);
+    }
+
+    private OutboxMessagePublisher(OutboxRepository outboxRepository, RabbitTemplate rabbitTemplate,
+            ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
+            PlatformTransactionManager transactionManager, long confirmTimeoutMs, ExecutorService pool) {
+        this.ownedFastPath = pool;
+        this.fastPath = pool == null ? Runnable::run : pool;
         this.outboxRepository = outboxRepository;
         this.rabbitTemplate = rabbitTemplate;
         this.jsonMapper = jsonMapper;
@@ -75,6 +114,42 @@ public class OutboxMessagePublisher {
         this.publishTransaction = new TransactionTemplate(transactionManager);
         this.publishTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.confirmTimeoutMs = confirmTimeoutMs;
+    }
+
+    static ThreadPoolExecutor fastPathPool(int threads, int queueCapacity) {
+        if (threads < 1 || queueCapacity < 1) {
+            throw new IllegalArgumentException(
+                    "app.outbox.fast-path.threads and app.outbox.fast-path.queue-capacity must be at least 1");
+        }
+        AtomicInteger number = new AtomicInteger();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(queueCapacity), runnable -> {
+                    Thread thread = new Thread(runnable, "outbox-fast-path-" + number.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    /**
+     * Stops the fast path: running publishes get two seconds, then are interrupted (an interrupted confirmation wait
+     * leaves the row PENDING); queued ones are dropped. Every dropped row is committed PENDING for the poller.
+     */
+    @PreDestroy
+    public void shutdownFastPath() {
+        if (ownedFastPath == null) {
+            return;
+        }
+        ownedFastPath.shutdown();
+        try {
+            if (!ownedFastPath.awaitTermination(2, TimeUnit.SECONDS)) {
+                ownedFastPath.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            ownedFastPath.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
         @Transactional
@@ -134,20 +209,40 @@ public class OutboxMessagePublisher {
     }
 
     /**
-     * Fast path: publish as soon as the row is committed instead of waiting for the poller. Without a transaction to
-     * wait for (direct calls, tests), the row is already stored, so it is published now.
+     * Fast path: publish as soon as the row is committed instead of waiting for the poller. The commit callback only
+     * hands the id over (see the application constructor) and never throws: an exception there would reach the
+     * committer after a successful commit. Without a transaction to wait for (direct calls, tests), the row is already
+     * stored, so it is published now.
      */
     private void publishAfterCommit(UUID outboxId) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    publishNow(outboxId);
+                    handOver(outboxId);
                 }
             });
         } else {
             publishNow(outboxId);
         }
+    }
+
+    private void handOver(UUID outboxId) {
+        try {
+            fastPath.execute(() -> publishNow(outboxId));
+        } catch (RuntimeException e) {
+            // queue full or shutting down: one WARN per 100 drops, so a saturated pool cannot flood the log
+            long dropped = droppedFastPublishes.incrementAndGet();
+            if (dropped % 100 == 1) {
+                log.warn("Immediate publish of outbox message {} not started ({}), left for the poller; {} dropped so"
+                        + " far", outboxId, e.getClass().getSimpleName(), dropped);
+            }
+        }
+    }
+
+    /** Fast-path hand-offs dropped since start (queue full or shutting down); each row is left for the poller. */
+    long droppedFastPublishes() {
+        return droppedFastPublishes.get();
     }
 
     /**
