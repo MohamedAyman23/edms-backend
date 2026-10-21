@@ -104,6 +104,40 @@ class EmployeeServiceRoleGrantTest {
     }
 
     @Test
+    void hrCannotGrantARoleCarryingASystemLevelPermissionEvenWhenTheyHoldIt() {
+        // DOC-GAP-11: USER_UPDATE (changes a user's roles) was missing from the list before.
+        Permission userUpdate = new Permission();
+        userUpdate.setId(UUID.randomUUID());
+        userUpdate.setName("USER_UPDATE");
+        clerk.getPermissions().add(userUpdate);
+        authenticateWith("EMPLOYEE_CREATE", "SHIPMENT_READ", "INVOICE_READ", "USER_UPDATE");
+
+        assertThatThrownBy(() -> service.create(request()))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("Role 'CLERK' carries system-level permissions [USER_UPDATE]"
+                        + " and cannot be assigned via employee onboarding.");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void hrCannotGrantARoleCarryingAuditReadLikeTheSeededManagementRole() {
+        // DOC-GAP-12 (decisions 23): seeded MANAGEMENT is flagged hr_assignable but holds AUDIT_READ; HR onboarding
+        // refuses it, and that refusal is the intended behaviour.
+        Permission auditRead = new Permission();
+        auditRead.setId(UUID.randomUUID());
+        auditRead.setName("AUDIT_READ");
+        clerk.setName("MANAGEMENT");
+        clerk.getPermissions().add(auditRead);
+        authenticateWith("EMPLOYEE_CREATE", "SHIPMENT_READ", "INVOICE_READ", "AUDIT_READ");
+
+        assertThatThrownBy(() -> service.create(request()))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("Role 'MANAGEMENT' carries system-level permissions [AUDIT_READ]"
+                        + " and cannot be assigned via employee onboarding.");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
     void inactiveRoleIsRejectedAsNotFound() {
         authenticateWith("EMPLOYEE_CREATE", "SHIPMENT_READ", "INVOICE_READ");
         clerk.setActive(false);

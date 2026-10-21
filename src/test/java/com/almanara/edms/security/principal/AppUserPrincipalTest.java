@@ -26,8 +26,7 @@ class AppUserPrincipalTest {
         assertThat(principal.isEnabled()).isTrue();
         assertThat(principal.getRoles()).containsExactlyInAnyOrder("SALES", "AUDITOR");
         assertThat(principal.getPermissions()).containsExactlyInAnyOrder("ORDER_READ", "ORDER_CREATE", "AUDIT_READ");
-        assertThat(authorities(principal)).containsExactlyInAnyOrder(
-                "ROLE_SALES", "ROLE_AUDITOR", "ORDER_READ", "ORDER_CREATE", "AUDIT_READ");
+        assertThat(authorities(principal)).containsExactlyInAnyOrder("ORDER_READ", "ORDER_CREATE", "AUDIT_READ");
     }
 
     @Test
@@ -39,7 +38,7 @@ class AppUserPrincipalTest {
         AppUserPrincipal principal = AppUserPrincipal.from(user);
 
         assertThat(principal.getRoles()).containsExactly("SALES");
-        assertThat(authorities(principal)).containsExactlyInAnyOrder("ROLE_SALES", "ORDER_READ");
+        assertThat(authorities(principal)).containsExactlyInAnyOrder("ORDER_READ");
     }
 
     @Test
@@ -51,7 +50,19 @@ class AppUserPrincipalTest {
         AppUserPrincipal principal = AppUserPrincipal.from(user);
 
         assertThat(principal.getPermissions()).containsExactly("ORDER_READ");
-        assertThat(authorities(principal)).containsExactlyInAnyOrder("ROLE_SALES", "ORDER_READ");
+        assertThat(authorities(principal)).containsExactlyInAnyOrder("ORDER_READ");
+    }
+
+    @Test
+    void aRoleNameIsNeverAnAuthoritySoNamingARoleAfterAPermissionGrantsNothing() {
+        // RoleController checks hasAuthority('ROLE_UPDATE'): a role named UPDATE must not hand its members that
+        // permission without a grant check (Spec 011 DL-20)
+        User user = user(role("UPDATE", permission("ORDER_READ")), role("PURGE"));
+
+        AppUserPrincipal principal = AppUserPrincipal.from(user);
+
+        assertThat(principal.getRoles()).containsExactlyInAnyOrder("UPDATE", "PURGE");
+        assertThat(authorities(principal)).containsExactly("ORDER_READ");
     }
 
     @Test

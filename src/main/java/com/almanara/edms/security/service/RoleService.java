@@ -37,13 +37,19 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
      * cannot be defeated by an admin flipping hr_assignable on ADMINISTRATOR
      * or on any custom role.
      *
-     * Keep this list in sync whenever a new system-level permission is added.
+     * Every name is a seeded permission: user, role and permission administration (USER_UPDATE also changes a
+     * user's roles), the audit trail, system settings and system metrics. Read-only user, role and permission
+     * access is not listed (the seeded MANAGEMENT role holds it). EmployeeService applies the same list.
+     * Keep this list in sync whenever a new system-level permission is added
+     * (PermissionCatalogueConsistencyPostgresTest checks it against the seed).
      */
-    private static final Set<String> NEVER_ONBOARDABLE_PERMISSIONS = Set.of(
-            "USER_CREATE", "USER_MANAGE", "USER_DELETE",
-            "ROLE_CREATE", "ROLE_UPDATE", "ROLE_DELETE",
-            "ROLE_ASSIGN", "PERMISSION_MANAGE",
-            "AUDIT_READ", "SYSTEM_ADMIN", "TENANT_MANAGE");
+    public static final Set<String> NEVER_ONBOARDABLE_PERMISSIONS = Set.of(
+            "USER_CREATE", "USER_UPDATE", "USER_DELETE", "USER_PURGE",
+            "ROLE_CREATE", "ROLE_UPDATE", "ROLE_DELETE", "ROLE_PURGE",
+            "PERMISSION_CREATE", "PERMISSION_UPDATE", "PERMISSION_DELETE", "PERMISSION_PURGE",
+            "AUDIT_READ",
+            "SETTINGS_CREATE", "SETTINGS_UPDATE", "SETTINGS_DELETE", "SYSTEM_SETTING_PURGE",
+            "SYSTEM_METRICS_READ");
 
     private final RoleRepository repository;
     private final RoleMapper mapper;
@@ -126,6 +132,8 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         if (permissionIds == null || permissionIds.isEmpty()) {
             return new HashSet<>();
         }
+        // DL-19: lock before the names are read, so a concurrent rename either waits or is seen by the grant checks
+        permissionRepository.lockForGrant(permissionIds);
         // F8: an inactive (soft-deleted) permission is treated as not found, even if the role already has it.
         Set<Permission> permissions = permissionRepository.findAllById(permissionIds).stream()
                 .filter(permission -> permission.isActive())

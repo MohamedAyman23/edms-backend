@@ -71,7 +71,7 @@ public class DocumentSelectionController
 
     @Override
     @GetMapping("/deleted")
-    @PreAuthorize("hasAuthority('DOCUMENT_VIEW_DELETED')")
+    @PreAuthorize("hasAuthority('DOCUMENT_SELECTION_VIEW_DELETED')")
     public ResponseEntity<PageResponse<DocumentSelectionResponse>> listDeleted(
             @RequestParam(required = false) List<String> filter,
             @RequestParam(required = false) String search,
@@ -81,7 +81,7 @@ public class DocumentSelectionController
 
     @Override
     @DeleteMapping("/{id}/purge")
-    @PreAuthorize("hasAuthority('DOCUMENT_PURGE')")
+    @PreAuthorize("hasAuthority('DOCUMENT_SELECTION_PURGE')")
     public ResponseEntity<Void> purge(@PathVariable UUID id) {
         return super.purge(id);
     }

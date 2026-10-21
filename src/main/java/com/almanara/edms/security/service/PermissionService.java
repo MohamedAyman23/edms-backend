@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.common.service.AbstractCrudService;
@@ -84,6 +85,19 @@ public class PermissionService extends AbstractCrudService<Permission, UUID, Per
                 });
     }
 
+    /**
+     * A permission's name is the authority the code checks. Renaming a permission an HR-assignable role already holds
+     * to a system-level name would give that role the authority without RoleService's hr_assignable check, so
+     * system-level names (RoleService.NEVER_ONBOARDABLE_PERMISSIONS) can neither be renamed nor be taken by a rename.
+     */
+    private static void requireNotSystemLevelRename(String currentName, String newName) {
+        if (RoleService.NEVER_ONBOARDABLE_PERMISSIONS.contains(currentName)
+                || RoleService.NEVER_ONBOARDABLE_PERMISSIONS.contains(newName)) {
+            throw new BadRequestException("A system-level permission cannot be renamed, and no permission can be "
+                    + "renamed to a system-level name: " + currentName + " -> " + newName);
+        }
+    }
+
     // ==================== CREATE ====================
 
     @Override
@@ -107,6 +121,14 @@ public class PermissionService extends AbstractCrudService<Permission, UUID, Per
         Permission existing = getOrThrow(id);
         String newName = request.name();
         if (newName != null && !newName.isBlank() && !newName.equals(existing.getName())) {
+            requireNotSystemLevelRename(existing.getName(), newName);
+            repository.lockForRename(id); // the check below and the rename are atomic against a grant (DL-19)
+            if (repository.hasActiveRoles(id)) {
+                // Renaming a held permission gives every holder the new authority without the role grant checks
+                // (PermissionGrantGuard, the hr_assignable list), so it is refused until no active role holds it.
+                throw new BadRequestException("A permission held by an active role cannot be renamed: "
+                        + existing.getName() + " -> " + newName + ". Remove it from every role first.");
+            }
             validateNameUniqueness(newName, id);
         }
         mapper.updateEntityFromRequest(request, existing);

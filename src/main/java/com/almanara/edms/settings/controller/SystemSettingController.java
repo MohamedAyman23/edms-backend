@@ -68,7 +68,7 @@ public class SystemSettingController extends AbstractCrudController<UUID, System
 
     @Override
     @GetMapping("/deleted")
-    @PreAuthorize("hasAuthority('SETTINGS_VIEW_DELETED')")
+    @PreAuthorize("hasAuthority('SYSTEM_SETTING_VIEW_DELETED')")
     public ResponseEntity<PageResponse<SystemSettingResponse>> listDeleted(
             @RequestParam(required = false) List<String> filter,
             @RequestParam(required = false) String search,
@@ -78,7 +78,7 @@ public class SystemSettingController extends AbstractCrudController<UUID, System
 
     @Override
     @DeleteMapping("/{id}/purge")
-    @PreAuthorize("hasAuthority('SETTINGS_PURGE')")
+    @PreAuthorize("hasAuthority('SYSTEM_SETTING_PURGE')")
     public ResponseEntity<Void> purge(@PathVariable UUID id) {
         return super.purge(id);
     }

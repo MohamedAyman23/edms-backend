@@ -41,6 +41,7 @@ import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
 import com.almanara.edms.security.service.PermissionGrantGuard;
+import com.almanara.edms.security.service.RoleService;
 import com.almanara.edms.security.service.SessionRevocationService;
 
 import lombok.RequiredArgsConstructor;
@@ -65,13 +66,9 @@ public class EmployeeService
      * System-level permissions that must never be granted through the
      * employee-onboarding flow, regardless of how a role is configured.
      * Code-level invariant — cannot be defeated by DB edits to roles.hr_assignable.
-     * Keep in sync with RoleService.NEVER_ONBOARDABLE_PERMISSIONS.
+     * The same list as RoleService, so the two checks cannot drift apart.
      */
-    private static final Set<String> NEVER_ONBOARDABLE_PERMISSIONS = Set.of(
-            "USER_CREATE", "USER_MANAGE", "USER_DELETE",
-            "ROLE_CREATE", "ROLE_UPDATE", "ROLE_DELETE",
-            "ROLE_ASSIGN", "PERMISSION_MANAGE",
-            "AUDIT_READ", "SYSTEM_ADMIN", "TENANT_MANAGE");
+    private static final Set<String> NEVER_ONBOARDABLE_PERMISSIONS = RoleService.NEVER_ONBOARDABLE_PERMISSIONS;
 
     private final EmployeeRepository repository;
     private final EmployeeMapper mapper;

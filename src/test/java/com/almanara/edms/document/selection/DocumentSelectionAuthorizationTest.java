@@ -271,7 +271,7 @@ class DocumentSelectionAuthorizationTest {
     }
 
     @Test
-    void theInheritedDeletedListingAndPurgeNeedTheDocumentAuthorities() throws Exception {
+    void theInheritedDeletedListingAndPurgeNeedTheSeededSelectionAuthorities() throws Exception {
         java.lang.reflect.Method listDeleted = DocumentSelectionController.class.getMethod("listDeleted", List.class,
                 String.class, org.springframework.data.domain.Pageable.class);
         java.lang.reflect.Method purge = DocumentSelectionController.class.getMethod("purge", UUID.class);
@@ -280,8 +280,8 @@ class DocumentSelectionAuthorizationTest {
         assertThat(listDeleted.getDeclaringClass()).isEqualTo(DocumentSelectionController.class);
         assertThat(purge.getDeclaringClass()).isEqualTo(DocumentSelectionController.class);
         assertThat(listDeleted.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value())
-                .isEqualTo("hasAuthority('DOCUMENT_VIEW_DELETED')");
+                .isEqualTo("hasAuthority('DOCUMENT_SELECTION_VIEW_DELETED')");
         assertThat(purge.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value())
-                .isEqualTo("hasAuthority('DOCUMENT_PURGE')");
+                .isEqualTo("hasAuthority('DOCUMENT_SELECTION_PURGE')");
     }
 }

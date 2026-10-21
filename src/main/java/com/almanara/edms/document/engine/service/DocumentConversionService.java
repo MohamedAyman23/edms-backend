@@ -12,6 +12,8 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import jakarta.annotation.PostConstruct;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -49,6 +51,16 @@ public class DocumentConversionService {
 
     /** Created on first use, from the configured {@link #maxConcurrent}. */
     private volatile Semaphore permits;
+
+    /** A timeout below one second would kill every conversion at once; refuse it at startup (DOC-GAP-09). */
+    @PostConstruct
+    void validateTimeout() {
+        if (timeoutSeconds < 1) {
+            throw new IllegalStateException(
+                    "app.libreoffice.timeout-seconds (LIBREOFFICE_TIMEOUT_SECONDS) must be at least 1, was "
+                            + timeoutSeconds);
+        }
+    }
 
     /**
      * Converts an Excel or Word file to PDF.

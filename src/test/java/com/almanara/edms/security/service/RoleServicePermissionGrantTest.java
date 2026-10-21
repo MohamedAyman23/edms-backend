@@ -3,6 +3,8 @@ package com.almanara.edms.security.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -21,6 +23,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -120,6 +123,26 @@ class RoleServicePermissionGrantTest {
         assertThat(role.getPermissions()).containsExactlyInAnyOrder(existingUnheld, held);
 
         assertThat(service.create(new RoleRequest("NEW_ROLE", null, ids(held), null))).isNotNull();
+    }
+
+    @Test
+    void everyGrantPathLocksThePermissionsBeforeReadingTheirNames() {
+        // DL-19: a concurrent rename either waits for this edit or is seen by the grant checks below
+        assertLocksThenReads(() -> service.update(role.getId(), request(existingUnheld, held)));
+        role.getPermissions().remove(held);
+        assertLocksThenReads(() -> service.patchPermissions(role.getId(),
+                new RolePermissionPatchRequest(ids(held), null)));
+        role.getPermissions().remove(held);
+        assertLocksThenReads(() -> service.addPermissions(role.getId(), ids(held)));
+        assertLocksThenReads(() -> service.create(new RoleRequest("NEW_ROLE", null, ids(held), null)));
+    }
+
+    private void assertLocksThenReads(Runnable grant) {
+        clearInvocations(permissionRepository);
+        grant.run();
+        InOrder order = inOrder(permissionRepository);
+        order.verify(permissionRepository).lockForGrant(any());
+        order.verify(permissionRepository).findAllById(any());
     }
 
     @Test

@@ -43,8 +43,9 @@ public class AppUserPrincipal implements UserDetails {
         this.roles = Set.copyOf(roles);
         this.permissions = Set.copyOf(permissions);
 
+        // Only permission names are authorities. A "ROLE_" + role-name authority would let a role named UPDATE grant
+        // the ROLE_UPDATE permission without any grant check, and nothing checks role authorities (Spec 011 DL-20).
         Set<GrantedAuthority> auth = new HashSet<>();
-        roles.forEach(r -> auth.add(new SimpleGrantedAuthority("ROLE_" + r)));
         permissions.forEach(p -> auth.add(new SimpleGrantedAuthority(p)));
         this.authorities = Set.copyOf(auth);
     }
