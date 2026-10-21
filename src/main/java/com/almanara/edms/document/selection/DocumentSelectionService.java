@@ -109,6 +109,31 @@ public class DocumentSelectionService
         return repository.saveAll(selections);
     }
 
+    /**
+     * The checks {@link #saveSelectionsFromRequests} runs before it writes, without writing: registered and readable
+     * tables, related-table authorities, row limit, valid field names and rows that exist and are active (spec 011
+     * PRE). Lets the bulk path reject an item before any document number is taken.
+     *
+     * @throws org.springframework.security.access.AccessDeniedException when an authority is missing
+     * @throws com.almanara.edms.document.engine.exception.MissingSelectedRowsException when a row is missing or inactive
+     * @throws RuntimeException (a client error) for an unregistered table, invalid field or over-limit selection
+     */
+    @Transactional(readOnly = true)
+    public void requireSelectionsUsableForGeneration(List<SelectionRequest> requests) {
+        for (SelectionRequest req : requests) {
+            validateTableName(req.tableName());
+            requireRelationAuthorities(req.tableName(), req.fieldNames());
+            dataFetcherService.requireWithinRowLimit(req.rowIds() == null ? 0 : req.rowIds().size(),
+                    req.tableName());
+            dataFetcherService.validateFieldNames(req.tableName(), req.fieldNames());
+            Class<?> entityClass = dataFetcherService.resolveEntityClass(req.tableName());
+            if (entityClass != null && dataFetcherService.countMissingRows(entityClass, req.rowIds()) > 0) {
+                throw new com.almanara.edms.document.engine.exception.MissingSelectedRowsException(
+                        "Selected rows are missing or inactive for table " + req.tableName());
+            }
+        }
+    }
+
     // ==================== CRUD OPERATIONS ====================
 
     @Transactional

@@ -2,6 +2,7 @@ package com.almanara.edms.document.type;
 
 import com.almanara.edms.common.repository.BaseRepository;
 import com.almanara.edms.document.type.entity.DocumentType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Propagation;
@@ -12,6 +13,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface DocumentTypeRepository extends BaseRepository<DocumentType, UUID> {
+
+        // The default template is lazy; bulk generation (spec 011) reads it from the detached types this returns,
+        // outside any session, so it is loaded with them.
+        @Override
+        @EntityGraph(attributePaths = "defaultTemplate")
+        List<DocumentType> findAllById(Iterable<UUID> ids);
 
         Optional<DocumentType> findByCode(String code);
 

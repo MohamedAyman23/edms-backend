@@ -42,6 +42,25 @@ public interface GeneratedDocumentRepository extends BaseRepository<GeneratedDoc
         List<GeneratedDocument> findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(UUID shipmentId,
                         UUID documentTypeId, GeneratedDocument.DocumentStatus status);
 
+        /**
+         * The FAILED, unsynced, bulk-generated, active documents linked to a shipment, with their type, ordered by type
+         * code and then id (spec 011 RETRY-ALL). One query for the whole shipment; callers pass a page to bound it.
+         * A candidate blocked by a live sibling of its type (active, neither {@code status} nor {@code cancelled}:
+         * the DUP blocking set) is left out, so blocked documents never take a place in the page (decision D-D).
+         */
+        @Query("""
+                        SELECT d FROM GeneratedDocument d JOIN FETCH d.documentType t
+                        WHERE d.shipment.id = :shipmentId AND d.active = true AND d.status = :status
+                          AND d.bulkGenerated = true AND d.synced = false
+                          AND NOT EXISTS (SELECT s.id FROM GeneratedDocument s
+                                          WHERE s.shipment.id = :shipmentId AND s.documentType = d.documentType
+                                            AND s.active = true AND s.status <> :status AND s.status <> :cancelled)
+                        ORDER BY t.code ASC, d.id ASC
+                        """)
+        List<GeneratedDocument> findRetryFailedCandidates(@Param("shipmentId") UUID shipmentId,
+                        @Param("status") GeneratedDocument.DocumentStatus status,
+                        @Param("cancelled") GeneratedDocument.DocumentStatus cancelled, Pageable pageable);
+
         // ========== EXISTENCE CHECK ==========
 
         boolean existsByDocumentNumber(String documentNumber);
@@ -88,4 +107,12 @@ public interface GeneratedDocumentRepository extends BaseRepository<GeneratedDoc
         @Query("SELECT gd FROM GeneratedDocument gd WHERE gd.generationStatus IN (:statuses) AND gd.updatedAt < :cutoff")
         List<GeneratedDocument> findStuckGenerations(@Param("statuses") List<GenerationStatus> statuses,
                         @Param("cutoff") Instant cutoff);
+
+    /**
+     * Sets {@code lock_timeout} and {@code statement_timeout} for the rest of the current transaction only
+     * ({@code set_config(..., true)}, i.e. {@code SET LOCAL}); values such as {@code "5000ms"}. Used by bulk items.
+     */
+    @Query(value = "SELECT set_config('lock_timeout', :lockTimeout, true) || ' ' "
+            + "|| set_config('statement_timeout', :statementTimeout, true)", nativeQuery = true)
+    String setLocalTimeouts(@Param("lockTimeout") String lockTimeout, @Param("statementTimeout") String statementTimeout);
 }

@@ -1,6 +1,7 @@
 package com.almanara.edms.document.engine.service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,17 +54,59 @@ public class DocumentDataResolver {
 
         public List<TableData> resolve(GeneratedDocument document) {
                 List<DocumentSelection> selections = selectionRepository.findByGeneratedDocumentIdAndActiveTrue(document.getId());
-                List<TableData> tables = new ArrayList<>(selectionTables(selections));
+                return merge(selections, () -> document.getShipment() == null
+                                ? List.of()
+                                : shipmentTables(document.getShipment().getId()));
+        }
 
-                if (document.getShipment() != null) {
-                        Set<String> covered = new HashSet<>();
-                        for (DocumentSelection selection : selections) {
-                                covered.add(selection.getTableName().trim().toLowerCase(Locale.ROOT));
-                        }
-                        for (TableData table : shipmentTables(document.getShipment().getId())) {
-                                if (!covered.contains(table.tableName())) {
-                                        tables.add(table);
-                                }
+        /**
+         * The shipment's tables for a bulk batch, resolved once and shared by its items (spec 011). The same
+         * resolution {@link #resolve} uses, including its active-shipment filter and its failure.
+         */
+        public List<TableData> resolveShipmentTables(UUID shipmentId) {
+                return shipmentTables(shipmentId);
+        }
+
+        /**
+         * What {@link #resolve} returns for a document with these selections and a shipment whose tables are already
+         * resolved: the selections' tables first, then the shipment tables no selection covers. An empty
+         * {@code shipmentTables} (a document without a shipment) is valid.
+         *
+         * @throws IllegalArgumentException when either argument is null
+         */
+        public List<TableData> composeWithShipmentTables(List<DocumentSelection> selections,
+                        List<TableData> shipmentTables) {
+                if (selections == null) {
+                        throw new IllegalArgumentException("Selections are required.");
+                }
+                if (shipmentTables == null) {
+                        throw new IllegalArgumentException("Shipment tables are required.");
+                }
+                return merge(selections, () -> shipmentTables);
+        }
+
+        /** Selection order for {@link #merge} (AUD-22 owner decision): normalized table name, then id, nulls last. */
+        private static final Comparator<DocumentSelection> SELECTION_ORDER = Comparator
+                        .comparing((DocumentSelection selection) -> selection.getTableName().trim().toLowerCase(Locale.ROOT))
+                        .thenComparing(DocumentSelection::getId, Comparator.nullsLast(Comparator.naturalOrder()));
+
+        /**
+         * The one merge behind {@link #resolve} and {@link #composeWithShipmentTables}. The shipment tables are
+         * supplied lazily so they are still resolved after the selections' rows, as before.
+         */
+        private List<TableData> merge(List<DocumentSelection> selections, Supplier<List<TableData>> shipmentTables) {
+                // Selections are read without an order (AUD-22): sort them so resolve() and a bulk snapshot list the
+                // same tables in the same order, also when two selections name the same table
+                List<DocumentSelection> ordered = selections.stream().sorted(SELECTION_ORDER).toList();
+                List<TableData> tables = new ArrayList<>(selectionTables(ordered));
+
+                Set<String> covered = new HashSet<>();
+                for (DocumentSelection selection : selections) {
+                        covered.add(selection.getTableName().trim().toLowerCase(Locale.ROOT));
+                }
+                for (TableData table : shipmentTables.get()) {
+                        if (!covered.contains(table.tableName())) {
+                                tables.add(table);
                         }
                 }
                 return tables;
