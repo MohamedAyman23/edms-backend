@@ -124,7 +124,11 @@ These notes date from before F2–F5; verify each against current code before de
 ### Deferred observations (policy decision or later)
 
 - **Queued work after revocation:** document generation and email delivery run without re-checking that the
-  initiator is still active.
+  initiator is still active. **Update 2026-10-11 (BR-015, user policy):** accepted asynchronous work belongs to the
+  company, not the individual employee; a validly authorized and accepted document-generation job continues if its
+  initiator is later disabled or terminated, and no execution-time active-user check will be added to cancel it.
+  Request-time authorization stays; no service identity or broader worker privilege. Email delivery was not named in
+  the decision. Documentation only, no code change; see `BUG-REGISTRY.md` BR-015.
 - **401 vs 403:** unauthenticated requests get 403. Changing it affects the frontend.
 - **JWT:** HMAC without `kid` (no key rotation). Access-token lifetime is a policy decision, out of scope.
 - **Filter double registration:** `JwtAuthenticationFilter` is a `@Component`, so Boot also registers it as a
