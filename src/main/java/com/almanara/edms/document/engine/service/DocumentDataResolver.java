@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.company.CompanyRepository;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.relation.RelationRegistry;
@@ -136,7 +137,25 @@ public class DocumentDataResolver {
                 if (document.getShipment() == null) {
                         return List.of();
                 }
-                return shipmentSources(document.getShipment()).entrySet().stream()
+                return contributedTableNames(document.getShipment());
+        }
+
+        /**
+         * The same names for a shipment given by id (spec 011 strict check): names only, nothing is fetched beyond
+         * the shipment, its container ids and its link ids. It reads the shipment without the documents graph that
+         * {@code findById} loads, because only the contributed tables matter here.
+         *
+         * @throws ResourceNotFoundException when the shipment does not exist or is not active
+         */
+        public List<String> shipmentTableNames(UUID shipmentId) {
+                Shipment shipment = shipmentRepository.findPlainById(shipmentId)
+                                .filter(Shipment::isActive)
+                                .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + shipmentId));
+                return contributedTableNames(shipment);
+        }
+
+        private List<String> contributedTableNames(Shipment shipment) {
+                return shipmentSources(shipment).entrySet().stream()
                                 .filter(entry -> !entry.getValue().isEmpty())
                                 .map(Map.Entry::getKey)
                                 .toList();

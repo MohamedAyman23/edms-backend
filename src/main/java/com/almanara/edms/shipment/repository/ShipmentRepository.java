@@ -35,6 +35,14 @@ public interface ShipmentRepository extends BaseRepository<Shipment, UUID> {
         Optional<Shipment> findByIdForUpdate(@Param("id") UUID id);
 
         /**
+         * The shipment row alone, without the entity graph {@link #findById} loads (containers, their types and every
+         * document). For callers that only need the shipment's own links, such as the table names it contributes;
+         * its lazy collections load on demand inside the caller's transaction.
+         */
+        @Query("SELECT s FROM Shipment s WHERE s.id = :id")
+        Optional<Shipment> findPlainById(@Param("id") UUID id);
+
+        /**
          * Override the standard findById to load all associations in a single query.
          */
         @Override
