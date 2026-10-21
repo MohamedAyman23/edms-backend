@@ -1,0 +1,23 @@
+# M-01b raw results after the AUD-27 fix (2026-10-19T21:50:08+03:00 to 2026-10-19T21:52:42+03:00, exit 0; scratch copy of src/ + pom.xml of the working tree plus the M-01 harness variant M01BulkMeasurementPostgresTest-b.java.txt: S0 waits up to 5 s for SENT, S6 adds K=16; command: mvn -o test -Dtest=M01BulkMeasurementPostgresTest; same host, Docker and pool 10 as run 4 in results.txt)
+M01|env|cpus=8 maxHeapMb=4068 java=21.0.10 os=Windows 10 pool=10 postgres=postgres:16-alpine
+M01|S0-poolOfOne|rep=0 outcome=QUEUED ms=1428 outboxStatus=SENT
+M01|S0-poolOfOne|rep=1 outcome=QUEUED ms=218 outboxStatus=SENT
+M01|S1-sequential|N=1 n=5 minMs=141 medianMs=150 maxMs=234 all=[150, 150, 141, 234, 144] perItemMedianMs=150.0
+M01|S1-sequential|N=5 n=5 minMs=333 medianMs=363 maxMs=414 all=[382, 361, 414, 333, 363] perItemMedianMs=72.6
+M01|S1-sequential|N=10 n=5 minMs=611 medianMs=653 maxMs=687 all=[687, 620, 653, 681, 611] perItemMedianMs=65.3
+M01|S1-sequential|N=25 n=5 minMs=1154 medianMs=1255 maxMs=1313 all=[1313, 1154, 1255, 1293, 1176] perItemMedianMs=50.2
+M01|S1-sequential|N=50 n=5 minMs=1995 medianMs=2170 maxMs=2486 all=[2390, 2043, 2486, 2170, 1995] perItemMedianMs=43.4
+M01|S2-sameShipment|K=2 N=10 wallMs=607 request{n=2 minMs=532 medianMs=607 maxMs=607 all=[532, 607]} hikariMaxActive=3/10 hikariMaxAwaiting=0 pgMaxLockWaiters=1 pgMaxObservedLockWaitMs=11
+M01|S2-sameShipment|K=4 N=10 wallMs=1281 request{n=4 minMs=1182 medianMs=1258 maxMs=1280 all=[1280, 1258, 1182, 1206]} hikariMaxActive=5/10 hikariMaxAwaiting=0 pgMaxLockWaiters=3 pgMaxObservedLockWaitMs=112
+M01|S2-sameShipment|K=8 N=10 wallMs=2356 request{n=8 minMs=2139 medianMs=2297 maxMs=2356 all=[2160, 2231, 2338, 2139, 2297, 2277, 2319, 2356]} hikariMaxActive=9/10 hikariMaxAwaiting=0 pgMaxLockWaiters=7 pgMaxObservedLockWaitMs=232
+M01|S3-sameTypes|K=2 N=10 wallMs=478 request{n=2 minMs=455 medianMs=478 maxMs=478 all=[455, 478]} hikariMaxActive=3/10 hikariMaxAwaiting=0 pgMaxLockWaiters=1 pgMaxObservedLockWaitMs=21
+M01|S3-sameTypes|K=4 N=10 wallMs=826 request{n=4 minMs=690 medianMs=790 maxMs=826 all=[745, 790, 690, 826]} hikariMaxActive=6/10 hikariMaxAwaiting=0 pgMaxLockWaiters=3 pgMaxObservedLockWaitMs=71
+M01|S3-sameTypes|K=8 N=10 wallMs=1338 request{n=8 minMs=880 medianMs=1239 maxMs=1338 all=[1154, 880, 1239, 1199, 1338, 1308, 1026, 1276]} hikariMaxActive=10/10 hikariMaxAwaiting=0 pgMaxLockWaiters=7 pgMaxObservedLockWaitMs=312
+M01|S4-retryAll|rep=0 failed=50 ms=2081 perItemMs=41.6
+M01|S4-retryAll|rep=1 failed=50 ms=1704 perItemMs=34.1
+M01|S4-retryAll|rep=2 failed=50 ms=1636 perItemMs=32.7
+M01|S5-brokerSilent|K=1 N=2 wallMs=92 request{n=1 minMs=92 medianMs=92 maxMs=92 all=[92]} hikariMaxActive=3/10 hikariMaxAwaiting=0 pgMaxLockWaiters=0 pgMaxObservedLockWaitMs=0
+M01|S6-starvation|K=10 N=10 wallMs=1693 request{n=10 minMs=1144 medianMs=1533 maxMs=1692 all=[1474, 1363, 1692, 1615, 1280, 1533, 1662, 1144, 1434, 1573]} hikariMaxActive=10/10 hikariMaxAwaiting=2 pgMaxLockWaiters=7 pgMaxObservedLockWaitMs=198
+M01|S6-starvation|K=10 itemsNotQueued=0/100
+M01|S6-starvation|K=16 N=10 wallMs=2535 request{n=16 minMs=1687 medianMs=2300 maxMs=2534 all=[2117, 2335, 1687, 1956, 2507, 2141, 2015, 2475, 2192, 2534, 2267, 2437, 2399, 2300, 2228, 2368]} hikariMaxActive=10/10 hikariMaxAwaiting=8 pgMaxLockWaiters=7 pgMaxObservedLockWaitMs=254
+M01|S6-starvation|K=16 itemsNotQueued=0/160

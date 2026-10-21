@@ -1,0 +1,191 @@
+{
+ "results": [
+  {
+   "check": "E2E-F11: publishing a version whose stored file does not exist is refused (409), nothing published",
+   "pass": true,
+   "detail": {
+    "publish": 409,
+    "latest": 404
+   }
+  },
+  {
+   "check": "fixture: the published template object is removed from the S3 mock",
+   "pass": true,
+   "detail": {
+    "key": "templates/excel/16684bb3-125e-47c3-86da-61716a463b15/cOHGLL_861061eb-2d9e-415c-8902-702f3886da0d.xlsx"
+   }
+  },
+  {
+   "check": "failing generation is reported FAILED with a reason",
+   "pass": true,
+   "detail": {
+    "post": 202,
+    "item": {
+     "documentTypeId": "16684bb3-125e-47c3-86da-61716a463b15",
+     "documentId": "8efb505a-7ac9-4910-a9cd-1e6552a17b23",
+     "documentNumber": "COH2000001",
+     "documentStatus": "FAILED",
+     "generationStatus": "FAILED",
+     "attempt": 1,
+     "origin": "BULK",
+     "createdAt": "2026-10-21T10:01:39.506007Z",
+     "createdBy": "e2e_admin",
+     "failed": true,
+     "failureReason": "Document generation failed. Submit the bulk request again to retry.",
+     "documentsOfType": 1
+    }
+   }
+  },
+  {
+   "check": "retry-failed requeues the failed document (same document, attempt 2)",
+   "pass": true,
+   "detail": {
+    "status": 202,
+    "body": {
+     "shipmentId": "5e9358da-f88c-4570-9704-2954ab4ab385",
+     "items": [
+      {
+       "documentTypeId": "16684bb3-125e-47c3-86da-61716a463b15",
+       "documentTypeCode": "COHGLL2",
+       "outcome": "REQUEUED",
+       "retryable": false,
+       "documentId": "8efb505a-7ac9-4910-a9cd-1e6552a17b23",
+       "documentNumber": "COH2000001",
+       "documentStatus": "PROCESSING",
+       "attempt": 2,
+       "createdAt": "2026-10-21T10:01:39.506007Z",
+       "createdBy": "e2e_admin",
+       "origin": "BULK",
+       "refreshed": true,
+       "ignoredOptions": [],
+       "reason": null
+      }
+     ]
+    }
+   }
+  },
+  {
+   "check": "requeued attempt ends FAILED again (permanent cause), attempt counter persisted",
+   "pass": true,
+   "detail": {
+    "documentTypeId": "16684bb3-125e-47c3-86da-61716a463b15",
+    "documentId": "8efb505a-7ac9-4910-a9cd-1e6552a17b23",
+    "documentNumber": "COH2000001",
+    "documentStatus": "FAILED",
+    "generationStatus": "FAILED",
+    "attempt": 2,
+    "origin": "BULK",
+    "createdAt": "2026-10-21T10:01:39.506007Z",
+    "createdBy": "e2e_admin",
+    "failed": true,
+    "failureReason": "Document generation failed. Submit the bulk request again to retry.",
+    "documentsOfType": 1
+   }
+  },
+  {
+   "check": "explicit bulk resubmission of a FAILED type refreshes the same document (REQUEUED, refreshed)",
+   "pass": true,
+   "detail": {
+    "status": 202,
+    "item": {
+     "documentTypeId": "16684bb3-125e-47c3-86da-61716a463b15",
+     "documentTypeCode": "COHGLL2",
+     "outcome": "REQUEUED",
+     "retryable": false,
+     "documentId": "8efb505a-7ac9-4910-a9cd-1e6552a17b23",
+     "documentNumber": "COH2000001",
+     "documentStatus": "PROCESSING",
+     "attempt": 3,
+     "createdAt": "2026-10-21T10:01:39.506007Z",
+     "createdBy": "e2e_admin",
+     "origin": "BULK",
+     "refreshed": true,
+     "ignoredOptions": [],
+     "reason": null
+    }
+   }
+  },
+  {
+   "check": "8 concurrent identical bulk POSTs: no 5xx, at most 1 QUEUED, one document id",
+   "pass": true,
+   "detail": {
+    "codes": [
+     200,
+     200,
+     200,
+     202,
+     503,
+     503,
+     503,
+     503
+    ],
+    "outcomes": [
+     "IN_PROGRESS",
+     "IN_PROGRESS",
+     "IN_PROGRESS",
+     "QUEUED"
+    ],
+    "documents": 1
+   }
+  },
+  {
+   "check": "reconciliation shows exactly one document of the type",
+   "pass": true,
+   "detail": [
+    {
+     "documentTypeId": "dcbabcb7-c230-4a6d-b752-e7584b9d8d07",
+     "documentId": "90bafec9-f328-451e-9fbd-428af88e9dc8",
+     "documentNumber": "COH5000001",
+     "documentStatus": "COMPLETED",
+     "generationStatus": "COMPLETED",
+     "attempt": 1,
+     "origin": "BULK",
+     "createdAt": "2026-10-21T10:01:44.947592Z",
+     "createdBy": "e2e_admin",
+     "failed": false,
+     "documentsOfType": 1
+    }
+   ]
+  },
+  {
+   "check": "12 concurrent bulk requests: only 202 or 503; every 503 carries Retry-After",
+   "pass": true,
+   "detail": {
+    "codes": [
+     202,
+     202,
+     202,
+     202,
+     503,
+     503,
+     503,
+     503,
+     503,
+     503,
+     503,
+     503
+    ],
+    "retry_after": [
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5"
+    ]
+   }
+  }
+ ],
+ "log": [
+  "('with-version missing file', 201)",
+  "('publish missing file', 409)",
+  "('doctype', 201)",
+  "('mapping', 200, 'ok')",
+  "('publish', 200)",
+  "('doctype', 201)",
+  "('mapping', 200, 'ok')",
+  "('publish', 200)"
+ ]
+}

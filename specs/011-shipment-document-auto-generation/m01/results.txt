@@ -1,0 +1,29 @@
+# M-01 raw results (run 4: 2026-10-19T19:26:27+03:00 to 19:33:41+03:00, exit 0; scratch copy of src/ + pom.xml plus this harness; command: mvn -o test -Dtest=M01BulkMeasurementPostgresTest)
+M01|env|cpus=8 maxHeapMb=4068 java=21.0.10 os=Windows 10 pool=10 postgres=postgres:16-alpine
+M01|S0-poolOfOne|rep=0 outcome=QUEUED ms=4204 outboxStatus=PENDING
+M01|S0-poolOfOne|rep=1 outcome=QUEUED ms=3179 outboxStatus=PENDING
+M01|S1-sequential|N=1 n=5 minMs=124 medianMs=127 maxMs=141 all=[124, 126, 127, 141, 138] perItemMedianMs=127.0
+M01|S1-sequential|N=5 n=5 minMs=322 medianMs=335 maxMs=441 all=[441, 371, 322, 335, 333] perItemMedianMs=67.0
+M01|S1-sequential|N=10 n=5 minMs=525 medianMs=566 maxMs=585 all=[537, 525, 566, 574, 585] perItemMedianMs=56.6
+M01|S1-sequential|N=25 n=5 minMs=1052 medianMs=1184 maxMs=1286 all=[1286, 1230, 1141, 1052, 1184] perItemMedianMs=47.4
+M01|S1-sequential|N=50 n=5 minMs=1955 medianMs=2129 maxMs=2460 all=[2460, 2160, 1955, 2129, 2086] perItemMedianMs=42.6
+M01|S2-sameShipment|K=2 N=10 wallMs=595 request{n=2 minMs=526 medianMs=595 maxMs=595 all=[526, 595]} hikariMaxActive=3/10 hikariMaxAwaiting=0 pgMaxLockWaiters=1 pgMaxObservedLockWaitMs=9
+M01|S2-sameShipment|K=4 N=10 wallMs=1033 request{n=4 minMs=890 medianMs=1007 maxMs=1033 all=[921, 1007, 1033, 890]} hikariMaxActive=5/10 hikariMaxAwaiting=0 pgMaxLockWaiters=3 pgMaxObservedLockWaitMs=73
+M01|S2-sameShipment|K=8 N=10 wallMs=2282 request{n=8 minMs=2001 medianMs=2231 maxMs=2281 all=[2001, 2250, 2093, 2191, 2211, 2231, 2281, 2264]} hikariMaxActive=9/10 hikariMaxAwaiting=0 pgMaxLockWaiters=7 pgMaxObservedLockWaitMs=193
+M01|S3-sameTypes|K=2 N=10 wallMs=523 request{n=2 minMs=505 medianMs=523 maxMs=523 all=[505, 523]} hikariMaxActive=3/10 hikariMaxAwaiting=0 pgMaxLockWaiters=1 pgMaxObservedLockWaitMs=18
+M01|S3-sameTypes|K=4 N=10 wallMs=795 request{n=4 minMs=690 medianMs=763 maxMs=795 all=[690, 795, 763, 729]} hikariMaxActive=6/10 hikariMaxAwaiting=0 pgMaxLockWaiters=3 pgMaxObservedLockWaitMs=73
+M01|S3-sameTypes|K=8 N=10 wallMs=1257 request{n=8 minMs=865 medianMs=1200 maxMs=1257 all=[1169, 1068, 1257, 865, 1223, 957, 1200, 1241]} hikariMaxActive=10/10 hikariMaxAwaiting=1 pgMaxLockWaiters=7 pgMaxObservedLockWaitMs=206
+M01|S4-retryAll|rep=0 failed=50 ms=1959 perItemMs=39.2
+M01|S4-retryAll|rep=1 failed=50 ms=1557 perItemMs=31.1
+M01|S4-retryAll|rep=2 failed=50 ms=1521 perItemMs=30.4
+M01|S5-brokerSilent|K=1 N=2 wallMs=10108 request{n=1 minMs=10107 medianMs=10107 maxMs=10107 all=[10107]} hikariMaxActive=2/10 hikariMaxAwaiting=0 pgMaxLockWaiters=0 pgMaxObservedLockWaitMs=0
+M01|S6-starvation|K=10 N=10 wallMs=300754 request{n=10 minMs=300748 medianMs=300749 maxMs=300754 all=[300749, 300749, 300754, 300749, 300751, 300748, 300749, 300751, 300754, 300749]} hikariMaxActive=10/10 hikariMaxAwaiting=10 pgMaxLockWaiters=9 pgMaxObservedLockWaitMs=190
+M01|S6-starvation|K=10 itemsNotQueued=0/100
+
+# run 2 (19:10:41-19:22:10, exit 1 at the S6 K=12 point; earlier S6 list was 10,12,16): the K=10 line and the K=12 failure
+M01|S6-starvation|K=10 N=10 wallMs=270870 request{n=10 minMs=270714 medianMs=270805 maxMs=270870 all=[270837, 270790, 270758, 270805, 270820, 270715, 270853, 270714, 270870, 270773]} hikariMaxActive=10/10 hikariMaxAwaiting=10 pgMaxLockWaiters=8 pgMaxObservedLockWaitMs=286
+M01|S6-starvation|K=10 itemsNotQueued=0/100
+java.util.concurrent.ExecutionException: org.springframework.dao.DataAccessResourceFailureException: Unable to acquire JDBC Connection [HikariPool-1 - Connection is not available, request timed out after 30002ms (total=10, active=10, idle=0, waiting=10)] [n/a]
+
+# run 1 (19:01:56-19:09:16, exit 1 at S3 K=16, 8 items UNEXPECTED_ERROR DataAccessResourceFailureException)
+8

@@ -1,0 +1,84 @@
+# Disposable end-to-end stack for Spec 011 endpoint testing. Project name: edms-e2e (always pass -p edms-e2e).
+# No container_name; host ports on loopback only: the app on 127.0.0.1:18080 and the S3 mock on 127.0.0.1:19090 (the
+# concurrency check removes one template object there to produce a permanent failure); nothing shared with the dev stack.
+# Secrets come from e2e.env (generated per run, never committed, never printed).
+name: edms-e2e
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: edms_e2e
+      POSTGRES_USER: edms_e2e
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U edms_e2e -d edms_e2e"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  rabbitmq:
+    image: rabbitmq:4.0-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: edms_e2e
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+  s3:
+    image: adobe/s3mock:4.7.0
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: almanara-documents
+    ports:
+      - "127.0.0.1:19090:9090"
+  app:
+    build:
+      context: ${REPO_DIR:?}
+      dockerfile: Dockerfile.prod
+    image: edms-e2e-app:local
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      s3: {condition: service_started}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: edms_e2e
+      DB_USER: edms_e2e
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: edms_e2e
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?}
+      R2_ENDPOINT: http://s3:9090
+      R2_ACCESS_KEY: e2e-dummy-access
+      R2_SECRET_KEY: e2e-dummy-secret
+      R2_BUCKET: almanara-documents
+      GRAPH_TENANT_ID: 00000000-0000-0000-0000-000000000000
+      GRAPH_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+      GRAPH_CLIENT_SECRET: e2e-dummy-not-a-secret
+      GRAPH_SENDER_EMAIL: sender@e2e.invalid
+      GRAPH_BOUNCE_EMAIL: bounce@e2e.invalid
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      LIBREOFFICE_BINARY: /usr/bin/soffice
+      LIBREOFFICE_TIMEOUT_SECONDS: "120"
+    ports:
+      - "127.0.0.1:18080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s

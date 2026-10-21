@@ -36,7 +36,9 @@ All project documentation (architecture, API reference, deployment guides, user 
 
 `mvn test` runs the unit tests and the Testcontainers tests (`*PostgresTest`, which need Docker and skip themselves
 without it). The full-stack integration tests (`*IT`: `CrudAuditIT`, `DocumentTypeIT`, `ShipmentDocumentIT`,
-`ShipmentDocumentLinkIT`, `TemplateUploadIT`, `NumberingDeactivatedIT`) are **skipped unless `EDMS_TEST_JDBC_URL` is set**, so a plain
+`ShipmentDocumentLinkIT`, `TemplateUploadIT`, `NumberingDeactivatedIT`, `ShipmentDefaultsRepositoryIT`,
+`ShipmentDocumentSelectionRepositoryIT`, `ShipmentBulkGenerationIT`, `ShipmentBulkAuthorizationIT`) are **skipped unless
+`EDMS_TEST_JDBC_URL` is set**, so a plain
 `mvn test` is green without having run them.
 
 **Use a throwaway database only.** The harness migrates from scratch and may run Flyway `clean`; never point it at a
@@ -50,6 +52,13 @@ EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it' EDMS_TEST_JDBC_US
 
 docker rm -f edms-it-postgres edms-it-redis
 ```
+
+PowerShell (same values; set the variables, then run `mvn test "-Dtest=*IT"`):
+`$env:EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it'; $env:REDIS_HOST='localhost';
+$env:REDIS_PORT='56379'; $env:RABBITMQ_HOST='localhost'; $env:RABBITMQ_PORT='55672'`. Make sure `DB_*` and
+`SPRING_*` variables are not set in that shell: the harness runs with the `dev` profile.
+`LibreOfficeExternalImageContainerTest` skips unless `EDMS_LO_TEST_IMAGE` names a local image with LibreOffice
+(default `almanara-edms-master-data-app:latest`); set it explicitly for a run that must have no skipped class.
 
 `RABBITMQ_PORT` deliberately points at a closed port so no local RabbitMQ is contacted (the listeners are disabled in
 the harness). `EDMS_TEST_JDBC_USER` and `EDMS_TEST_JDBC_PASSWORD` default to `postgres`.

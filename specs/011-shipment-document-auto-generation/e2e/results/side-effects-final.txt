@@ -1,0 +1,72 @@
+BEGIN
+== S1 Flyway: max version, failed rows, V33 rows, bulk_generation_* tables
+ max_version | failed_rows | v33_rows 
+-------------+-------------+----------
+ {32}        |           0 |        0
+(1 row)
+
+ bulk_generation_tables 
+------------------------
+                      0
+(1 row)
+
+== S2 at most one active bulk document per (shipment, document type)
+ duplicate_pairs 
+-----------------
+               0
+(1 row)
+
+== S3 generated documents by status / generation status (bulk vs manual)
+ bulk_generated |  status   | generation_status | count 
+----------------+-----------+-------------------+-------
+ f              | COMPLETED | COMPLETED         |     2
+ t              | APPROVED  | COMPLETED         |     1
+ t              | COMPLETED | COMPLETED         |     5
+ t              | FAILED    | FAILED            |     1
+(4 rows)
+
+== S4 outbox: every message SENT or FAILED (FAILED = generation failure moved to the DLQ), none stuck
+ status | last_error | count 
+--------+------------+-------
+ SENT   |            |    11
+(1 row)
+
+ stuck_older_than_2_min 
+------------------------
+                      0
+(1 row)
+
+== S5 Spec 011 audit actions
+        entity_type        |          action          | count 
+---------------------------+--------------------------+-------
+ DocumentType              | SHIPMENT_DEFAULTS_UPDATE |     1
+ Shipment                  | CUSTOM_VALUES_UPDATE     |     1
+ ShipmentDocumentSelection | SELECTION_RESET          |     1
+ ShipmentDocumentSelection | SELECTION_UPDATE         |     1
+(4 rows)
+
+== S6 custom values never stored in clear in the audit trail
+ cleartext_custom_values 
+-------------------------
+                       0
+(1 row)
+
+== S7 custom values never copied into a document snapshot
+ snapshots_with_custom_values 
+------------------------------
+                            0
+(1 row)
+
+== S8 shipment custom values persisted (count of shipments with values)
+ shipments_with_custom_values 
+------------------------------
+                            1
+(1 row)
+
+== S9 no login with an empty or garbage password ever succeeded (failures audited)
+    action     | count 
+---------------+-------
+ LOGIN_FAILURE |     3
+(1 row)
+
+ROLLBACK

@@ -194,7 +194,29 @@ Removed `spring.flyway.ignore-migration-patterns=*:missing,*:ignored` from the t
 - **BR-030(b):** the `expirySeconds` format/source-type rule is undecided; only (a) is committed.
 - **BR-039:** only the lookup fix is committed; the partial unique index design and duplicate-data checks need approval and no shared data was inspected.
 - **Housekeeping:** the `spring.flyway.repair` placeholder in `META-INF/additional-spring-configuration-metadata.json` is an IDE-hint entry with no runtime effect (left in place); two anonymous Docker volumes (ids starting `5eb318b30a73` and `540dcdeaee79`) were left by a disposable integration-test run, ownership inferred from timing and not verified, not removed.
-- **Spec 011** (shipment document auto-generation) is on hold.
+- **Spec 011** (shipment document auto-generation) is on hold. *(Superseded by §7a.)*
+
+## 7a. Update 2026-10-19 — Spec 011 (BR-042): security-relevant state (working tree, uncommitted)
+
+- **Access:** bulk generation and retry-all require `DOCUMENT_GENERATE` + `SHIPMENT_READ` (method security, before
+  any lookup, so the 403 is the same for existing and unknown shipments), then a strict check that the caller holds the
+  read authority of every table the shipment contributes (403 listing authority names only; a table with no registered
+  authority is a generic 403). Under the seed grants only ADMINISTRATOR passes. No role, permission or grant was added
+  or changed. Verified over HTTP with real seed roles (`ShipmentBulkAuthorizationIT`).
+- **Known limitation (D-G):** the strict check and the table resolution are two reads; a party or port linked to the
+  shipment between them enters the snapshot unchecked. Narrow; accepted and recorded.
+- **Custom values:** never rendered as a shipment field (excluded from basic fields, rejected as a requested field);
+  their audit stores keys and a SHA-256 digest only.
+- **Resource bounds (DEC-08b):** at most 4 concurrent bulk requests per instance (503 + `Retry-After: 5`; nothing
+  is written and the orchestrator does not run, after the strict check has read the shipment's tables); bulk item transactions run with `SET LOCAL lock_timeout` 5 s and `statement_timeout` 15 s. The
+  shared outbox fast path (manual, bulk, email) now publishes from a bounded pool of its own instead of the committing
+  thread (AUD-27: it held a second pool connection for the broker confirmation; a burst could exhaust the pool).
+- **Test-only exposure fix (O6):** `LibreOfficeExternalImageContainerTest` binds its image server to loopback; the
+  JVM's Private-profile inbound Allow rule had made the old wildcard listener LAN-reachable while the test ran. No host
+  firewall setting was changed.
+- **Not verified:** effective grants and the V31/V33 status of any non-disposable database (operator handoff
+  `specs/011-shipment-document-auto-generation/operator-handoff-db-status.md`); `.env.prod` and deploy-time overrides
+  of `spring.flyway.*` (deploy checklist in the Spec 011 execution plan, section 18).
 
 ## 8. Update 2026-10-11 — Jackson dependency pins (committed in `09be728`; see `BUG-REGISTRY.md` BR-033, BR-046)
 

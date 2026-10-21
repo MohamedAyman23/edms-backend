@@ -1,0 +1,517 @@
+package com.almanara.edms.document.engine.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+import javax.sql.DataSource;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.MessagePostProcessor;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.annotation.Configurations;
+import org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration;
+import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
+import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import com.almanara.edms.audit.service.AuditLogService;
+import com.almanara.edms.common.config.ClockConfig;
+import com.almanara.edms.common.config.JpaAuditingConfig;
+import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
+import com.almanara.edms.document.common.DocumentCodeGenerator;
+import com.almanara.edms.document.engine.ledger.BulkTransactionRunner;
+import com.almanara.edms.document.generated.GeneratedDocumentMapperImpl;
+import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.document.numbering.NumberingConfigurationMapperImpl;
+import com.almanara.edms.document.numbering.NumberingService;
+import com.almanara.edms.document.selection.DocumentDataAccess;
+import com.almanara.edms.document.selection.DocumentSelectionMapperImpl;
+import com.almanara.edms.document.selection.DocumentSelectionService;
+import com.almanara.edms.document.signature.service.SignatureService;
+import com.almanara.edms.document.type.DocumentTypeReadiness;
+import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.shipment.dto.BulkItemOutcome;
+import com.almanara.edms.shipment.dto.ShipmentBulkGenerationRequest;
+import com.almanara.edms.shipment.dto.ShipmentBulkGenerationResponse;
+import com.almanara.edms.shipment.dto.ShipmentBulkItemRequest;
+import com.almanara.edms.shipment.dto.ShipmentBulkItemResult;
+import com.almanara.edms.shipment.dto.ShipmentBulkRetryFailedRequest;
+import com.almanara.edms.shipment.service.ShipmentCustomValuesService;
+import com.almanara.edms.shipment.service.ShipmentDocumentSelectionService;
+import com.almanara.edms.support.V1ChainPostgres;
+import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
+
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Spec 011 M-01 (DEC-08): measurement harness, NOT a regression test and NOT part of the repository's test tree. It is
+ * run from a scratch copy of {@code src/} + {@code pom.xml} only. It asserts nothing about time; it asserts only that
+ * each measured request did the intended work (every item QUEUED/REQUEUED), so a number never measures a rejection.
+ * Every number is printed on a line starting with {@code M01|}.
+ * <p>
+ * Same context as {@code ShipmentBulkQueryCountPostgresTest} (real orchestrator, executor, runner, numbering, resolver,
+ * fetcher, documents, outbox, audit; mocked storage/engine/signatures/data-access guard), with: Hikari pool 10 (the prod
+ * profile sets none, so Hikari's default 10 applies; dev sets 20), the production default
+ * {@code app.outbox.confirm-timeout-ms=5000}, and a RabbitTemplate mock that acknowledges every publish immediately
+ * (healthy broker) unless {@link #BROKER_SILENT} is set (no confirmation ever: a broker outage).
+ * Database: disposable {@code postgres:16-alpine} on the same host (no network latency to the database).
+ */
+@Testcontainers(disabledWithoutDocker = true)
+class M01BulkMeasurementPostgresTest {
+
+    private static final int POOL = 10;
+    static final AtomicBoolean BROKER_SILENT = new AtomicBoolean(false);
+    static final AtomicBoolean LENIENT = new AtomicBoolean(false);
+    static final AtomicInteger NOT_QUEUED = new AtomicInteger();
+
+    @Container
+    private static final PostgreSQLContainer<?> POSTGRES = V1ChainPostgres.container();
+
+    private static AnnotationConfigApplicationContext ctx;
+    private static final List<UUID> TYPES = new ArrayList<>();
+
+    @Configuration
+    @EntityScan("com.almanara.edms")
+    @EnableJpaRepositories(basePackages = "com.almanara.edms")
+    @Import({ JpaAuditingConfig.class, ClockConfig.class, GeneratedDocumentService.class,
+            GeneratedDocumentMapperImpl.class, NumberingService.class, NumberingConfigurationMapperImpl.class,
+            DocumentSelectionService.class, DocumentSelectionMapperImpl.class, DocumentTypeReadiness.class,
+            ShipmentBulkItemExecutor.class, BulkTransactionRunner.class, OutboxMessagePublisher.class,
+            AuditLogService.class, ShipmentCustomValuesService.class, ShipmentBulkGenerationService.class,
+            DataFetcherService.class, DocumentDataResolver.class })
+    static class TestConfig {
+
+        @Bean
+        ObjectMapper objectMapper() {
+            return JsonMapper.builder().build();
+        }
+
+        @Bean
+        RabbitTemplate rabbitTemplate() {
+            RabbitTemplate template = mock(RabbitTemplate.class);
+            doAnswer(invocation -> {
+                CorrelationData correlation = invocation.getArgument(4);
+                if (!BROKER_SILENT.get()) {
+                    correlation.getFuture().complete(new CorrelationData.Confirm(true, null));
+                }
+                return null;
+            }).when(template).convertAndSend(anyString(), anyString(), any(Object.class),
+                    any(MessagePostProcessor.class), any(CorrelationData.class));
+            return template;
+        }
+
+        @Bean
+        FileStorageService fileStorageService() {
+            return mock(FileStorageService.class);
+        }
+
+        @Bean
+        ShipmentDocumentSelectionService shipmentDocumentSelectionService() {
+            return mock(ShipmentDocumentSelectionService.class);
+        }
+
+        @Bean
+        DocumentDataAccess documentDataAccess() {
+            return mock(DocumentDataAccess.class);
+        }
+
+        @Bean
+        SignatureService signatureService() {
+            return mock(SignatureService.class);
+        }
+
+        @Bean
+        DocumentEngineService documentEngineService() {
+            return mock(DocumentEngineService.class);
+        }
+
+        @Bean
+        DocumentCodeGenerator documentCodeGenerator() {
+            return mock(DocumentCodeGenerator.class);
+        }
+    }
+
+    @BeforeAll
+    static void start() throws SQLException {
+        ctx = new AnnotationConfigApplicationContext();
+        List<String> properties = new ArrayList<>(V1ChainPostgres.properties(POSTGRES));
+        properties.add("spring.datasource.hikari.maximum-pool-size=" + POOL);
+        properties.add("app.outbox.confirm-timeout-ms=5000");
+        TestPropertyValues.of(properties.toArray(String[]::new)).applyTo(ctx);
+        ctx.register(TestConfig.class);
+        ctx.register(Configurations.getClasses(AutoConfigurations.of(DataSourceAutoConfiguration.class,
+                TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
+                HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
+        ctx.refresh();
+        V1ChainPostgres.assertAtV32(ctx.getBean(DataSource.class));
+        for (int i = 0; i < 100; i++) {
+            TYPES.add(seedReadyType());
+        }
+        Runtime rt = Runtime.getRuntime();
+        out("env", "cpus=" + rt.availableProcessors() + " maxHeapMb=" + rt.maxMemory() / 1048576 + " java="
+                + System.getProperty("java.version") + " os=" + System.getProperty("os.name") + " pool=" + POOL
+                + " postgres=" + POSTGRES.getDockerImageName());
+    }
+
+    @AfterAll
+    static void stop() {
+        if (ctx != null) {
+            ctx.close();
+        }
+    }
+
+    // ------------------------------------------------------------------ scenarios
+
+    @Test
+    void measure() throws Exception {
+        authenticate();
+        timed(seedShipment(), types(0, 10)); // warm-up, not reported
+
+        // S1: one request at a time, N items, 5 repetitions on fresh shipments
+        for (int n : new int[] { 1, 5, 10, 25, 50 }) {
+            long[] ms = new long[5];
+            for (int r = 0; r < 5; r++) {
+                ms[r] = timed(seedShipment(), types(0, n));
+            }
+            out("S1-sequential", "N=" + n + " " + stats(ms) + " perItemMedianMs=" + fmt(median(ms) / (double) n));
+        }
+
+        // S2: K concurrent requests on ONE shipment, 10 distinct types each (no duplicates): shipment-lock contention
+        for (int k : new int[] { 2, 4, 8 }) {
+            UUID shipment = seedShipment();
+            List<List<UUID>> work = new ArrayList<>();
+            for (int i = 0; i < k; i++) {
+                work.add(types(i * 10, 10));
+            }
+            concurrent("S2-sameShipment", k, i -> shipment, work);
+        }
+
+        // S3: K concurrent requests on K DIFFERENT shipments, all with the SAME 10 types: numbering-counter contention
+        for (int k : new int[] { 2, 4, 8 }) {
+            List<UUID> shipments = new ArrayList<>();
+            List<List<UUID>> work = new ArrayList<>();
+            for (int i = 0; i < k; i++) {
+                shipments.add(seedShipment());
+                work.add(types(0, 10));
+            }
+            concurrent("S3-sameTypes", k, shipments::get, work);
+        }
+
+        // S4: retry-all of 50 FAILED bulk documents (snapshot refresh, requeue, no numbering)
+        for (int r = 0; r < 3; r++) {
+            UUID shipment = seedShipment();
+            timed(shipment, types(0, 50));
+            int failed = failAll(shipment);
+            long t0 = System.nanoTime();
+            ShipmentBulkGenerationResponse response = ctx.getBean(ShipmentBulkGenerationService.class)
+                    .retryFailed(shipment, new ShipmentBulkRetryFailedRequest(null, null));
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            assertThat(response.items()).extracting(ShipmentBulkItemResult::outcome)
+                    .containsOnly(BulkItemOutcome.REQUEUED).hasSize(50);
+            out("S4-retryAll", "rep=" + r + " failed=" + failed + " ms=" + ms + " perItemMs=" + fmt(ms / 50.0));
+        }
+
+        // S5: broker outage (no confirmation), N=2, sampled: each committed item waits the full confirm timeout in the
+        // request while holding its connections
+        BROKER_SILENT.set(true);
+        try {
+            UUID silent = seedShipment();
+            concurrent("S5-brokerSilent", 1, i -> silent, List.of(types(0, 2)));
+        } finally {
+            BROKER_SILENT.set(false);
+        }
+
+        // S6: starvation probe, K concurrent requests on different shipments and the same 10 types, outcomes counted
+        // (not asserted); a non-QUEUED item here is the finding being measured
+        for (int k : new int[] { 10 }) {
+            List<UUID> shipments = new ArrayList<>();
+            List<List<UUID>> work = new ArrayList<>();
+            for (int i = 0; i < k; i++) {
+                shipments.add(seedShipment());
+                work.add(types(0, 10));
+            }
+            LENIENT.set(true);
+            NOT_QUEUED.set(0);
+            try {
+                concurrent("S6-starvation", k, shipments::get, work);
+            } finally {
+                LENIENT.set(false);
+            }
+            out("S6-starvation", "K=" + k + " itemsNotQueued=" + NOT_QUEUED.get() + "/" + (k * 10));
+        }
+
+    }
+
+    /**
+     * S0: connections one item needs. A second context on the same database with a pool of ONE connection and a 3 s
+     * connection timeout: if the after-commit publish needs a connection while the item's connection is still held,
+     * the publish waits the full timeout and fails (logged, row left PENDING for the poller), the item stays QUEUED.
+     */
+    @Test
+    void s0OneItemOnAPoolOfOne() throws Exception {
+        authenticate();
+        AnnotationConfigApplicationContext one = new AnnotationConfigApplicationContext();
+        List<String> properties = new ArrayList<>(V1ChainPostgres.properties(POSTGRES));
+        properties.add("spring.datasource.hikari.maximum-pool-size=1");
+        properties.add("spring.datasource.hikari.connection-timeout=3000");
+        properties.add("spring.flyway.enabled=false");
+        properties.add("app.outbox.confirm-timeout-ms=5000");
+        TestPropertyValues.of(properties.toArray(String[]::new)).applyTo(one);
+        one.register(TestConfig.class);
+        one.register(Configurations.getClasses(AutoConfigurations.of(DataSourceAutoConfiguration.class,
+                TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
+                HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
+        one.refresh();
+        try {
+            for (int r = 0; r < 2; r++) {
+                UUID shipment = seedShipment();
+                long t0 = System.nanoTime();
+                ShipmentBulkGenerationResponse response = one.getBean(ShipmentBulkGenerationService.class).generate(
+                        shipment, new ShipmentBulkGenerationRequest(List.of(
+                                new ShipmentBulkItemRequest(TYPES.get(90 + r), null, null, null, null, null))));
+                long ms = (System.nanoTime() - t0) / 1_000_000;
+                String outbox;
+                try (Connection c = raw(); PreparedStatement ps = c.prepareStatement(
+                        "SELECT o.status FROM edms.outbox_messages o JOIN edms.generated_documents d"
+                                + " ON d.id = o.aggregate_id WHERE d.shipment_id = ?")) {
+                    ps.setObject(1, shipment);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        outbox = rs.next() ? rs.getString(1) : "none";
+                    }
+                }
+                out("S0-poolOfOne", "rep=" + r + " outcome=" + response.items().get(0).outcome() + " ms=" + ms
+                        + " outboxStatus=" + outbox);
+            }
+        } finally {
+            one.close();
+        }
+    }
+
+    // ------------------------------------------------------------------ mechanics
+
+    private interface ShipmentOf {
+        UUID of(int i);
+    }
+
+    private static void concurrent(String label, int k, ShipmentOf shipmentOf, List<List<UUID>> work) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(k);
+        HikariPoolMXBean hikari = ctx.getBean(DataSource.class).unwrap(HikariDataSource.class).getHikariPoolMXBean();
+        AtomicBoolean sampling = new AtomicBoolean(true);
+        AtomicInteger maxActive = new AtomicInteger();
+        AtomicInteger maxAwaiting = new AtomicInteger();
+        AtomicInteger maxLockWaiters = new AtomicInteger();
+        AtomicLong maxLockWaitMs = new AtomicLong();
+        Thread sampler = new Thread(() -> {
+            try (Connection c = raw(); PreparedStatement ps = c.prepareStatement("""
+                    SELECT count(*), coalesce(max(extract(epoch FROM clock_timestamp() - query_start) * 1000), 0)
+                    FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()""")) {
+                while (sampling.get()) {
+                    maxActive.accumulateAndGet(hikari.getActiveConnections(), Math::max);
+                    maxAwaiting.accumulateAndGet(hikari.getThreadsAwaitingConnection(), Math::max);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        maxLockWaiters.accumulateAndGet(rs.getInt(1), Math::max);
+                        maxLockWaitMs.accumulateAndGet((long) rs.getDouble(2), Math::max);
+                    }
+                    Thread.sleep(2);
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        sampler.start();
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<Long>> futures = new ArrayList<>();
+        for (int i = 0; i < k; i++) {
+            int idx = i;
+            futures.add(pool.submit(() -> {
+                authenticate();
+                go.await();
+                return timed(shipmentOf.of(idx), work.get(idx));
+            }));
+        }
+        long t0 = System.nanoTime();
+        go.countDown();
+        long[] ms = new long[k];
+        for (int i = 0; i < k; i++) {
+            ms[i] = futures.get(i).get();
+        }
+        long wall = (System.nanoTime() - t0) / 1_000_000;
+        sampling.set(false);
+        sampler.join();
+        pool.shutdown();
+        out(label, "K=" + k + " N=" + work.get(0).size() + " wallMs=" + wall + " request{" + stats(ms) + "} hikariMaxActive=" + maxActive
+                + "/" + POOL + " hikariMaxAwaiting=" + maxAwaiting + " pgMaxLockWaiters=" + maxLockWaiters
+                + " pgMaxObservedLockWaitMs=" + maxLockWaitMs);
+    }
+
+    private static long timed(UUID shipment, List<UUID> types) {
+        List<ShipmentBulkItemRequest> items = new ArrayList<>();
+        for (UUID type : types) {
+            items.add(new ShipmentBulkItemRequest(type, null, null, null, null, null));
+        }
+        long t0 = System.nanoTime();
+        ShipmentBulkGenerationResponse response = ctx.getBean(ShipmentBulkGenerationService.class).generate(shipment,
+                new ShipmentBulkGenerationRequest(items));
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        if (LENIENT.get()) {
+            NOT_QUEUED.addAndGet((int) response.items().stream().filter(i -> i.outcome() != BulkItemOutcome.QUEUED)
+                    .count());
+            return ms;
+        }
+        assertThat(response.items()).extracting(ShipmentBulkItemResult::outcome)
+                .containsOnly(BulkItemOutcome.QUEUED).hasSize(types.size());
+        return ms;
+    }
+
+    private static List<UUID> types(int from, int n) {
+        return new ArrayList<>(TYPES.subList(from, from + n));
+    }
+
+    private static void authenticate() {
+        SecurityContextHolder.getContext()
+                .setAuthentication(new UsernamePasswordAuthenticationToken("m01", null, List.of()));
+    }
+
+    private static String stats(long[] values) {
+        long[] s = values.clone();
+        Arrays.sort(s);
+        return "n=" + s.length + " minMs=" + s[0] + " medianMs=" + median(s) + " maxMs=" + s[s.length - 1]
+                + " all=" + Arrays.toString(values);
+    }
+
+    private static long median(long[] values) {
+        long[] s = values.clone();
+        Arrays.sort(s);
+        return s[s.length / 2];
+    }
+
+    private static String fmt(double v) {
+        return String.format(java.util.Locale.ROOT, "%.1f", v);
+    }
+
+    private static void out(String label, String text) {
+        System.out.println("M01|" + label + "|" + text);
+    }
+
+    // ------------------------------------------------------------------ fixtures (as ShipmentBulkQueryCountPostgresTest)
+
+    private static int failAll(UUID shipment) throws SQLException {
+        try (Connection c = raw(); PreparedStatement ps = c.prepareStatement(
+                "UPDATE edms.generated_documents SET status = 'FAILED' WHERE shipment_id = ? AND is_active")) {
+            ps.setObject(1, shipment);
+            return ps.executeUpdate();
+        }
+    }
+
+    private static UUID seedShipment() throws SQLException {
+        UUID customer = UUID.randomUUID();
+        UUID consignee = UUID.randomUUID();
+        UUID notify = UUID.randomUUID();
+        UUID loading = UUID.randomUUID();
+        UUID discharge = UUID.randomUUID();
+        UUID incoterm = UUID.randomUUID();
+        UUID term = UUID.randomUUID();
+        UUID line = UUID.randomUUID();
+        UUID forwarder = UUID.randomUUID();
+        UUID shipment = UUID.randomUUID();
+        try (Connection c = raw()) {
+            update(c, "INSERT INTO edms.customers (id, customer_code, company_name) VALUES (?, ?, 'M01')", customer,
+                    "C" + customer.toString().substring(0, 8));
+            update(c, "INSERT INTO edms.consignees (id, consignee_name) VALUES (?, 'M01')", consignee);
+            update(c, "INSERT INTO edms.notify_parties (id, notify_party_name) VALUES (?, 'M01')", notify);
+            update(c, "INSERT INTO edms.ports (id, name, unlocode, port_type) VALUES (?, 'M01 load', ?, 'SEA')", loading,
+                    "L" + loading.toString().substring(0, 8));
+            update(c, "INSERT INTO edms.ports (id, name, unlocode, port_type) VALUES (?, 'M01 disch', ?, 'SEA')",
+                    discharge, "D" + discharge.toString().substring(0, 8));
+            update(c, "INSERT INTO edms.incoterms (id, code, name) VALUES (?, ?, 'M01')", incoterm,
+                    "T" + incoterm.toString().substring(0, 4).toUpperCase());
+            update(c, "INSERT INTO edms.shipping_terms (id, name) VALUES (?, ?)", term, "M01 " + term);
+            update(c, "INSERT INTO edms.shipping_lines (id, company_name) VALUES (?, 'M01')", line);
+            update(c, "INSERT INTO edms.freight_forwarders (id, company_name) VALUES (?, 'M01')", forwarder);
+            update(c, """
+                    INSERT INTO edms.shipments (id, shipment_number, customer_id, consignee_id, notify_party_id,
+                        port_of_loading_id, port_of_discharge_id, incoterm_id, shipping_term_id, shipping_line_id,
+                        freight_forwarder_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", shipment, "S" + shipment.toString().substring(0, 8),
+                    customer, consignee, notify, loading, discharge, incoterm, term, line, forwarder);
+            for (int i = 0; i < 2; i++) {
+                update(c, "INSERT INTO edms.containers (id, shipment_id, container_number) VALUES (?, ?, ?)",
+                        UUID.randomUUID(), shipment, "CONT" + i + shipment.toString().substring(0, 8));
+            }
+        }
+        return shipment;
+    }
+
+    private static UUID seedReadyType() throws SQLException {
+        UUID type = UUID.randomUUID();
+        String code = "M01" + type.toString().substring(0, 8).toUpperCase();
+        try (Connection c = raw()) {
+            update(c, "INSERT INTO edms.document_types (id, code, name) VALUES (?, ?, 'M01')", type, code);
+            update(c, """
+                    INSERT INTO edms.numbering_configurations
+                        (id, document_type_id, prefix, sequence_start, current_sequence, padding, reset_policy)
+                    VALUES (?, ?, ?, 1, 0, 6, 'NEVER')""", UUID.randomUUID(), type,
+                    code.length() > 10 ? code.substring(0, 10) : code);
+            UUID template = UUID.randomUUID();
+            update(c, "INSERT INTO edms.templates (id, document_type_id, name, format) VALUES (?, ?, 'T', 'EXCEL')",
+                    template, type);
+            update(c, """
+                    INSERT INTO edms.template_versions (id, template_id, version_number, status, source_type)
+                    VALUES (?, ?, 1, 'PUBLISHED', 'UPLOADED_EXCEL')""", UUID.randomUUID(), template);
+        }
+        return type;
+    }
+
+    private static Connection raw() throws SQLException {
+        return DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+
+    private static void update(Connection c, String sql, Object... args) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) {
+                ps.setObject(i + 1, args[i]);
+            }
+            ps.executeUpdate();
+        }
+    }
+}
