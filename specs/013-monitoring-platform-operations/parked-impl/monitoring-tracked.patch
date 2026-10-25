@@ -1,0 +1,862 @@
+diff --git a/docker-compose.prod.yml b/docker-compose.prod.yml
+index a390423f69151dbe693f9375b02f4eed46416397..78fcf3dec5d62351df4a6a25f0be5f94dc2f465a 100644
+--- a/docker-compose.prod.yml
++++ b/docker-compose.prod.yml
+@@ -29,7 +29,7 @@ services:
+     restart: unless-stopped
+ 
+     healthcheck:
+-      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
++      test: ["CMD", "curl", "-f", "http://localhost:8081/actuator/health/liveness"]
+       interval: 30s
+       timeout: 10s
+       retries: 5
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 672b404b719d7948f9401d798e1ce8da1aa3780c..88a6fe3136b1e8fb249276dd4466dc06115baea3 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -93,6 +93,9 @@ services:
+       # Spring Profile
+       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+ 
++      # Actuator management port 8081: reachable on edms-network for an attached Prometheus, never published
++      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
++
+       # ============================================================
+       # FORCE FLYWAY & JPA SETTINGS (Highest Priority)
+       # ============================================================
+@@ -149,7 +152,7 @@ services:
+       #- ./target:/app/target
+ 
+     healthcheck:
+-      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
++      test: ["CMD", "curl", "-f", "http://localhost:8081/actuator/health/liveness"]
+       interval: 30s
+       timeout: 10s
+       retries: 3
+diff --git a/docs/operations/admin-operations-guide.md b/docs/operations/admin-operations-guide.md
+index 0de6e7337fd5adcecd56a6dc1f548cd7ecffd06c..89fa3e1a1eeb2dec2be53cbc018477e436396b0d 100644
+--- a/docs/operations/admin-operations-guide.md
++++ b/docs/operations/admin-operations-guide.md
+@@ -20,7 +20,7 @@ guide wins where they differ.
+ 
+ | Component | Version / image (repository) | Required | Used for |
+ |---|---|---|---|
+-| Java runtime | 21 (`eclipse-temurin:21-jre-jammy` in `Dockerfile.prod`) | yes | the application (`java -jar app.jar`, port 8080) |
++| Java runtime | 21 (`eclipse-temurin:21-jre-jammy` in `Dockerfile.prod`) | yes | the application (`java -jar app.jar`, API port 8080; management port 8081, never published, section 6.1) |
+ | PostgreSQL | 16 (`postgres:16-alpine` in compose) | yes | all data, schema `edms` |
+ | Redis | 7 (`redis:7-alpine`) | yes | caches, access-token blacklist, sign-in throttling (without it sign-in returns 503) |
+ | RabbitMQ | 4.0 management (`rabbitmq:4.0-management-alpine`) | yes for background work | document generation and email delivery queues |
+@@ -51,6 +51,8 @@ WARN logging; Hikari default pool 10), base `application.properties` (shared). [
+ | `FILE_MAX_SIZE`, `FILE_MAX_REQUEST_SIZE` | all | upload limits | 10MB, 12MB |
+ | `LIBREOFFICE_BINARY` | all | path of `soffice` | `soffice` |
+ | `NUMBERING_ZONE` | all | time zone of numbering periods | `Africa/Cairo` |
++| `MANAGEMENT_SERVER_ADDRESS` | all | interface of the anonymous management port 8081 (section 6.1); never a public interface | `127.0.0.1`; base compose: `0.0.0.0` inside the container, port not published |
++| `METRICS_HTTP_HISTOGRAM_ENABLED` | all | opt-in HTTP latency histogram (section 6.4) | `false` |
+ | `LIBREOFFICE_TIMEOUT_SECONDS` | (compose) | PDF conversion timeout in seconds (`app.libreoffice.timeout-seconds`, default 120; both compose files set 120). A value below 1 stops the application at startup (DOC-GAP-09 fixed 2026-10-20) [VT] | — |
+ 
+ ### 2.3 Application tuning keys (`application.properties`)
+@@ -92,7 +94,8 @@ compose files is unresolved (BR-010)**, which decides whether the datastores' po
+ build, complete the deploy checklist (section 5.3).
+ 
+ ### 3.3 Health
+-`GET /actuator/health` (public) is the compose healthcheck (`curl -f http://localhost:8080/actuator/health`). [OBS]
++The compose healthcheck is the liveness group on the management port, from inside the container
++(`curl -f http://localhost:8081/actuator/health/liveness`); readiness is separate. See section 6.2. [VT]
+ 
+ ## 4. Access administration
+ 
+@@ -179,11 +182,104 @@ documentation can verify.
+ 
+ | What | Where | Status |
+ |---|---|---|
+-| Liveness | `GET /actuator/health` | OBS |
+-| Metrics | `GET /actuator/prometheus` (needs a user with `SYSTEM_METRICS_READ`; Prometheus text format from `micrometer-registry-prometheus`) | VT (ActuatorAuthorizationTest, E2eFindingsRegressionIT on the real endpoint) |
+-| Build info | `GET /actuator/info` (`SYSTEM_METRICS_READ`) | VT |
++| Liveness | `GET :8081/actuator/health/liveness` (container healthcheck) | VT (ManagementEndpointSecurityTest, ComposeManagementPortTest) |
++| Readiness | `GET :8081/actuator/health/readiness` | VT (ManagementEndpointSecurityTest) |
++| Metrics | `GET :8081/actuator/prometheus` (anonymous, management port only; Prometheus text format from `micrometer-registry-prometheus`) | VT (ManagementEndpointSecurityTest on a real server; E2eFindingsRegressionIT updated, not run here) |
++| Build info | `GET :8081/actuator/info` (`build-info` goal of `spring-boot-maven-plugin`: artifact, name, version, build time) | VT |
+ | Logs | stdout, pattern `logging.pattern.console`; level INFO (base), DEBUG (dev), WARN (prod) | OBS |
+ 
++### 6.1 Management port and its security [VT: ManagementEndpointSecurityTest, ComposeManagementPortTest, SecurityConfigurationPropertiesTest]
++
++- Actuator is served only on the separate management port `management.server.port=8081`. The API port 8080 no
++  longer serves `/actuator/**`: its URL rules are unchanged (401 without a token, 403 without `SYSTEM_METRICS_READ`),
++  and a permitted request gets 404.
++- The exposure list is unchanged: `health` (with its `liveness` and `readiness` groups), `info`, `prometheus`. On
++  8081 every other path is answered 403, including the `/actuator` index, `env`, `metrics`, `heapdump`, `loggers` and
++  the health component paths (`/actuator/health/db`).
++- Endpoints on 8081 are **anonymous**: no JWT and no scraper account. Spring Boot 4.1.1 runs the application's
++  `springSecurityFilterChain` on the management port too (its management child context registers the parent's
++  filter), so `SecurityConfig.managementFilterChain` is selected by the local port the TCP connection arrived on,
++  never by a header, and permits exactly `/actuator/health`, `/actuator/health/liveness`,
++  `/actuator/health/readiness`, `/actuator/prometheus` and `/actuator/info`. A forged `Host` header on 8080 changes
++  nothing (tested).
++- Binding: `management.server.address=127.0.0.1` by default, so a run outside Compose serves 8081 to the local host
++  only (tested: refused on a non-loopback address). The base compose file sets `MANAGEMENT_SERVER_ADDRESS=0.0.0.0`
++  inside the container so a Prometheus attached to `edms-network` can scrape. No compose file publishes or exposes
++  8081 (tested).
++- **Operator requirements.** (1) Never publish 8081 (`ports:`), never route it through a public reverse proxy, and
++  never set `MANAGEMENT_SERVER_ADDRESS` to a public interface outside a container. (2) Attach only trusted services to
++  the networks the app container joins. (3) On a bare host, keep the loopback default or bind a private interface
++  behind a host firewall. (4) Treat metrics as internal: they show route templates, versions and queue sizes.
++- **Deployment-only verification [NT].** Whether 8081 is unreachable from outside the host and from untrusted networks
++  in the real deployment cannot be shown by tests (it depends on the Docker networks, the host firewall and the
++  unresolved compose composition BR-010). After deploying: `docker compose ps` shows no mapping for 8081, and
++  `curl http://<public host>:8081/actuator/health` from another machine fails to connect.
++
++### 6.2 Health [VT: ManagementEndpointSecurityTest]
++
++| Endpoint (port 8081) | Members | Behaviour |
++|---|---|---|
++| `/actuator/health/liveness` | `livenessState` | the container healthcheck (base and prod compose: `curl -f http://localhost:8081/actuator/health/liveness`); stays UP when PostgreSQL, Redis or RabbitMQ is down, so their outage never restarts the app |
++| `/actuator/health/readiness` | `readinessState`, `db`, `redis` | can the app serve requests: 503 DOWN when PostgreSQL or Redis (token blacklist, sign-in) is down. RabbitMQ is left out on purpose: the outbox keeps messages until the broker is back |
++| `/actuator/health` | every contributor (also `rabbit`, `diskSpace`) | overall status only |
++
++Anonymous responses carry the status only (`show-details=never`, `show-components=never`); no component names,
++details or connection strings.
++
++### 6.3 External Prometheus [OBS example, NT]
++
++Prometheus and Grafana stay outside Compose. Attach the Prometheus container to the app's network (Compose prefixes
++the name with the project name: `docker network connect <project>_edms-network prometheus`) and scrape the app
++container (`container_name: edms-app`) without credentials:
++
++```yaml
++scrape_configs:
++  - job_name: almanara-edms
++    metrics_path: /actuator/prometheus
++    scrape_interval: 30s
++    static_configs:
++      - targets: ['edms-app:8081']
++```
++
++### 6.4 Metrics
++
++Every series carries `application="almanara-edms"` (`management.metrics.tags.application`). No tag holds an id, a
++user name, a document number or an exception message; every tag value comes from a fixed set, and every `edms_`
++series exists at 0 from startup.
++
++| Series (Prometheus) | Type | Tags | Meaning |
++|---|---|---|---|
++| `edms_outbox_pending` | gauge | — | PENDING outbox rows at the last sample (`app.metrics.outbox.sample-interval-ms`, default 30000; one count and one `min` query; a scrape never queries the database). NaN before the first sample and after a failed one. Every instance reports the same table-wide value: aggregate with `max` |
++| `edms_outbox_pending_oldest_age_seconds` | gauge | — | age of the oldest PENDING row, computed at scrape time from the last sample; 0 when none; NaN as above |
++| `edms_outbox_publish_total` | counter | `path` = `fast`, `poller`; `type` = `DOCUMENT_GENERATION`, `EMAIL`, `OTHER`; `result` = `sent`, `failed` | broker publishes: confirmed and routed (`sent`) or not (`failed`) |
++| `edms_document_generation_seconds_count` / `_sum` / `_max` | timer | `result` = `succeeded`, `failed`, `superseded`, `skipped`, `error` | one generation delivery: `failed` is permanent (document FAILED, acknowledged); `skipped` a duplicate, stale or non-PROCESSING delivery; `error` threw and is retried, then dead-lettered |
++| `edms_email_delivery_total` | counter | `result` = `sent`, `failed`, `retry`, `skipped`, `invalid`, `dead_lettered` | `failed` permanent; `retry` released and rethrown; `dead_lettered` retries exhausted |
++| `edms_document_dlq_received_total` | counter | — | generation messages received from the dead-letter queue |
++
++Built-in series from Spring Boot (`http_server_requests_seconds_*` with method, route template, status, outcome and
++exception class; `jvm_*`, `process_*`, `system_*`, `hikaricp_*`, `tomcat_*`, `rabbitmq_*`, `executor_*`) appear when
++their component is present [OBS]; `jvm_memory_used_bytes` and `http_server_requests_seconds_count` are checked on the
++real endpoint [VT]. The HTTP latency histogram is off; `METRICS_HTTP_HISTOGRAM_ENABLED=true` adds
++`http_server_requests_seconds_bucket` (5 ms to 30 s), which multiplies the HTTP series by the bucket count per route
++and status: enable it only when Prometheus has room.
++
++### 6.5 Suggested alerts (starting points; tune after measuring)
++
++| Alert | PromQL |
++|---|---|
++| Application down | `up{job="almanara-edms"} == 0` for 2m |
++| Outbox stuck (the poller runs every 5 s) | `max(edms_outbox_pending_oldest_age_seconds) > 300` for 5m |
++| Outbox sampler failing (NaN) | `max(edms_outbox_pending) != max(edms_outbox_pending)` for 5m |
++| Broker publish failures | `sum(rate(edms_outbox_publish_total{result="failed"}[10m])) > 0` for 10m |
++| Generation failure ratio | `sum(rate(edms_document_generation_seconds_count{result=~"failed\|error"}[15m])) / sum(rate(edms_document_generation_seconds_count[15m])) > 0.1` |
++| Generation slow | `sum(rate(edms_document_generation_seconds_sum{result="succeeded"}[15m])) / sum(rate(edms_document_generation_seconds_count{result="succeeded"}[15m])) > 60` |
++| Dead-lettered generation | `increase(edms_document_dlq_received_total[15m]) > 0` |
++| Email failures | `increase(edms_email_delivery_total{result=~"failed\|dead_lettered"}[15m]) > 0` |
++| HTTP 5xx ratio | `sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count[5m])) > 0.05` |
++| Database pool waiting | `max(hikaricp_connections_pending) > 0` for 5m |
++
++Readiness is not visible to Prometheus; check it from the orchestrator or a blackbox probe on the internal network.
++
+ Useful log lines to alert on (text from the code): "Immediate publish of outbox message … not started" (fast-path
+ queue full; the poller delivers), "Failed to publish outbox message" (broker problem), "Document moved to DLQ", "Email
+ delivery retries exhausted", "Refresh token reuse detected". [OBS]
+diff --git a/pom.xml b/pom.xml
+index 3579e3739496bd3664a0da1bf43275cf5af2142f..6fb1f366266219bdf447c03ede076b8764a417ce 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -259,6 +259,14 @@
+             <plugin>
+                 <groupId>org.springframework.boot</groupId>
+                 <artifactId>spring-boot-maven-plugin</artifactId>
++                <executions>
++                    <!-- META-INF/build-info.properties, shown by /actuator/info on the management port -->
++                    <execution>
++                        <goals>
++                            <goal>build-info</goal>
++                        </goals>
++                    </execution>
++                </executions>
+                 <configuration>
+                     <excludes>
+                         <exclude>
+diff --git a/src/main/java/com/almanara/edms/common/config/SecurityConfig.java b/src/main/java/com/almanara/edms/common/config/SecurityConfig.java
+index 860d8765571474becf647ebc6e7e0b0979e7051f..956802423015d81d9ab62f05b8e92f2d316cf2c0 100644
+--- a/src/main/java/com/almanara/edms/common/config/SecurityConfig.java
++++ b/src/main/java/com/almanara/edms/common/config/SecurityConfig.java
+@@ -13,6 +13,8 @@ import tools.jackson.databind.json.JsonMapper;
+ import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
++import org.springframework.core.annotation.Order;
++import org.springframework.core.env.Environment;
+ import org.springframework.http.HttpStatus;
+ import org.springframework.http.MediaType;
+ import org.springframework.security.access.AccessDeniedException;
+@@ -44,6 +46,7 @@ public class SecurityConfig {
+     private final AuthenticationUnavailableEntryPoint authenticationEntryPoint;
+     private final UserDetailsService userDetailsService;
+     private final JsonMapper jsonMapper;
++    private final Environment environment;
+ 
+     @Value("${app.cors.allowed-origins}")
+     private String allowedOrigins;
+@@ -72,6 +75,35 @@ public class SecurityConfig {
+         return http.build();
+     }
+ 
++    /**
++     * The separate management port (management.server.port) serves only the exposed actuator endpoints. Boot runs
++     * this same springSecurityFilterChain there too (its management child context registers the parent's filter), so
++     * this chain is picked by the local port the connection arrived on, never by a header. Its endpoints are anonymous
++     * because the port is bound to a trusted interface and never published; health shows no details and every other
++     * path is denied.
++     */
++    @Bean
++    @Order(1)
++    public SecurityFilterChain managementFilterChain(HttpSecurity http) throws Exception {
++        http
++                .securityMatcher(this::onManagementPort)
++                .csrf(csrf -> csrf.disable())
++                .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
++                .authorizeHttpRequests(auth -> auth
++                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
++                        .requestMatchers("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness",
++                                "/actuator/prometheus", "/actuator/info").permitAll()
++                        .anyRequest().denyAll());
++
++        return http.build();
++    }
++
++    /** False when actuator shares server.port or is off: Boot then sets no local management port. */
++    private boolean onManagementPort(HttpServletRequest request) {
++        Integer port = environment.getProperty("local.management.port", Integer.class);
++        return port != null && port > 0 && request.getLocalPort() == port;
++    }
++
+     /**
+      * An authenticated caller denied by a URL rule gets the same 403 body as one denied by method security. Written
+      * directly: sendError would re-dispatch to /error (E2E-F3).
+diff --git a/src/main/java/com/almanara/edms/common/outbox/repository/OutboxRepository.java b/src/main/java/com/almanara/edms/common/outbox/repository/OutboxRepository.java
+index fb0e7db4e36eac559f68cc243263389fe577a381..c2daa08dd9d4b34617ad896f62b01d6127e8fa1e 100644
+--- a/src/main/java/com/almanara/edms/common/outbox/repository/OutboxRepository.java
++++ b/src/main/java/com/almanara/edms/common/outbox/repository/OutboxRepository.java
+@@ -48,6 +48,13 @@ public interface OutboxRepository extends JpaRepository<OutboxMessage, UUID> {
+             """, nativeQuery = true)
+     Optional<OutboxMessage> findAndLockPendingById(@Param("id") UUID id);
+ 
++    /** Backlog size for the outbox metrics. */
++    long countByStatus(OutboxMessage.Status status);
++
++    /** Creation time of the oldest PENDING message (the partial index on created_at), for the outbox metrics. */
++    @Query("SELECT MIN(o.createdAt) FROM OutboxMessage o WHERE o.status = 'PENDING'")
++    Optional<Instant> findOldestPendingCreatedAt();
++
+     /** Messages of one type in one status after exactly {@code attempts} attempts (e.g. those that just used the last). */
+     List<OutboxMessage> findByStatusAndTypeAndAttempts(OutboxMessage.Status status, String type, int attempts);
+ 
+diff --git a/src/main/java/com/almanara/edms/common/outbox/service/OutboxMessagePublisher.java b/src/main/java/com/almanara/edms/common/outbox/service/OutboxMessagePublisher.java
+index 611f3a71c01876e0702c005b4a377ca72f0aa0fc..03afc2ab901b389ec1f69e21965c6f9e31ab16dc 100644
+--- a/src/main/java/com/almanara/edms/common/outbox/service/OutboxMessagePublisher.java
++++ b/src/main/java/com/almanara/edms/common/outbox/service/OutboxMessagePublisher.java
+@@ -38,6 +38,9 @@ import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
+ import com.almanara.edms.document.generated.GeneratedDocumentService;
+ import com.almanara.edms.email.delivery.EmailDeliveryMessage;
+ 
++import io.micrometer.core.instrument.Counter;
++import io.micrometer.core.instrument.MeterRegistry;
++import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+ import jakarta.annotation.PreDestroy;
+ import lombok.extern.slf4j.Slf4j;
+ import tools.jackson.core.JacksonException;
+@@ -53,6 +56,14 @@ public class OutboxMessagePublisher {
+ 
+     public static final String EMAIL = "EMAIL";
+ 
++    /** Broker publish outcomes: confirmed and routed (sent) or not (failed); the database update is not counted. */
++    public static final String PUBLISH_METRIC = "edms.outbox.publish";
++    static final String PATH_FAST = "fast";
++    static final String PATH_POLLER = "poller";
++    static final String TYPE_OTHER = "OTHER";
++    static final String RESULT_SENT = "sent";
++    static final String RESULT_FAILED = "failed";
++
+     /** Where a message type is published, and the type its stored JSON payload is read back as. */
+     record Route(String exchange, String routingKey, Class<?> payloadType) {
+     }
+@@ -75,6 +86,7 @@ public class OutboxMessagePublisher {
+     /** The pool this publisher owns and shuts down; null when the fast path runs on the committing thread. */
+     private final ExecutorService ownedFastPath;
+     private final AtomicLong droppedFastPublishes = new AtomicLong();
++    private final MeterRegistry registry;
+ 
+     /**
+      * The application's constructor. The after-commit fast path is handed to a small bounded pool of its own (AUD-27):
+@@ -88,9 +100,18 @@ public class OutboxMessagePublisher {
+             PlatformTransactionManager transactionManager,
+             @Value("${app.outbox.confirm-timeout-ms:5000}") long confirmTimeoutMs,
+             @Value("${app.outbox.fast-path.threads:2}") int fastPathThreads,
+-            @Value("${app.outbox.fast-path.queue-capacity:500}") int fastPathQueueCapacity) {
++            @Value("${app.outbox.fast-path.queue-capacity:500}") int fastPathQueueCapacity, MeterRegistry registry) {
+         this(outboxRepository, rabbitTemplate, jsonMapper, generatedDocumentService, transactionManager,
+-                confirmTimeoutMs, fastPathPool(fastPathThreads, fastPathQueueCapacity));
++                confirmTimeoutMs, fastPathPool(fastPathThreads, fastPathQueueCapacity), registry);
++    }
++
++    /** The application's fast-path pool without metrics (tests that build the publisher directly). */
++    public OutboxMessagePublisher(OutboxRepository outboxRepository, RabbitTemplate rabbitTemplate,
++            ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
++            PlatformTransactionManager transactionManager, long confirmTimeoutMs, int fastPathThreads,
++            int fastPathQueueCapacity) {
++        this(outboxRepository, rabbitTemplate, jsonMapper, generatedDocumentService, transactionManager,
++                confirmTimeoutMs, fastPathPool(fastPathThreads, fastPathQueueCapacity), new CompositeMeterRegistry());
+     }
+ 
+     /** Runs the fast path on the committing thread (tests that build the publisher directly). */
+@@ -98,12 +119,30 @@ public class OutboxMessagePublisher {
+             ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
+             PlatformTransactionManager transactionManager, long confirmTimeoutMs) {
+         this(outboxRepository, rabbitTemplate, jsonMapper, generatedDocumentService, transactionManager,
+-                confirmTimeoutMs, (ExecutorService) null);
++                confirmTimeoutMs, new CompositeMeterRegistry());
++    }
++
++    /** Runs the fast path on the committing thread and records into {@code registry} (metrics tests). */
++    OutboxMessagePublisher(OutboxRepository outboxRepository, RabbitTemplate rabbitTemplate,
++            ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
++            PlatformTransactionManager transactionManager, long confirmTimeoutMs, MeterRegistry registry) {
++        this(outboxRepository, rabbitTemplate, jsonMapper, generatedDocumentService, transactionManager,
++                confirmTimeoutMs, (ExecutorService) null, registry);
+     }
+ 
+     private OutboxMessagePublisher(OutboxRepository outboxRepository, RabbitTemplate rabbitTemplate,
+             ObjectMapper jsonMapper, GeneratedDocumentService generatedDocumentService,
+-            PlatformTransactionManager transactionManager, long confirmTimeoutMs, ExecutorService pool) {
++            PlatformTransactionManager transactionManager, long confirmTimeoutMs, ExecutorService pool,
++            MeterRegistry registry) {
++        this.registry = registry;
++        // every series exists from the start, at 0, so rates and alerts work before the first publish
++        for (String path : List.of(PATH_FAST, PATH_POLLER)) {
++            for (String type : List.of(DOCUMENT_GENERATION, EMAIL, TYPE_OTHER)) {
++                for (String result : List.of(RESULT_SENT, RESULT_FAILED)) {
++                    publishCounter(path, type, result);
++                }
++            }
++        }
+         this.ownedFastPath = pool;
+         this.fastPath = pool == null ? Runnable::run : pool;
+         this.outboxRepository = outboxRepository;
+@@ -255,6 +294,7 @@ public class OutboxMessagePublisher {
+             publishTransaction.executeWithoutResult(status -> outboxRepository.findAndLockPendingById(outboxId)
+                     .ifPresent(message -> {
+                         String failure = publish(message);
++                        recordPublish(PATH_FAST, message.getType(), failure);
+                         if (failure == null) {
+                             outboxRepository.markAsSent(message.getId(), Instant.now());
+                             log.debug("Outbox message {} published immediately", message.getId());
+@@ -269,6 +309,21 @@ public class OutboxMessagePublisher {
+         }
+     }
+ 
++    /** Counts one publish outcome; an unrouted type is tagged OTHER, so the tag set stays bounded. */
++    private void recordPublish(String path, String type, String failure) {
++        String typeTag = ROUTES.containsKey(type) ? type : TYPE_OTHER;
++        publishCounter(path, typeTag, failure == null ? RESULT_SENT : RESULT_FAILED).increment();
++    }
++
++    private Counter publishCounter(String path, String type, String result) {
++        return Counter.builder(PUBLISH_METRIC)
++                .description("Outbox broker publishes by path, message type and result")
++                .tag("path", path)
++                .tag("type", type)
++                .tag("result", result)
++                .register(registry);
++    }
++
+     /** Publishes one message to its type's route and waits for the broker; null when confirmed and routed. */
+     private String publish(OutboxMessage message) {
+         Route route = ROUTES.get(message.getType());
+@@ -309,6 +364,7 @@ public class OutboxMessagePublisher {
+ 
+         for (OutboxMessage message : pending) {
+             String failure = publish(message);
++            recordPublish(PATH_POLLER, message.getType(), failure);
+ 
+             if (failure == null) {
+                 outboxRepository.markAsSent(message.getId(), Instant.now());
+diff --git a/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationConsumer.java b/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationConsumer.java
+index 89eec04c83dd87f91528f0e59978dcfe0c90db6a..15bfdb360816c12bfb8f47cae1229597493cca72 100644
+--- a/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationConsumer.java
++++ b/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationConsumer.java
+@@ -1,8 +1,10 @@
+ package com.almanara.edms.document.engine.messaging;
+ 
++import java.util.List;
+ import java.util.UUID;
+ 
+ import org.springframework.amqp.rabbit.annotation.RabbitListener;
++import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.messaging.handler.annotation.Payload;
+ import org.springframework.stereotype.Component;
+ 
+@@ -18,16 +20,45 @@ import com.almanara.edms.document.generated.entity.GeneratedDocument;
+ import com.almanara.edms.document.signature.service.InvalidSignatureImageException;
+ import com.almanara.edms.file.exception.StorageObjectNotFoundException;
+ 
+-import lombok.RequiredArgsConstructor;
++import io.micrometer.core.instrument.MeterRegistry;
++import io.micrometer.core.instrument.Timer;
++import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+ import lombok.extern.slf4j.Slf4j;
+ 
+ @Slf4j
+ @Component
+-@RequiredArgsConstructor
+ public class DocumentGenerationConsumer {
+ 
++    /** Duration of one delivery, by result; {@code error} is a delivery that threw and is retried or dead-lettered. */
++    public static final String GENERATION_METRIC = "edms.document.generation";
++    static final String RESULT_SUCCEEDED = "succeeded";
++    static final String RESULT_FAILED = "failed";
++    static final String RESULT_SUPERSEDED = "superseded";
++    static final String RESULT_SKIPPED = "skipped";
++    static final String RESULT_ERROR = "error";
++
+     private final DocumentEngineService documentEngineService;
+     private final GeneratedDocumentService generatedDocumentService;
++    private final MeterRegistry registry;
++
++    @Autowired
++    public DocumentGenerationConsumer(DocumentEngineService documentEngineService,
++            GeneratedDocumentService generatedDocumentService, MeterRegistry registry) {
++        this.documentEngineService = documentEngineService;
++        this.generatedDocumentService = generatedDocumentService;
++        this.registry = registry;
++        // every series exists from the start, so rates and alerts work before the first delivery
++        for (String result : List.of(RESULT_SUCCEEDED, RESULT_FAILED, RESULT_SUPERSEDED, RESULT_SKIPPED,
++                RESULT_ERROR)) {
++            generationTimer(result);
++        }
++    }
++
++    /** Without metrics (tests that build the consumer directly). */
++    public DocumentGenerationConsumer(DocumentEngineService documentEngineService,
++            GeneratedDocumentService generatedDocumentService) {
++        this(documentEngineService, generatedDocumentService, new CompositeMeterRegistry());
++    }
+ 
+     /**
+      * Processes a document generation message.
+@@ -35,6 +66,24 @@ public class DocumentGenerationConsumer {
+      */
+     @RabbitListener(queues = RabbitMQConfig.DOC_QUEUE, containerFactory = "documentGenerationContainerFactory")
+     public void process(@Payload DocumentGenerationMessage message) {
++        Timer.Sample sample = Timer.start(registry);
++        String result = RESULT_ERROR;
++        try {
++            result = generate(message);
++        } finally {
++            sample.stop(generationTimer(result));
++        }
++    }
++
++    private Timer generationTimer(String result) {
++        return Timer.builder(GENERATION_METRIC)
++                .description("Document generation deliveries by result")
++                .tag("result", result)
++                .register(registry);
++    }
++
++    /** The delivery itself; returns its result, or throws for the listener's retry. */
++    private String generate(DocumentGenerationMessage message) {
+         UUID docId = message.documentId();
+         // wantsPdf asks for the rendered Excel/Word to be exported as PDF;
+         // the engine converts only when the requested format is PDF.
+@@ -48,12 +97,12 @@ public class DocumentGenerationConsumer {
+         // Idempotent checks – just return (container acks automatically)
+         if (doc.getStatus() == GeneratedDocument.DocumentStatus.COMPLETED) {
+             log.info("Document {} already COMPLETED. Ignoring duplicate.", docId);
+-            return;
++            return RESULT_SKIPPED;
+         }
+ 
+         if (doc.getStatus() != GeneratedDocument.DocumentStatus.PROCESSING) {
+             log.warn("Document {} status is {}, not PROCESSING. Ignoring.", docId, doc.getStatus());
+-            return;
++            return RESULT_SKIPPED;
+         }
+ 
+         // A delivery of an earlier attempt (a late retry, a duplicate publish) must not run the current one: it
+@@ -61,7 +110,7 @@ public class DocumentGenerationConsumer {
+         if (message.attempt() != doc.getGenerationAttempts()) {
+             log.warn("Stale generation message for document {}: attempt {}, current attempt {}. Ignoring.", docId,
+                     message.attempt(), doc.getGenerationAttempts());
+-            return;
++            return RESULT_SKIPPED;
+         }
+ 
+         // Permanent failure detection – mark the document FAILED and acknowledge the message. Not thrown: the
+@@ -73,7 +122,7 @@ public class DocumentGenerationConsumer {
+         } catch (IllegalArgumentException e) {
+             log.error("Permanent failure for {}: {}", docId, e.getMessage());
+             generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
+-            return;
++            return RESULT_FAILED;
+         }
+ 
+         // Generate – if this fails with a non-permanent exception, it will be retried
+@@ -88,12 +137,13 @@ public class DocumentGenerationConsumer {
+             // stored object (the template file) does not exist (E2E-F12): retrying cannot help.
+             log.error("Permanent failure for {}: {}", docId, e.getMessage());
+             generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
+-            return; // acknowledged: FAILED, no retry, no dead letter
++            return RESULT_FAILED; // acknowledged: FAILED, no retry, no dead letter
+         } catch (GenerationSupersededException e) {
+             // Cancelled or deleted while rendering: the document stays as the user left it, nothing to retry.
+             log.warn("Generation for {} discarded: {}", docId, e.getMessage());
+-            return;
++            return RESULT_SUPERSEDED;
+         }
+         log.info("Generation SUCCEEDED for: {}", docId);
++        return RESULT_SUCCEEDED;
+     }
+ }
+\ No newline at end of file
+diff --git a/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationDlqListener.java b/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationDlqListener.java
+index 5f7dd2e2b06e1734688f3e7e6d019b1c3db36c71..f74dcdc9fde31c87cee4f897499392ecd0ce0b4c 100644
+--- a/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationDlqListener.java
++++ b/src/main/java/com/almanara/edms/document/engine/messaging/DocumentGenerationDlqListener.java
+@@ -4,7 +4,8 @@ import com.almanara.edms.common.config.RabbitMQConfig;
+ import com.almanara.edms.common.outbox.entity.OutboxMessage;
+ import com.almanara.edms.common.outbox.repository.OutboxRepository;
+ import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
+-import lombok.RequiredArgsConstructor;
++import io.micrometer.core.instrument.Counter;
++import io.micrometer.core.instrument.MeterRegistry;
+ import lombok.extern.slf4j.Slf4j;
+ import org.springframework.amqp.rabbit.annotation.RabbitListener;
+ import org.springframework.stereotype.Component;
+@@ -13,10 +14,20 @@ import java.util.List;
+ 
+ @Slf4j
+ @Component
+-@RequiredArgsConstructor
+ public class DocumentGenerationDlqListener {
+ 
++    /** Generation messages received from the dead-letter queue (retries exhausted). */
++    public static final String DLQ_METRIC = "edms.document.dlq.received";
++
+     private final OutboxRepository outboxRepository;
++    private final Counter received;
++
++    public DocumentGenerationDlqListener(OutboxRepository outboxRepository, MeterRegistry registry) {
++        this.outboxRepository = outboxRepository;
++        this.received = Counter.builder(DLQ_METRIC)
++                .description("Document generation messages received from the dead-letter queue")
++                .register(registry);
++    }
+ 
+     /**
+      * Handles messages that have been moved to the Dead Letter Queue.
+@@ -24,6 +35,7 @@ public class DocumentGenerationDlqListener {
+      */
+     @RabbitListener(queues = RabbitMQConfig.DOC_DLQ)
+     public void handleDlq(DocumentGenerationMessage message) {
++        received.increment();
+         log.error("Document moved to DLQ: {}", message.documentId());
+ 
+         List<OutboxMessage> outboxList = outboxRepository.findByAggregateIdAndType(
+diff --git a/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryFailureRecoverer.java b/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryFailureRecoverer.java
+index 5bd08f10a03ec1bebdfb5541c694b455d0583663..6e0b851904c038016426b0c065e32dae47d97247 100644
+--- a/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryFailureRecoverer.java
++++ b/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryFailureRecoverer.java
+@@ -12,6 +12,9 @@ import org.springframework.stereotype.Component;
+ 
+ import com.almanara.edms.common.config.RabbitMQConfig;
+ 
++import io.micrometer.core.instrument.Counter;
++import io.micrometer.core.instrument.MeterRegistry;
++import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+ import lombok.extern.slf4j.Slf4j;
+ import tools.jackson.databind.json.JsonMapper;
+ 
+@@ -28,20 +31,29 @@ public class EmailDeliveryFailureRecoverer implements MessageRecoverer {
+ 
+     private final MessageRecoverer deadLetterRecoverer;
+     private final ObjectProvider<EmailDeliveryStore> stores;
++    private final Counter deadLettered;
+ 
+     @Autowired
+-    public EmailDeliveryFailureRecoverer(RabbitTemplate rabbitTemplate, ObjectProvider<EmailDeliveryStore> stores) {
++    public EmailDeliveryFailureRecoverer(RabbitTemplate rabbitTemplate, ObjectProvider<EmailDeliveryStore> stores,
++            MeterRegistry registry) {
+         this(new RepublishMessageRecoverer(rabbitTemplate, RabbitMQConfig.EMAIL_DLX,
+-                RabbitMQConfig.EMAIL_DELIVERY_DLQ_ROUTING_KEY), stores);
++                RabbitMQConfig.EMAIL_DELIVERY_DLQ_ROUTING_KEY), stores, registry);
+     }
+ 
+     EmailDeliveryFailureRecoverer(MessageRecoverer deadLetterRecoverer, ObjectProvider<EmailDeliveryStore> stores) {
++        this(deadLetterRecoverer, stores, new CompositeMeterRegistry());
++    }
++
++    EmailDeliveryFailureRecoverer(MessageRecoverer deadLetterRecoverer, ObjectProvider<EmailDeliveryStore> stores,
++            MeterRegistry registry) {
+         this.deadLetterRecoverer = deadLetterRecoverer;
+         this.stores = stores;
++        this.deadLettered = EmailDeliveryWorker.deliveryCounter(registry, EmailDeliveryWorker.RESULT_DEAD_LETTERED);
+     }
+ 
+     @Override
+     public void recover(Message message, Throwable cause) {
++        deadLettered.increment();
+         markFailed(message, cause);
+         deadLetterRecoverer.recover(message, cause);
+     }
+diff --git a/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryWorker.java b/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryWorker.java
+index bc0a5886d20b43a420b0f6cb55910d8db49b7df5..9e52d0f95877c0c495ae0ab79aed70a81c2cfb79 100644
+--- a/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryWorker.java
++++ b/src/main/java/com/almanara/edms/email/delivery/EmailDeliveryWorker.java
+@@ -1,15 +1,19 @@
+ package com.almanara.edms.email.delivery;
+ 
++import java.util.List;
+ import java.util.Optional;
+ import java.util.UUID;
+ 
+ import org.springframework.amqp.rabbit.annotation.RabbitListener;
+ import org.springframework.beans.factory.ObjectProvider;
++import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.stereotype.Component;
+ 
+ import com.almanara.edms.common.config.RabbitMQConfig;
+ 
+-import lombok.RequiredArgsConstructor;
++import io.micrometer.core.instrument.Counter;
++import io.micrometer.core.instrument.MeterRegistry;
++import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+ import lombok.extern.slf4j.Slf4j;
+ 
+ /**
+@@ -24,21 +28,59 @@ import lombok.extern.slf4j.Slf4j;
+  */
+ @Slf4j
+ @Component
+-@RequiredArgsConstructor
+ public class EmailDeliveryWorker {
+ 
++    /**
++     * Delivery outcomes: {@code sent}, {@code failed} (permanent), {@code retry} (released and rethrown),
++     * {@code skipped} (not claimable), {@code invalid} (no email id), and {@code dead_lettered} (retries exhausted,
++     * counted by {@link EmailDeliveryFailureRecoverer}).
++     */
++    public static final String DELIVERY_METRIC = "edms.email.delivery";
++    static final String RESULT_SENT = "sent";
++    static final String RESULT_FAILED = "failed";
++    static final String RESULT_RETRY = "retry";
++    static final String RESULT_SKIPPED = "skipped";
++    static final String RESULT_INVALID = "invalid";
++    static final String RESULT_DEAD_LETTERED = "dead_lettered";
++
+     private final ObjectProvider<EmailDeliveryStore> stores;
+     private final EmailSender sender;
++    private final MeterRegistry registry;
++
++    @Autowired
++    public EmailDeliveryWorker(ObjectProvider<EmailDeliveryStore> stores, EmailSender sender, MeterRegistry registry) {
++        this.stores = stores;
++        this.sender = sender;
++        this.registry = registry;
++        // every series exists from the start, so rates and alerts work before the first delivery
++        for (String result : List.of(RESULT_SENT, RESULT_FAILED, RESULT_RETRY, RESULT_SKIPPED, RESULT_INVALID)) {
++            deliveryCounter(registry, result);
++        }
++    }
++
++    /** Without metrics (tests that build the worker directly). */
++    public EmailDeliveryWorker(ObjectProvider<EmailDeliveryStore> stores, EmailSender sender) {
++        this(stores, sender, new CompositeMeterRegistry());
++    }
++
++    static Counter deliveryCounter(MeterRegistry registry, String result) {
++        return Counter.builder(DELIVERY_METRIC)
++                .description("Email delivery outcomes")
++                .tag("result", result)
++                .register(registry);
++    }
+ 
+     @RabbitListener(queues = RabbitMQConfig.EMAIL_DELIVERY_QUEUE, containerFactory = "emailDeliveryContainerFactory")
+     public void deliver(EmailDeliveryMessage message) {
+         if (message == null || message.emailId() == null) {
+             log.error("Email delivery message without an email id: {}", message);
++            deliveryCounter(registry, RESULT_INVALID).increment();
+             return; // nothing to retry or mark
+         }
+         UUID emailId = message.emailId();
+         EmailDeliveryStore store = stores.getIfAvailable();
+         if (store == null) {
++            deliveryCounter(registry, RESULT_RETRY).increment();
+             throw new IllegalStateException("No email delivery store is configured for email " + emailId);
+         }
+ 
+@@ -46,6 +88,7 @@ public class EmailDeliveryWorker {
+         if (email.isEmpty()) {
+             log.info("Email {} is not deliverable (unknown or already finished): message {} skipped", emailId,
+                     message.messageId());
++            deliveryCounter(registry, RESULT_SKIPPED).increment();
+             return;
+         }
+ 
+@@ -55,16 +98,20 @@ public class EmailDeliveryWorker {
+         } catch (EmailDeliveryException e) {
+             if (e.isRetryable()) {
+                 store.release(emailId); // the container's retry must be able to claim it again
++                deliveryCounter(registry, RESULT_RETRY).increment();
+                 throw e;
+             }
+             log.error("Email {} failed permanently: {}", emailId, e.getMessage());
+             store.markFailed(emailId, e.getMessage());
++            deliveryCounter(registry, RESULT_FAILED).increment();
+             return;
+         } catch (RuntimeException e) {
+             store.release(emailId);
++            deliveryCounter(registry, RESULT_RETRY).increment();
+             throw e;
+         }
+         store.markSent(emailId, sender.provider(), providerMessageId);
++        deliveryCounter(registry, RESULT_SENT).increment();
+         log.info("Email {} sent via {}", emailId, sender.provider());
+     }
+ }
+diff --git a/src/main/resources/application.properties b/src/main/resources/application.properties
+index 4d4830ace77e63def5be2ac04f8ebd1b699303cc..46886f58b5563d31bc3e82175dc4b16c6f8cc810 100644
+--- a/src/main/resources/application.properties
++++ b/src/main/resources/application.properties
+@@ -76,6 +76,27 @@ server.forward-headers-strategy=none
+ # Actuator
+ # ============================================================
+ management.endpoints.web.exposure.include=health,info,prometheus
++# Actuator is served only on this separate management port, never on server.port. Its endpoints are anonymous
++# (SecurityConfig.managementFilterChain), so the port is bound to loopback by default; Compose binds it on the
++# internal network only and never publishes it (admin-operations-guide section 6).
++management.server.port=8081
++management.server.address=127.0.0.1
++management.endpoint.health.show-details=never
++management.endpoint.health.show-components=never
++# Liveness: the process itself only, so a Redis or RabbitMQ outage never restarts it (container healthcheck).
++# Readiness: can it serve requests (database, and Redis for the token blacklist); RabbitMQ is left out because
++# the outbox holds messages until the broker is back.
++management.endpoint.health.probes.enabled=true
++management.endpoint.health.group.liveness.include=livenessState
++management.endpoint.health.group.readiness.include=readinessState,db,redis
++management.metrics.tags.application=almanara-edms
++# Opt-in HTTP latency histogram (off by default): uri is the route template, so series stay bounded; the expected
++# range limits the bucket count.
++management.metrics.distribution.percentiles-histogram.http.server.requests=${METRICS_HTTP_HISTOGRAM_ENABLED:false}
++management.metrics.distribution.minimum-expected-value.http.server.requests=5ms
++management.metrics.distribution.maximum-expected-value.http.server.requests=30s
++# How often the outbox backlog gauges are refreshed from the database (one count and one min query)
++app.metrics.outbox.sample-interval-ms=30000
+ 
+ # ============================================================
+ # JWT
+diff --git a/src/test/java/com/almanara/edms/common/config/SecurityConfigurationPropertiesTest.java b/src/test/java/com/almanara/edms/common/config/SecurityConfigurationPropertiesTest.java
+index b05d0b88b12e77aa01c33db9f47370c846d2bb55..77cc69ccbf4fed5f9e3b506103aba064c4e3de71 100644
+--- a/src/test/java/com/almanara/edms/common/config/SecurityConfigurationPropertiesTest.java
++++ b/src/test/java/com/almanara/edms/common/config/SecurityConfigurationPropertiesTest.java
+@@ -96,12 +96,31 @@ class SecurityConfigurationPropertiesTest {
+     }
+ 
+     @Test
+-    void actuatorExposureIsKeptWithoutASeparateManagementPort() throws IOException {
++    void actuatorExposureIsKeptOnALoopbackManagementPortWithoutHealthDetails() throws IOException {
++        for (String profileFile : new String[] { "/application-dev.properties", "/application-prod.properties" }) {
++            assertThat(load(profileFile).stringPropertyNames()).as(profileFile)
++                    .noneMatch(name -> name.startsWith("management."));
++        }
+         for (String profile : new String[] { null, "dev", "prod" }) {
+             Properties properties = effective(profile);
+             assertThat(properties.getProperty("management.endpoints.web.exposure.include")).as(profile)
+                     .isEqualTo("health,info,prometheus");
+-            assertThat(properties.getProperty("management.server.port")).as(profile).isNull();
++            assertThat(properties.getProperty("management.server.port")).as(profile).isEqualTo("8081");
++            assertThat(properties.getProperty("management.server.address")).as(profile).isEqualTo("127.0.0.1");
++            assertThat(properties.getProperty("management.endpoint.health.show-details")).as(profile)
++                    .isEqualTo("never");
++            assertThat(properties.getProperty("management.endpoint.health.show-components")).as(profile)
++                    .isEqualTo("never");
++            assertThat(properties.getProperty("management.endpoint.health.group.liveness.include")).as(profile)
++                    .isEqualTo("livenessState");
++            assertThat(properties.getProperty("management.endpoint.health.group.readiness.include")).as(profile)
++                    .isEqualTo("readinessState,db,redis");
++            assertThat(properties.getProperty("management.metrics.tags.application")).as(profile)
++                    .isEqualTo("almanara-edms");
++            assertThat(properties.stringPropertyNames()).as(profile)
++                    .noneMatch(name -> name.startsWith("management.endpoint.") && name.endsWith(".enabled")
++                            && !name.equals("management.endpoint.health.probes.enabled"))
++                    .noneMatch(name -> name.startsWith("management.endpoints.web.exposure.exclude"));
+         }
+     }
+ 
+diff --git a/src/test/java/com/almanara/edms/common/web/E2eFindingsRegressionIT.java b/src/test/java/com/almanara/edms/common/web/E2eFindingsRegressionIT.java
+index 92b58f1d142e2e01013122080f4c466d96ed8dbb..131052efa657c13cad0092019e1b2405ed0069bf 100644
+--- a/src/test/java/com/almanara/edms/common/web/E2eFindingsRegressionIT.java
++++ b/src/test/java/com/almanara/edms/common/web/E2eFindingsRegressionIT.java
+@@ -12,6 +12,7 @@ import java.util.Map;
+ import java.util.UUID;
+ 
+ import org.junit.jupiter.api.Test;
++import org.springframework.boot.test.web.server.LocalManagementPort;
+ import org.springframework.boot.test.web.server.LocalServerPort;
+ 
+ import com.almanara.edms.support.EdmsApiIntegrationTest;
+@@ -30,6 +31,9 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
+     @LocalServerPort
+     int serverPort;
+ 
++    @LocalManagementPort
++    int managementPort;
++
+     private final HttpClient http = HttpClient.newHttpClient();
+ 
+     private HttpResponse<String> raw(String method, String path, String token, Map<String, String> headers,
+@@ -139,10 +143,15 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
+     // ---------------------------------------------------------------- F2 / F3: actuator
+ 
+     @Test
+-    void f2ThePrometheusEndpointExposesMetricsToTheMetricsPermission() throws Exception {
+-        HttpResponse<String> res = raw("GET", "/actuator/prometheus", admin(), Map.of(), null);
++    void f2ThePrometheusEndpointIsServedOnTheManagementPortOnly() throws Exception {
++        HttpResponse<String> res = http.send(HttpRequest.newBuilder(
++                URI.create("http://127.0.0.1:" + managementPort + "/actuator/prometheus")).GET().build(),
++                HttpResponse.BodyHandlers.ofString());
+         assertThat(res.statusCode()).isEqualTo(200);
+-        assertThat(res.body()).contains("jvm_memory_used_bytes");
++        assertThat(res.body()).contains("jvm_memory_used_bytes").contains("application=\"almanara-edms\"")
++                .contains("edms_outbox_pending").contains("edms_email_delivery_total");
++        // the application port keeps its URL rule but no longer serves actuator
++        assertThat(raw("GET", "/actuator/prometheus", admin(), Map.of(), null).statusCode()).isEqualTo(404);
+     }
+ 
+     @Test
+@@ -156,7 +165,7 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
+             assertThat(res.body()).doesNotContain("jvm_");
+         }
+         assertThat(raw("GET", "/actuator/prometheus", null, Map.of(), null).statusCode()).isEqualTo(401);
+-        // public; 503 here only because the harness points RabbitMQ at a closed port
++        // public URL rule; actuator health itself moved to the management port, so the application port answers 404
+         assertThat(raw("GET", "/actuator/health", null, Map.of(), null).statusCode()).isNotIn(401, 403);
+     }
+ 
