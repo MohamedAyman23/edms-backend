@@ -24,7 +24,7 @@ the uncommitted BR-033 `pom.xml`), Hibernate 7, Jackson 3. Detailed diagrams and
 
 | Concern | Implementation | Status |
 |---|---|---|
-| Persistence | PostgreSQL 16, schema `edms`, Flyway V1-V32 (target pinned at 32; V33 parked) | VT |
+| Persistence | PostgreSQL 16, schema `edms`, Flyway V1-V32 (no target pin since 2026-10-25; V33 parked outside the migration classpath, Spec 011 §31) | VT |
 | Cache, token blacklist, throttling | Redis (Lettuce) | VT |
 | Asynchronous work | transactional outbox table + RabbitMQ (publisher confirms) | VT |
 | File storage | Cloudflare R2 through the AWS S3 SDK (`R2FileStorageService`), or local storage (`LocalFileStorageService`) | VT (R2 config), VI (local) |
@@ -309,7 +309,7 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 | NFR-CAP-01 | At most 4 concurrent bulk requests per instance; outbox fast path ≤ 2 connections | DEC-08b, AUD-27 | VT |
 | NFR-REL-01 | Every document generation or email is delivered at least once (outbox + poller + recovery); consumers are idempotent (generation attempt check, email claim) | outbox, consumer tests | VT |
 | NFR-LIM-01 | Upload ≤ 10 MB (request ≤ 12 MB); row limits 5000/5000/10000/50000; LibreOffice 120 s; presigned URL ≤ 3600 s; list page size default 20 (signatures max 100) | config, UploadLimitTest, DocumentRowLimitTest | VT |
-| NFR-DATA-01 | Schema changes only by Flyway; validate on migrate; deployed chain pinned at V32; Hibernate `validate` (base and dev properties) or `none` (prod; the compose files also force `none`) | FlywayTargetGuardTest, FlywayValidationPolicyConfigTest | VT |
+| NFR-DATA-01 | Schema changes only by Flyway; validate on migrate; no Flyway target: pending migrations discovered at `classpath:db/migration` are applied at startup (V1-V32); Hibernate `validate` (base and dev properties) or `none` (prod; the compose files also force `none`) | FlywayTargetGuardTest, FlywayValidationPolicyConfigTest | VT |
 | NFR-OBS-01 | Health, Prometheus metrics, structured logs (no exception text to clients); client errors (unknown route, wrong method or media type, missing parameter) keep their 4xx status instead of a logged 500 | ActuatorAuthorizationTest, E2eFindingsRegressionIT (E2E-F1/F2) | VT |
 | NFR-PORT-01 | Runs in Docker (`Dockerfile.dev/prod`, compose files) with LibreOffice in the image | Docker files | VI (image not reproducible: floating base tag, unpinned packages; Spec 011 O3) |
 

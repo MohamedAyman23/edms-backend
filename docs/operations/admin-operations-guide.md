@@ -8,10 +8,13 @@ Existing deployment pages ([docker setup](../deployment/docker-setup.md),
 guide wins where they differ.
 
 > **Safety rules that apply to every procedure here.** Never run a migration, a test or a "quick check" against a
-> database you are not prepared to lose without an explicit decision. Every build of this tree contains the parked
-> migration V33; it stays unapplied only because `spring.flyway.target=32`. Never start the application against a
-> non-disposable database with that target removed or changed, or with any `SPRING_FLYWAY_TARGET` / `FLYWAY_*`
-> override (section 5). Never paste secret values into tickets or logs.
+> database you are not prepared to lose without an explicit decision. **Flyway has no target pin (since 2026-10-25):**
+> when Flyway is enabled and startup reaches the migration step, pending migrations discovered at
+> `classpath:db/migration` may be applied to the connected database, so **starting the application against a
+> non-disposable database can be a database-changing action** (section 5.1). Files elsewhere in the repository, such
+> as the parked V33 under `specs/012-bulk-generation-ledger/parked-c7/`, are not migrations; never copy one into
+> `src/main/resources/db/migration` without an approved scope. Never override a Flyway setting outside the rule in
+> section 5.1. Never paste secret values into tickets or logs.
 
 ## 1. Components and dependencies
 
@@ -76,8 +79,9 @@ application at startup [VT for the `app.bulk.*` and `app.outbox.fast-path.*` key
 
 ### 3.1 Local / development (compose) [OBS, NT here]
 `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d` starts PostgreSQL, Redis, RabbitMQ and the app
-(port 8080, debug 5005). **The dev compose mounts `./src`**, so the app applies every migration file in the working
-tree, including the parked V33 if it is present and the target pin is removed (section 5). The base compose file
+(port 8080, debug 5005). **The dev compose mounts `./src` and the dev image runs `mvn spring-boot:run`**, so the
+migration files under `src/main/resources/db/migration` in this checkout are what Flyway discovers at
+`classpath:db/migration` at startup (section 5). The base compose file
 publishes PostgreSQL 5432, Redis 6379 and RabbitMQ 5672/15672 on all host interfaces; restrict them on shared hosts
 (BR-010).
 
@@ -119,13 +123,37 @@ stay valid; users then need a new access token via refresh) [NT].
 ### 5.1 Rules [VT: FlywayTargetGuardTest, FlywayTargetPostgresTest, FlywayValidationPolicyConfigTest, ComposeFlywayOverridesTest]
 - Flyway runs at startup (`spring.flyway.enabled=true`, schema `edms`, `validate-on-migrate=true`,
   `baseline-on-migrate=false`, `out-of-order=false`).
-- **The chain is pinned: `spring.flyway.target=32`.** V33 (`bulk_generation_*` ledger) is parked (Spec 011 DEC-10): it
-  must never be applied by v1. Once applied, a migration cannot be removed by Flyway; the target does not undo it.
-- Any migration above V32 other than V33 (V34+) fails the test gate (FlywayTargetGuardTest) until the target is
-  reviewed. **At startup Flyway silently skips migrations above the target**: a V34 would not be applied and its
-  schema change would be missing at run time. Do not override
-  `spring.flyway.*` or `SPRING_FLYWAY_*` in the environment except `ENABLED=true`, `LOCATIONS=classpath:db/migration`,
-  `BASELINE_ON_MIGRATE=false`.
+- **No target pin** (Spec 011 §31 BC-D3, 2026-10-25): `spring.flyway.target` is set in no properties file or profile
+  (FlywayTargetGuardTest). When Flyway is enabled and startup reaches the migration step, Flyway discovers migrations
+  at `classpath:db/migration` and may apply pending ones to the connected database; the chain is V1-V32. Validation
+  runs first (`validate-on-migrate=true`); a validation error that is not ignored, or a failed migration, is expected
+  to make startup fail. With `ignore-migration-patterns=*:future` (FlywayValidationPolicyConfigTest), applied migrations
+  newer than any discovered migration are ignored by validation rather than reported. The Ledger migration V33 had no
+  row in DEV at the read-only check of 2026-10-25 (EV-BC-1) and is parked in
+  `specs/012-bulk-generation-ledger/parked-c7/`, which is not on that classpath location; it is not applied and not
+  restored (BC-D4). Flyway's `migrate` does not roll back an applied migration; reversing one needs a separately
+  reviewed change (for example a new forward migration or manual DDL). This project has only versioned `V` migrations
+  and no undo scripts.
+- **Flyway configuration policy and tested Compose constraints.** *Operational policy (not technically enforced
+  everywhere):* Flyway is configured in `application*.properties`; the only other approved Flyway entries are the three
+  Compose environment entries listed below, which restate values already in `application.properties`. Do not set any
+  other `spring.flyway.*`, `SPRING_FLYWAY_*` or `FLYWAY_*` value through environment variables, JVM system properties,
+  command-line arguments or any other configuration source without the owner's approval.
+  *Test-enforced, for the surfaces the tests read:* ComposeFlywayOverridesTest asserts that the app service
+  environment of `docker-compose.yml`, `docker-compose.dev.yml` and `docker-compose.prod.yml` produces no Flyway
+  violation, where the only permitted Flyway entries are `SPRING_FLYWAY_ENABLED=true`,
+  `SPRING_FLYWAY_LOCATIONS=classpath:db/migration` and `SPRING_FLYWAY_BASELINE_ON_MIGRATE=false` (its own checks show
+  the detector also flags relaxed key spellings, `SPRING_APPLICATION_JSON`, `SPRING_CONFIG_ADDITIONAL_LOCATION`,
+  `JAVA_TOOL_OPTIONS`, a wrong value for a permitted key, and Flyway settings embedded in values such as `MAVEN_OPTS` or
+  `JAVA_OPTS`); that the app service declares no `command` or `entrypoint`; that the project root holds exactly those
+  three compose files and `Dockerfile.dev`/`Dockerfile.prod`; and that the Dockerfiles contain none of its listed
+  Flyway or config override tokens. FlywayTargetGuardTest asserts that the test JVM itself has no `SPRING_FLYWAY_*` or
+  `FLYWAY_*` environment variable or system property. These tests do not read the environment, JVM arguments, launch
+  commands, `.env` files or other configuration sources of a real deployment; those have not been inspected.
+- If you remove or rename a migration file, stale copies may remain in build output (`target/classes`) and still be
+  discovered; in that case run `mvn clean` to remove the stale output. FlywayTargetGuardTest checks that the migration
+  file paths on the test classpath match those in `src/main/resources/db/migration` (names only, not contents). Neither
+  replaces checking the runtime classpath and the database's `flyway_schema_history`.
 - Never edit an applied migration (checksums), never run `flyway clean`, `repair` or `baseline` against a database you
   care about.
 

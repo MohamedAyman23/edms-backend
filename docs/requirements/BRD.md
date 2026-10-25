@@ -123,8 +123,8 @@ Each business requirement is detailed by the SRS sections named (traceability: [
 - Backend only; clients integrate over the REST API (`/api/v1`) with JWT bearer tokens.
 - PostgreSQL 16 (schema `edms`), Redis, RabbitMQ, Cloudflare R2 (S3 API), Microsoft Graph for mail, LibreOffice for
   PDF conversion; Java 21 / Spring Boot 4.1 ([architecture](../architecture/architecture-and-decisions.md)).
-- Database changes only through Flyway migrations; the deployed chain is pinned at V32 (Spec 011 decisions D-A,
-  DEC-10).
+- Database changes only through Flyway migrations; there is no Flyway target pin, and pending migrations discovered at
+  `classpath:db/migration` are applied at startup (Spec 011 §31 BC-D3, superseding D-A item 3).
 - No grant or role change may be made by Spec 011 work (decision U1).
 - Template uploads and generated files are size- and row-limited (`app.file-storage.max-file-size` 10 MB,
   `app.document.max-*` row limits).

@@ -1,0 +1,497 @@
+# Almanara EDMS — Project roadmap and continuity register
+
+Written for: the owner, and every new Claude Code session or ChatGPT conversation that resumes work on this project.
+Last updated: 2026-10-22 · HEAD at update: `eefc5502ac32684267390c9a7068b744bc85aa2c` (`main`)
+
+**This document grants no permission.** It records state and sequence only. Every implementation, test run against
+shared infrastructure, database access, migration, staging, commit, push, branch or deployment still needs the owner's
+explicit authorization for that exact operation, given in the conversation and recorded in the owning spec's decision
+record. A row marked "next" is a recommendation, not an approval.
+
+Spec 011 (`specs/011-shipment-document-auto-generation/`) is the current active workstream and remains authoritative for
+its own scope, decisions, evidence and gates. This register links to it and never restates or overrides it. Later
+workstreams (Ledger, monitoring, notifications) get their own specs (012 onward); this register points to each.
+
+This roadmap is a continuity index and planning register. It does not replace the evidence and decision records of the
+owning spec: where they differ, the owning record is authoritative and the difference is handled by section 10.
+
+## 1. How to read this
+
+Evidence labels:
+
+| Label | Meaning |
+|---|---|
+| VERIFIED (date) | checked in the named session with a stated read-only command |
+| RECORDED (ID) | stated by an evidence row or a commit; not re-run when this file was updated |
+| INFERENCE | reasoned from records; not checked directly |
+| UNVERIFIED-ENV | depends on infrastructure, credentials or third parties not available locally |
+| OWNER | an owner statement or decision given in conversation |
+
+Status values: NOT STARTED, IN PROGRESS, AWAITING OWNER, BLOCKED (by the named row or decision), DONE (evidence
+named), DEFERRED (owner decision named).
+
+## 2. Current position
+
+| Item | Value |
+|---|---|
+| Phase | 0 — Baseline, reconciliation and continuity; baseline closure for handoff (see section 13) |
+| Active task | Baseline closure: Step C applied in the working tree (uncommitted) and verified in an isolated candidate (Spec 011 EV-BC-5..9); the 11 full-stack ITs UNVERIFIED / NOT RUN; owner-approved records, documentation corrections and handoff applied in the working tree on 2026-10-25 (uncommitted) |
+| Next recommended action | Owner review of the applied documentation edits. Evidence preservation, staging, each commit, fetch and push each require separate explicit owner approval |
+| Authorized? | Only the owner-approved baseline-closure documentation edits, applied on 2026-10-25 (uncommitted). No other file edit, preservation copy, staging, commit, fetch, push, release, deployment or database migration is authorized |
+| Awaiting owner | review of the applied records; D2 line-ending handling; evidence preservation; Monitoring preservation; Phase 4 (stays BLOCKED); the gates above |
+| Current workstream | Baseline closure. Ledger (Spec 012), Monitoring (Spec 013) and Notification Center (Spec 014) are deferred by the owner (2026-10-25): plans kept, nothing implemented |
+
+## 3. Phase register
+
+The phases are the owner's six-phase plan (Phase 0 audit; Phases 1-6). Phase details are in section 4.
+
+Ordering rules:
+- Explicit dependencies ("BLOCKED by" in this table and the arrows of section 5) are mandatory.
+- The order of independent milestones (for example 0.2, 0.3, 1.1, 2.1, 3.1) is a recommendation, not a mandatory
+  sequence and not an authorization. The owner chooses which independent milestone is pursued next.
+- Owner sequencing (2026-10-22, Spec 013 `decisions.md`): Ledger (1.x), then Notification Center (3.x), then the
+  design-only SaaS milestone 6.0, then the return to Monitoring (2.2), then Core closure (4), the Almanara baseline
+  and deployment (5), and SaaS implementation and deployment (6). The only "BLOCKED by" it adds is 2.2 on 6.0; it
+  changes no Phase 4 or Phase 5 criterion or gate.
+- A read-only milestone authorizes nothing beyond reading. In particular the Ledger assessment 1.1 does not authorize
+  implementation, decision-record edits, database access, migration, reset or deployment.
+- C-0 closure (0.2) and stale-record reconciliation (0.3) are separate tasks, each with its own required approvals.
+
+| ID | Milestone | Status | Completion criteria | Evidence | Authority / gate |
+|---|---|---|---|---|---|
+| 0.1 | Read-only Phase 0 audit | DONE | inventory, count reconciliation, protected/parked/never-commit manifest, Core status, plan reported | VERIFIED 2026-10-21 (session report; key facts in section 8) | owner reviewed |
+| 0.2 | C-0 strengthened shutdown test closed | AWAITING OWNER (RM-D2) | evidence row appended in Spec 011; test file committed alone; `execution-plan.md` §24.9 residual marked closed | RECORDED: existing local surefire report (5 run, 0 failures/errors/skipped, written 2026-10-21 22:47:40, after the source edit at 22:46:09), read during Phase 0; not re-run and not new evidence; no evidence row yet | two distinct explicit owner authorizations: one for the evidence row, one for the commit |
+| 0.3 | Stale records reconciled | NOT STARTED | each follow-up F1-F9 (section 8.3) corrected append-only or explicitly left by the owner | — | owner approval per record |
+| 0.4 | This roadmap created and reviewed | AWAITING OWNER (review of corrections) | file reviewed; pointers in `CLAUDE.md` and `docs/DOCUMENTATION-INDEX.md`; review corrections applied | created 2026-10-21 (`git diff --check`, `git status` checked); owner review in conversation 2026-10-21; corrections applied to this file only. Not committed | owner approvals of 2026-10-21: three documentation changes; then roadmap-file corrections only |
+| 1.1 | Ledger impact assessment (read-only) | NOT STARTED | answers the eight questions of section 4.1.2 | — | read-only; no code, record or database change |
+| 1.2 | Ledger decision gate | BLOCKED by 1.1 | owner decisions on reopening DEC-01, DEC-04, DEC-06, retention, Flyway target; recorded append-only | — | owner |
+| 1.3 | Ledger implementation (new spec, expected 012) | BLOCKED by 1.2 | focused and regression tests green; diff reviewed; no database touched | — | owner approval of the exact scope |
+| 1.4 | V33 (or successor) applied to DEV | BLOCKED by 1.3 | verified backup; apply log; OPDB-1 rerun | — | separate authorization naming the database and operation |
+| 2.1 | Monitoring gap assessment | DONE (reported in conversation, 2026-10-22) | dependency, version source, exposure, security and metric gaps listed | Assessment reported in the conversation on 2026-10-22; no separately written or independently verified report exists (roadmap F12); key facts in Spec 013 `spec.md` section 2. Historical, superseded by the 2026-10-22 working-tree configuration (see 4.2): RECORDED: Actuator and `micrometer-registry-prometheus` (C-13 `ce57a6f`); `/actuator/prometheus` requires `SYSTEM_METRICS_READ` (EV-R20-16) | read-only |
+| 2.2 | Monitoring completion | IN PROGRESS (uncommitted working tree); implementation deferred by owner sequencing: resumes only after 6.0 (BLOCKED by 6.0); not release-ready | smallest config/code change; endpoint-security tests; operations doc | Reported implementation inventory: Spec 013 `spec.md` section 3; MON-D5/MON-D6 gaps, PO-3 open; historical test reports: Spec 013 `evidence.md` section 2; fresh run pending separate authorization (roadmap F11); MON-H0 PENDING-CONFIRMATION | owner scope approval; no new dependency without approval; owner decision PO-3; separate authorization of the fresh run; separate commit authorization |
+| 3.1 | Notification architecture proposal | NOT STARTED | reuse analysis of `email/` and `common/outbox`; channel/provider abstraction; status model; preferences | VERIFIED 2026-10-21 (Phase 0, case-insensitive search for "notification" under `src/main/java`: no file): no notification module | read-only |
+| 3.2 | Notification implementation (in-app, email) | BLOCKED by 3.1 | tests per section 4.3 item 9; existing email delivery unchanged | — | owner scope approval |
+| 3.3 | SMS and WhatsApp providers | BLOCKED by 3.1 and provider decision | provider, account, consent, templates and cost confirmed; authorized live test | UNVERIFIED-ENV | owner, per provider |
+| 4 | Evidence-based Core closure | BLOCKED by 0.2, 1.x, 2.x, 3.x | checklist of section 4.4, every item classified | — | owner review |
+| 5.1 | `almanara-edms` branch prepared | BLOCKED by 4 | proposed contents and exact commands reviewed | — | owner |
+| 5.2 | Branch created and pushed | BLOCKED by 5.1 | commit IDs and remote state recorded | — | separate branch and push authorization |
+| 5.3 | Almanara server deployment | BLOCKED by 5.2 and infrastructure | `release-readiness.md` section 4 rows evidenced; smoke tests; rollback plan; deployed version recorded | UNVERIFIED-ENV (no target exists: decisions 30 ENV-D1) | separate deployment authorization |
+| 6.0 | SaaS requirements/discovery and architecture design (design only; before the return to Monitoring 2.2) | NOT STARTED | owner-supplied requirements recorded; architecture design proposed and reviewed; every decision that needs product requirements not yet supplied recorded as unresolved | — | owner; design and documentation only: no SaaS implementation, tenant provisioning, speculative tenancy decision, Phase 6 completion or SaaS deployment |
+| 6 | SaaS implementation and deployment (separate branch; after 5.3, based on 6.0) | DEFERRED | owner supplies requirements | BR-031 deferred | owner |
+
+## 4. Phase details
+
+### 4.0 Phase 0 — Baseline, reconciliation and continuity
+
+Objective: establish the exact repository state, reconcile remaining files, close C-0, keep records consistent, and
+keep this register current. Read-only except where a milestone is separately authorized.
+
+#### 4.0.1 Spec 011 workstream (current, authoritative in its own records)
+
+| Item | State | Source |
+|---|---|---|
+| Commit groups C-A, C-0..C-13 | committed: C-A `5f54fab`; C-0 `83f24d6` .. C-12 `9ffca42`; C-13 `ce57a6f`; SECURITY-HANDOFF §7a `a135ff9` | RECORDED EV-R21-8, EV-R21-10 |
+| C-B (BR-015 policy notes) | committed `eefc550` | VERIFIED 2026-10-21 (`git show eefc550`: BR-015 row and the SECURITY-HANDOFF note only) |
+| G-RELEASE, PC-DRY | PASS | RECORDED EV-R21-4, EV-R21-5 |
+| PC-VERIFY | PASS at `a135ff9`: 279 classes, 2,678 tests, 0 failures/errors/skips, Flyway max 32, 0 V33 rows | RECORDED EV-R21-11 |
+| Push of `main` to `eefc550` | done; previously authorized by the owner | OWNER (RM-D3). VERIFIED once, during the Phase 0 audit on 2026-10-21 (time of day not recorded): `git ls-remote origin refs/heads/main` returned `eefc5502…`. This shows the remote tip at that check only; it grants no permission for future pushes, releases or deployment. Not yet recorded in Spec 011 records (F1) |
+| Deployment | not authorized; no production, staging or UAT environment exists | OWNER decisions 30 ENV-D1; `release-readiness.md` 4.1; readiness of any future target is UNVERIFIED-ENV |
+| Open owner items | E2E-D11 (scraper token handling), E2E-D14 (recorded residuals); E2E-D11 follow-up: Spec 013 PO-3 (Spec 011 record unchanged) | `decisions.md` section 28 |
+| Residual | C-0 shutdown-test evidence gap (closed by 0.2 once authorized) | `execution-plan.md` §24.9 |
+
+#### 4.0.2 C-0 closure (milestone 0.2)
+
+The working-tree change to `OutboxFastPathAsyncTest.java` (+34/−6, test only) captures the worker thread that reached
+the broker call, asserts it ends after `shutdownFastPath()` and asserts the WARN line "Interrupted while waiting for the
+broker confirmation". Existing local output: 5 run, 0 failures (RECORDED: surefire report written 2026-10-21 22:47:40,
+read during Phase 0; not re-run, and neither the Phase 0 audit nor the roadmap work produced new test evidence).
+Pending, as two distinct operations each needing its own explicit owner authorization: (1) an evidence row in Spec 011
+`evidence.md`; (2) a separate `test(outbox)` commit of that one file. Neither is performed by roadmap work. Do not redo
+the test work.
+
+### 4.1 Phase 1 — Ledger / C-7 re-entry
+
+#### 4.1.1 Scope and history
+
+- The Ledger is the **C-7 bulk-generation request ledger** (durable per-request identity and outcomes), not a
+  financial ledger (OWNER, RM-D1).
+- Parked artifacts (C-7, 15 untracked paths, section 7.2): V33, `BulkGenerationLedger`, `BulkAcceptanceService`,
+  `BulkItemProtocol` and their tests. No committed code references them (VERIFIED 2026-10-21, `git grep`).
+- History to reconcile explicitly and never overwrite: DEC-01 (best-effort duplicate prevention for v1, no durable
+  ledger), DEC-10 (V33 and the ledger parked), DEV-D3 and DEV-D3a (V33 not applied, `spring.flyway.target=32`
+  unchanged), Spec 011 tasks L-00 (re-plan from the archived Amendment A/B, with DEC-04 and DEC-06 answered) and O-02
+  (retire the ledger). Any new decision is appended.
+- V33 creates `bulk_generation_requests`, `bulk_generation_items`, `bulk_generation_events`, guard functions and
+  triggers that refuse DELETE and TRUNCATE (VERIFIED 2026-10-21, read of the file).
+
+#### 4.1.2 Impact assessment questions (milestone 1.1, read-only)
+
+1. What is implemented and what is missing (schema, entities, services, persistence, APIs, authorization,
+   idempotency/concurrency, failure handling, tests).
+2. Effect on `spring.flyway.target=32`; whether a target change is required.
+3. Which schema objects V33 introduces and how it relates to V29-V32.
+4. Whether existing database histories are compatible with the migration path.
+5. Whether a database reset or rebuild is technically necessary, and the alternatives. Do not infer a reset from V33
+   being unapplied.
+6. Deployment, rollback, compatibility and data-integrity implications.
+7. Which files must change and which parked files stay untouched.
+8. Which design decisions still need the owner.
+
+#### 4.1.3 Constraints
+
+- RECORDED: no V33 row in DEV at its last recorded check (EV-R21-3) or in the disposable IT database of the PC-VERIFY
+  run (EV-R21-11); no other database exists (OWNER, decisions 30 ENV-D1). Not re-checked by Phase 0. INFERENCE: V33
+  could still be revised before its first application; 1.1 must confirm against the migration constraints before
+  relying on it.
+- V33 forbids DELETE and TRUNCATE at the database level; retention (DEC-06) and any dev reset (DB-1) must be decided
+  before it is applied anywhere.
+- Decision gate 1.2 is mandatory. Revisiting the Ledger grants no database access, migration, data deletion or
+  deployment. No source or decision-record change before the owner authorizes the scope.
+
+### 4.2 Phase 2 — Health and performance monitoring
+
+Objective: verify and complete the existing integration; do not add a duplicate stack.
+
+- Present (VERIFIED 2026-10-21 by reading `pom.xml`, `application.properties` and `SecurityConfig.java`):
+  `spring-boot-starter-actuator`; `micrometer-registry-prometheus` with no explicit version (RECORDED: added by C-13
+  under E2E-D11; INFERENCE: version managed by the Spring Boot 4.1.1 BOM; effective version not checked);
+  `management.endpoints.web.exposure.include=health,info,prometheus`; `/actuator/health` permitted to all;
+  `/actuator/prometheus` and `/actuator/info` require `SYSTEM_METRICS_READ`. Runtime behavior: RECORDED EV-R20-16 only.
+- State 2026-10-22 (configuration VERIFIED by reading the uncommitted working tree; no runtime claim): actuator is served on a separate management port (`management.server.port=8081`; default `management.server.address=127.0.0.1`; the base compose file sets `MANAGEMENT_SERVER_ADDRESS: 0.0.0.0` inside the container and publishes no 8081). `SecurityConfig.managementFilterChain` permits `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/prometheus` and `/actuator/info` anonymously on 8081 and denies every other path; on 8080 the rules above are unchanged but actuator is not served there. This arrangement does not satisfy MON-D5 (authenticated AND network-restricted), and `/actuator/info` exposure is unresolved against MON-D6 (PO-3e). Network isolation, effective reachability, TLS, credentials, and deployment behavior remain UNVERIFIED-ENV.
+- To assess (2.1): effective version and its source; what is enabled versus exposed; gaps in health/readiness, API
+  latency and error rates, JVM/resources, connection pool and database metrics, background jobs, outbox and delivery
+  workers; health-detail exposure; protection of credentials, configuration and operational detail.
+- To complete (2.2): smallest compatible configuration or code change; focused tests and configuration checks;
+  documentation of collection, exposure and viewing in the intended deployment.
+- Open: E2E-D11 (scraper uses a JWT, or a network-restricted management port). Any new dependency needs the owner's
+  approval after the exact gap is shown.
+- Owner decision 2026-10-22 (Spec 013 MON-D2, MON-D5): a separate, network-restricted management path is preferred
+  over a scraper holding an EDMS JWT, and the path must be both authenticated and network-restricted; a separate port
+  alone is insufficient. The mechanism is open (PO-3, PO-3a..PO-3g).
+
+#### 4.2.1 Proposed: Platform Operations monitoring screen (RM-D4)
+
+**Status: PROPOSED direction (OWNER, 2026-10-22).** Not approved for implementation and not a production or release
+approval. Nothing in this subsection exists in the code base. Recording it authorizes no source, configuration,
+Compose, schema, migration or deployment change.
+
+Proposed direction (OWNER, 2026-10-22):
+1. The human-facing monitoring interface is a dedicated **Platform Operations** screen inside EDMS.
+2. The first version is read-only and shows only approved, low-cardinality operational indicators (for example
+   application and dependency health, pending outbox work, processing latency, email-delivery outcomes, DLQ counts),
+   and only where the existing instrumentation supports them.
+3. Platform-wide access uses a dedicated platform identity and authorization model, separate from the company-level
+   `ADMINISTRATOR` role and the `SYSTEM_METRICS_READ` permission. No such identity, role or permission exists; a
+   `PLATFORM_SUPER_ADMIN` role is not assumed.
+4. The browser never calls management port 8081. That endpoint stays private and protected; the trusted server-side
+   path from the monitoring data source to the screen must be designed and secured explicitly.
+5. The screen shows no tenant-sensitive information, document contents, credentials, tokens or sensitive exception
+   details.
+6. Grafana may remain an optional internal operations tool if justified; it is not the proposed primary UI for
+   platform administrators.
+
+Repository facts relevant to it (VERIFIED 2026-10-22 by reading the working tree; the monitoring changes are
+uncommitted and have no evidence record, see F10 and F11):
+- Seeded roles (V3): ADMINISTRATOR (holds every permission), SALES, DOCUMENTATION, LOGISTICS, FINANCE, MANAGEMENT. No
+  platform role or permission and no tenant model exist; tenancy appears only in code comments (BR-031 deferred;
+  constitution: no speculative tenancy).
+- `SYSTEM_METRICS_READ` (V23) is held by ADMINISTRATOR and can be granted through role administration (HR cannot
+  onboard it: `RoleService.NEVER_ONBOARDABLE_PERMISSIONS`). It is a company-level permission.
+- Working tree (uncommitted): actuator is served on a separate management port (`management.server.port=8081`,
+  `management.server.address=127.0.0.1`; the base compose file sets `MANAGEMENT_SERVER_ADDRESS: 0.0.0.0` and publishes
+  no 8081). `SecurityConfig.managementFilterChain` currently permits `/actuator/health`, `/actuator/health/liveness`,
+  `/actuator/health/readiness`, `/actuator/prometheus` and `/actuator/info` **anonymously** on 8081 and denies every
+  other path. Custom metrics: `edms_outbox_pending`, `edms_outbox_pending_oldest_age_seconds`,
+  `edms_outbox_publish_total`, `edms_document_generation_seconds`, `edms_email_delivery_total`,
+  `edms_document_dlq_received_total` (`docs/operations/admin-operations-guide.md` section 6.4).
+- Two read-only security reviews in conversation on 2026-10-22 found the anonymous 8081 model unsuitable for this
+  target and recommended authenticated scraping; no decision on them is recorded (PO-3).
+- No Prometheus or Grafana configuration or service and no Platform Operations endpoint or screen exist in this
+  repository.
+- Not verified: runtime network isolation, TLS, credentials and end-to-end behaviour (UNVERIFIED-ENV; no deployment
+  target exists).
+
+Open decisions (OWNER; none is decided by recording RM-D4):
+
+| ID | Open decision |
+|---|---|
+| PO-1 | Platform identity: authentication, MFA, session controls and authorization enforcement, and how platform identity is kept apart from company/tenant role administration. Depends on the tenancy and platform-authorization design (Phase 6, BR-031); whether any platform identity is built before Phase 6 is part of this decision |
+| PO-2 | Monitoring data source and path: whether Prometheus is used, where it runs, and how EDMS consumes monitoring data server-side |
+| PO-3 | Final security of management port 8081: authentication, TLS, network isolation and operational verification (confirms or replaces the current anonymous working-tree model; relates to E2E-D11) |
+| PO-4 | Exact dashboard indicators, data retention, audit events and any future administrative actions |
+| PO-5 | Integration with existing EDMS navigation and tenancy boundaries |
+| PO-6 | Required tests, acceptance criteria and release gates |
+
+Placement (updated 2026-10-22): Spec 013, assigned by the owner (MON-D1); Spec 012 remains the expected Ledger spec.
+No milestone row is added until the owner schedules the screen. PO-1..PO-6 and their sub-identifiers are maintained
+in Spec 013 `decisions.md`; the direction text and table above remain the original proposal record. Its data path depends on PO-3 (and milestone 2.2);
+its access model depends on PO-1.
+
+### 4.3 Phase 3 — Notification Center
+
+Objective: a reusable notification subsystem with selectable channels: in-app/system, email, SMS, WhatsApp.
+
+Before proposing: inspect the existing email, outbox, persistence and delivery-worker infrastructure (`email/`,
+`common/outbox`, RabbitMQ fast path); reuse it; no duplicate worker or outbox. A concise architecture and change-set
+proposal (3.1) needs the owner's approval before implementation.
+
+Requirements:
+1. Separate notification intent and domain logic from channel-specific providers.
+2. A consistent channel/provider abstraction and a clear delivery status model.
+3. Channel selection through documented configuration and/or a user-preference model that fits the architecture.
+4. Respect recipient preferences, authorization and channel availability.
+5. Credentials only in deployment secrets or environment configuration.
+6. Providers replaceable and testable without live delivery in unit tests.
+7. Idempotency, duplicate sends, timeouts, retry limits, rate limiting, failure recovery, auditability, sensitive content.
+8. Existing email delivery and outbox/worker behavior unchanged.
+9. Tests for channel selection, delivery state, failure handling, retries, authorization and edge cases.
+10. SMS and WhatsApp: verify provider/API, account prerequisites, consent, opt-in/template rules and cost before choosing.
+11. Real SMS or WhatsApp delivery is not claimed until a provider is configured and an authorized integration test
+    proves it.
+
+Related: BR-015 policy decided for document generation; email delivery for deactivated initiators is not decided.
+
+### 4.4 Phase 4 — Evidence-based Core closure
+
+After Phases 1-3 are implemented and reviewed, a checklist covering: Ledger correctness and migration compatibility;
+document, workflow and business functionality; Notification Center and existing email delivery; authorization,
+access control and data integrity; security and concurrency guarantees; focused and regression suites; build/package;
+monitoring configuration and endpoint security; migration and deployment documentation; known bugs, release blockers
+and closure decisions (`BUG-REGISTRY.md`). Each item is classified Implemented, Locally verified, Environment-dependent
+and unverified, Release-blocking, or Deferred by owner decision. Passing builds or local tests are not production
+readiness; existing release gates and infrastructure evidence still apply.
+
+### 4.5 Phase 5 — `almanara-edms` baseline and deployment
+
+Only after the Core closure report is approved:
+1. Verify the source commit and complete working-tree state.
+2. Review every file proposed for inclusion.
+3. Reconcile parked, protected and never-commit paths (section 7); none included without a disposition change and
+   authorization.
+4. Exclude credentials, private data, local configuration, generated output and temporary or unrelated files.
+5. Create a branch named exactly `almanara-edms` from the approved baseline.
+6. Verify ancestry, intended diff, build/test evidence and working-tree status.
+7. Present branch contents and exact Git commands for review.
+8. Create and push only after explicit authorization.
+9. Record commit IDs, remote branch state and verification results.
+
+`main` history stays intact: no force-push, reset, rebase or unrelated merge.
+
+Deployment, after publication and explicit deployment approval: environment configuration and secrets; database and
+migration compatibility (OPDB-1 on any new database before the first v1 start); sequencing; health checks; smoke
+tests and post-deployment verification; rollback plan; evidence of the deployed version. External prerequisites:
+`release-readiness.md` section 4 and 4.1, all UNVERIFIED-ENV until evidenced on the real target.
+
+### 4.6 Phase 6 — SaaS (later, separate branch)
+
+Not part of Core closure. Two milestones (owner decision 2026-10-22, Spec 013 `decisions.md`):
+
+- **6.0 Requirements/discovery and architecture design (design only), before Monitoring implementation resumes
+  (2.2).** The owner defines requirements; to be defined with the owner: tenant lifecycle and administration;
+  isolation and authorization model; tenant-aware data access, storage, jobs, caching and observability; usage,
+  audit, error and resource dashboards; load, stress, endurance and concurrency testing; security and cross-tenant
+  tests; capacity limits, quotas, rate limiting, alerting and incident diagnostics. Platform-wide versus
+  tenant-specific visibility is designed explicitly. Nothing is invented before the owner's requirements
+  (constitution: no speculative tenancy; BR-031): any architecture decision that needs product requirements not yet
+  supplied is recorded as unresolved until the owner supplies them. 6.0 authorizes no SaaS implementation, tenant
+  provisioning, speculative tenancy decision, Phase 6 completion or SaaS deployment, and changes no Phase 4 or
+  Phase 5 criterion.
+- **6 Implementation and deployment.** After the Almanara baseline is reviewed, published and deployed, propose a
+  separate SaaS branch and implementation plan based on the 6.0 design; implementation and deployment each need
+  separate authorization.
+
+## 5. Dependency map
+
+```
+0.2 C-0 closure (independent, small) ───────────────────────────┐
+0.3 stale records (independent)  ───────────────────────────────┤
+1.1 Ledger assessment (read-only)                               │
+   → 1.2 gate: reopen DEC-01 (BE→DR) + DEC-04 + DEC-06 + target │
+   → L-00 re-plan → 1.3 implement → 1.4 (separate auth) V33 DEV ├→ 4 closure → 5.1/5.2 `almanara-edms` → 5.3 deploy → 6
+6.0 SaaS design (design only) → 2.2 monitoring (E2E-D11)        │
+3.1 → 3.2/3.3 notifications (provider decision before 3.3)      │
+   may use only metrics already in the committed codebase       │
+   (not uncommitted 2.2 work); no dependency on 2.2 ────────────┘
+6.0 SaaS design ────────────────────────────────────────────────────────────────────────────────────────────────────→ 6
+```
+
+2.1 is done (reported). 6.0 has no arrow into 4 or 5; 6 still follows 5.3. Owner sequencing (section 3): 1.x, then
+3.x, then 6.0, then 2.2.
+
+## 6. Owner decisions
+
+Roadmap-level decisions (this register):
+
+| ID | Decision | State | Source |
+|---|---|---|---|
+| RM-D1 | The Ledger is the C-7 bulk-generation request ledger, not a financial ledger. Its design and migration decisions (section 4.1) remain open | DECIDED (meaning only) | OWNER, 2026-10-21 |
+| RM-D2 | C-0 evidence row and commit of the strengthened test (two distinct operations) | OPEN — each pending its own explicit authorization; neither approved | — |
+| RM-D3 | Push of `main` at `eefc550` was previously authorized and verified; no reconfirmation needed. Covers that push only; no future push, release or deployment | RECORDED | OWNER, 2026-10-21; VERIFIED once by `git ls-remote` during the Phase 0 audit, 2026-10-21. Documentation reconciliation: F1 |
+| RM-D4 | Platform Operations monitoring screen: proposed direction recorded in section 4.2.1. Not approved for implementation; open decisions PO-1..PO-6; follow-up and open decisions owned by Spec 013 | PROPOSED | OWNER, 2026-10-22 |
+
+Open decisions owned by other records (links, not copies): E2E-D11 and E2E-D14 (`specs/011-…/decisions.md` §28; E2E-D11 follow-up: Spec 013 `decisions.md` PO-3);
+DEC-01, DEC-04, DEC-06 if the Ledger is reopened (`decisions.md` §2, §4); DEC-07 / O-01 (deferred); DEC-05 / O-03
+(grants); BR-013, BR-038 and the UNVERIFIED rows of `BUG-REGISTRY.md`.
+
+## 7. Repository constraints
+
+Rules: `CLAUDE.md` (git safety, workflow) and `.specify/memory/constitution.md` apply. No path below is staged, edited,
+deleted, moved or reclassified without an explicit, reviewed disposition change. Exact lists:
+`specs/011-shipment-document-auto-generation/commit-plan/commit-groups.md` ("C-7" and "Never committed").
+
+### 7.1 Never-commit (32 untracked paths)
+
+| Paths | Count |
+|---|---|
+| `.claude/agents/opus-reviewer.md`, `.claude/agents/sonnet-implementer.md`, `.claude/settings.json` | 3 |
+| `EDMS-BUG-AUDIT.md` | 1 |
+| `specs/004-document-engine-hardening/handoff.md`, `specs/006-email-delivery-hardening/handoff.md` | 2 |
+| `specs/009-remote-main-integration/` (all files) | 9 |
+| `specs/010-post-merge-integration-hardening/commit-plan/*.patch`, `specs/010-…/session-handoff.md` | 9 |
+| `specs/011-shipment-document-auto-generation/archive/2026-10-15-pre-rebuild/` (CP-1a) | 8 |
+
+### 7.2 Parked C-7 (15 untracked paths; blob IDs in `D:\AlmanaraEDMS\spec011-evidence\tools\X.blobs`)
+
+- `src/main/resources/db/migration/V33__create_bulk_generation_ledger.sql`
+- `src/main/java/com/almanara/edms/document/engine/ledger/BulkGenerationLedger.java`
+- `src/main/java/com/almanara/edms/document/engine/service/BulkAcceptanceService.java`
+- `src/main/java/com/almanara/edms/document/engine/service/BulkItemProtocol.java`
+- `src/test/java/com/almanara/edms/document/engine/ledger/BulkGenerationLedgerPostgresTest.java`
+- `src/test/java/com/almanara/edms/document/engine/ledger/BulkGenerationLedgerSchemaPostgresTest.java`
+- `src/test/java/com/almanara/edms/document/engine/service/BulkAcceptancePostgresTest.java`
+- `src/test/java/com/almanara/edms/document/engine/service/BulkAcceptanceServiceTest.java`
+- `src/test/java/com/almanara/edms/document/engine/service/BulkAcceptanceUncertainOutcomeTest.java`
+- `src/test/java/com/almanara/edms/document/engine/service/BulkItemProtocolPostgresTest.java`
+- `src/test/java/com/almanara/edms/document/engine/service/BulkItemProtocolTest.java`
+- `src/test/java/com/almanara/edms/evidence/BulkItemProtocolApplicationPathPostgresTest.java`
+- `src/test/java/com/almanara/edms/evidence/BulkItemProtocolGateLockOrderPostgresTest.java`
+- `src/test/java/com/almanara/edms/evidence/GateProtocolScratchPostgresTest.java`
+- `src/test/java/com/almanara/edms/migration/FlywayTargetAlreadyAtV33ParkedPostgresTest.java`
+
+### 7.3 Other constraints
+
+- `spring.flyway.target=32` only in `application.properties` (release-readiness G-RELEASE criterion 8).
+- The development database (`almanara_edms_dev`) is touched only under an authorization naming it and the operation.
+- `.specify/feature.json` is Spec Kit tool state; not changed without the owner's decision (F8).
+
+## 8. Repository state
+
+### 8.1 Snapshot (VERIFIED 2026-10-21, Phase 0 audit, read-only; time of day not recorded)
+
+Commands: `git rev-parse`, `git status --porcelain=v1 -uall`, `git diff --cached --stat`, `git ls-remote origin
+refs/heads/main`.
+
+- Branch `main`, HEAD `eefc5502ac32684267390c9a7068b744bc85aa2c`; `origin/main` equal; 0 ahead / 0 behind.
+- Remote `origin/main` = `eefc5502…` (ls-remote). The local `upstream/main` ref (`c25c88f`, 2026-08-22) is stale
+  because it was never fetched; it is not evidence of remote state.
+- Nothing staged. One tracked modification: `src/test/java/com/almanara/edms/common/outbox/service/
+  OutboxFastPathAsyncTest.java` (C-0, section 4.0.2).
+- 47 untracked paths = 15 C-7 (7.2) + 32 never-commit (7.1).
+- Milestone 0.4 then added this file and changed `CLAUDE.md` and `docs/DOCUMENTATION-INDEX.md`; the 48 paths above
+  were confirmed unchanged afterwards (SHA-256 comparison). Before the review corrections (2026-10-21) branch, HEAD and
+  the 51 status entries were re-checked and matched; nothing staged.
+
+### 8.2 Historical counts (reconciliation)
+
+| Count | Source | Meaning |
+|---|---|---|
+| 49 tracked modified | `evidence.md` EV-R17-1 .. EV-R19-16, `execution-plan.md` line 828, HEAD `cc32464` | tracked files before any Spec 011 commit (with 154 untracked entries, 245 paths); a different set from today |
+| 49 paths | EV-R21-11 (PC-VERIFY at `a135ff9`) | INFERENCE: 15 C-7 + 32 never-commit + 2 C-B files (`BUG-REGISTRY.md`, `SECURITY-HANDOFF.md`) |
+| 47 untracked | VERIFIED 2026-10-21 | after `eefc550` committed C-B: 15 C-7 + 32 never-commit |
+| 48 paths | VERIFIED 2026-10-21 | 47 untracked + the C-0 test modification (made 22:46, after `eefc550`) |
+
+### 8.3 Known stale records — follow-ups (each needs its own review and authorization; none is fixed here)
+
+| ID | Record | Issue | Suggested handling |
+|---|---|---|---|
+| F1 | Spec 011 `execution-plan.md` §24.9; `evidence.md` | says "Push / release / deployment: not authorized"; the previously authorized push of `eefc550` (RM-D3) and its ls-remote verification are not recorded | documentation reconciliation only: append a dated record of that push and its verification, only after separately authorized work on those records. Implies no authorization for future pushes, releases or deployment |
+| F2 | Spec 011 `release-readiness.md` header | states HEAD `5f54fab` | append a dated status note |
+| F3 | Spec 011 `execution-plan.md` §24.9 residual | C-0 shutdown-test gap still listed open | close with milestone 0.2 |
+| F4 | Spec 011 `tasks.md` | 3 checked / 27 unchecked, behind the gate records | checkboxes only on owner instruction, or a header pointer to §24.9 |
+| F5 | Spec 011 `spec.md` title/status | "IMPLEMENTED, UNCOMMITTED — not released" | status line: committed and pushed; not deployed |
+| F6 | `BUG-REGISTRY.md` BR-042 | status predates the commits | registry update |
+| F7 | `docs/DOCUMENTATION-INDEX.md` header | describes HEAD `cc32464` plus an uncommitted tree | refresh at Phase 4 |
+| F8 | `.specify/feature.json` | points to spec 010 | owner decision (affects `/speckit-*` commands) |
+| F9 | Phase 0 audit report | exists only in the conversation | key facts kept here (sections 8.1, 8.2) |
+| F10 | This roadmap, section 2, section 3 rows 2.1/2.2 and the E2E-D11 references (found 2026-10-22) | predate the 2026-10-22 monitoring work: assessment 2.1, the uncommitted implementation, owner instructions given in conversation, and two read-only security reviews; row 2.1 still says `/actuator/prometheus` requires `SYSTEM_METRICS_READ`, while the working tree serves it anonymously on 8081 | owner review, then update the rows from recorded evidence — HANDLED 2026-10-22: edits applied to sections 2, 3, 4.0.1, 4.2, 4.2.1 and 6 and checked — REOPENED 2026-10-22: the 2.2 gate had dropped "owner scope approval; no new dependency without approval" (restored), and the recorded sequencing conflicted with sections 3-5 (roadmap F14) — HANDLED again 2026-10-22: 2.2 gate restored and F14 reconciled in sections 2, 3, 4.6 and 5 and Spec 013 `decisions.md` and `spec.md`; checked |
+| F11 | Performance-tracking implementation (working tree, found 2026-10-22) | its changes and test runs exist only in the conversation and the uncommitted tree; no spec and no evidence record | record evidence in an owning spec once one is assigned — owning spec assigned (Spec 013); REPORTED runs listed in its `evidence.md` section 2; closes only when a fresh, separately authorized run under a source-file hash manifest is recorded there (MON-D7) |
+| F12 (roadmap) | Milestone 2.1 assessment (2026-10-22) | reported only in the conversation; no separately written or independently verified assessment report exists | key facts kept in Spec 013 `spec.md` section 2 |
+| F13 (roadmap) | System documents describing the previous actuator access model (not yet corrected) | `docs/requirements/SRS.md` FR-OPS-01, NFR-OBS-01 (8080 access with `SYSTEM_METRICS_READ`); `SECURITY-HANDOFF.md` lines 80–81 (`SYSTEM_METRICS_READ` gate; "no separate management port"); `docs/traceability/feature-inventory.md` FEAT-09 and `docs/traceability/traceability-matrices.md` FR-OPS-01 (old endpoint mapping); `docs/security/roles-and-permissions.md` (`SYSTEM_METRICS_READ` described as actuator access; the V23 seed history is not rewritten); `docs/development/setup-guide.md` Step 4 (`curl http://localhost:8080/actuator/health`, reported to return 404 in the working tree) | reconcile after PO-3 is decided; setup guide only under a separate authorization |
+| F14 (roadmap) | Owner project sequencing of 2026-10-22 (Spec 013 `decisions.md`) versus sections 3 (rows 4 and 6), 4.4, 4.6 and 5 (found 2026-10-22) | as first recorded, the sequence placed SaaS work before the return to Monitoring, while row 4 makes Core closure depend on 2.x and section 4.6 and row 6 placed all SaaS work after the Almanara deployment; together a cycle | owner decision 2026-10-22 (Option C): a separate design-only milestone 6.0 (SaaS requirements/discovery and architecture design; no SaaS implementation, tenant provisioning, speculative tenancy decision, Phase 6 completion or deployment) precedes the return to Monitoring (2.2); SaaS implementation and deployment (6) stay after 5.3; Phase 4 blockers and Phase 5 criteria unchanged; Monitoring stays a Core closure requirement. Reconcile sections 2, 3, 4.6 and 5 and Spec 013 `decisions.md` and `spec.md` — HANDLED 2026-10-22: reconciled as described and checked (no cycle in section 3 and section 5 dependencies) |
+
+## 9. Authoritative records (links only)
+
+| Topic | Record |
+|---|---|
+| Invariants and working rules | `.specify/memory/constitution.md`, `CLAUDE.md` |
+| Spec 011 scope, decisions, evidence, gates | `specs/011-shipment-document-auto-generation/` `spec.md`, `decisions.md` (DEC-01/04/06/10, DEV-D3/D3a, ENV-D1-D4, E2E-D11/D14, CP-1a), `evidence.md` (EV-R21-4, -5, -8, -10, -11), `execution-plan.md` §24.9, `release-readiness.md` §2, §4 |
+| Commit groups, C-7 and never-commit lists | `specs/011-…/commit-plan/commit-groups.md` |
+| Ledger design history | `specs/011-…/final-plan.md` §5; `tasks.md` L-00, O-02; `archive/2026-10-15-pre-rebuild/` (read-only, untracked) |
+| Database operator procedure | `specs/011-…/opdb1/RUN-SHEET.md`, `operator-handoff-db-status.md` |
+| Bugs, security, deferred items | `BUG-REGISTRY.md`, `SECURITY-HANDOFF.md` |
+| System description | `docs/DOCUMENTATION-INDEX.md`, `docs/requirements/SRS.md` (FR-OPS-01, NFR-OBS-01), `docs/operations/admin-operations-guide.md`, `docs/deployment/environment-variables.md` |
+| Monitoring and Platform Operations | `specs/013-monitoring-platform-operations/` `spec.md`, `decisions.md` (MON-D1..MON-D9, MON-H0, PO-1..PO-6 with PO-2a and PO-3a..PO-3g), `evidence.md` |
+| Evidence outside the repository | `D:\AlmanaraEDMS\spec011-evidence\` |
+
+## 10. Update procedure
+
+- **When:** after a milestone status change, owner decision, commit, push, gate result or newly found stale record, and
+  at the end of any session that changed state.
+- **What:** update section 2 and the affected section 3 rows in place; append one line to section 12 (date, milestone,
+  evidence link, commit if any); refresh section 8.1 only from commands actually run, with the date; add new stale
+  records to 8.3. Never delete history. Detailed evidence stays in the owning spec's `evidence.md`.
+- **How:** labels from section 1 on every fact; never mark a row authorized or DONE without the owner's authorization or
+  the named evidence. Never upgrade a RECORDED, INFERENCE or UNVERIFIED-ENV fact to VERIFIED without new evidence from a
+  stated command; a `git ls-remote` result verifies the remote tip at that check only. The roadmap change is committed
+  with that work's records or as a separate `docs(roadmap):` commit, either only under commit authorization.
+- **Precedence:** when a roadmap statement conflicts with an owning spec, decision record, or evidence record, do not
+  silently resolve the conflict. Identify the discrepancy, preserve the authoritative record, and obtain the required
+  owner decision before changing either record. The roadmap is a continuity index and planning register, not a
+  replacement for the evidence and decision records in the owning spec.
+
+## 11. Session handoff template
+
+```text
+Project: Almanara EDMS backend. Read specs/000-project-roadmap/roadmap.md sections 2, 3 and 7 first, then CLAUDE.md.
+Phase/task: <from section 2>   Next action: <from section 2>   Authorized: <yes: quote and date | no>
+Verify yourself before acting (read-only): branch, HEAD versus section 2, git status count versus section 8.1,
+nothing staged. Report VERIFIED versus INFERENCE and any discrepancy with the roadmap. Do not edit, run tests, touch
+databases, stage, commit or push until I approve the specific task.
+```
+
+## 12. Milestone log (append-only)
+
+| Date | Milestone | Evidence / commit |
+|---|---|---|
+| 2026-10-21 | Spec 011 groups C-0..C-12 committed | RECORDED EV-R21-8 (`83f24d6`..`9ffca42`) |
+| 2026-10-21 | Spec 011 C-13 and SECURITY-HANDOFF §7a committed | RECORDED EV-R21-10 (`ce57a6f`, `a135ff9`) |
+| 2026-10-21 | Spec 011 PC-VERIFY PASS | RECORDED EV-R21-11 |
+| 2026-10-21 | C-B (BR-015 policy notes) committed | `eefc550` (VERIFIED, `git show`) |
+| 2026-10-21 | `main` pushed at `eefc550` | OWNER (RM-D3); VERIFIED once by ls-remote during Phase 0 |
+| 2026-10-21 | Phase 0 read-only audit reported and reviewed (0.1) | section 8 |
+| 2026-10-21 | Roadmap created, not committed (0.4) | this file; `CLAUDE.md` and `docs/DOCUMENTATION-INDEX.md` pointers |
+| 2026-10-21 | Roadmap reviewed by the owner; review corrections applied to this file only, not committed (0.4) | this file |
+| 2026-10-22 | Platform Operations screen recorded as a proposed direction (RM-D4), open decisions PO-1..PO-6; stale records F10, F11 added; documentation only, not committed | sections 4.2.1, 6, 8.3 |
+| 2026-10-22 | Spec 013 files created; F10 roadmap reconciliation applied and checked; roadmap F12 and F13 added; roadmap F11 remains open; documentation only, not committed | sections 2, 3, 4.0.1, 4.2, 4.2.1, 6, 8.3, 9; `specs/013-monitoring-platform-operations/` |
+| 2026-10-22 | Spec 013 corrections: 2.2 gate restored ("owner scope approval; no new dependency without approval" kept with the new gates) and 2.2 marked deferred by owner sequencing; F10 reopened and handled again; sequencing conflict recorded and resolved as roadmap F14 (owner Option C: design-only SaaS milestone 6.0 before the return to Monitoring; Phase 4 and Phase 5 gates unchanged); roadmap F11 remains open; documentation only, not committed | sections 2, 3, 4.6, 5, 8.3; Spec 013 `decisions.md`, `spec.md` |
+| 2026-10-25 | DEV read-only check: V32, no V33, no ledger tables (time-bounded) | Spec 011 EV-BC-1 |
+| 2026-10-25 | C-7 relocated to `specs/012-bulk-generation-ledger/parked-c7/` (kept there); `mvn clean` | EV-BC-2, EV-BC-3 |
+| 2026-10-25 | Flyway target pin removed in the working tree (Step C, uncommitted); candidate full suite 2,589/0/0/0; 11 ITs UNVERIFIED / NOT RUN | EV-BC-4..10 |
+
+## 13. Direction change (2026-10-25, appended)
+
+On 2026-10-25 the owner decided that the Ledger, the Notification Center and Performance Tracking (Monitoring) are not
+part of the current system version, and that their plans are kept for a later developer (Spec 011 §31). Sections 1-12
+remain as written for history; where they conflict with this section, Spec 011 §31 applies.
+- Rows 1.x (Ledger), 2.2 (Monitoring completion) and 3.x (Notification Center) are deferred. Row 6.0 is not addressed
+  by the owner's direction and is unchanged. Row 1.4 (V33 applied to DEV) is not to be carried out: V33 stays parked
+  outside the active migration classpath and is not applied (BC-D4).
+- **Phase 4 (row 4) stays BLOCKED by 0.2, 1.x, 2.x, 3.x as recorded.** Deferring those rows does not unblock it; only an
+  explicit owner decision can change its blockers or criteria (Spec 013 also lists Monitoring as a Phase 4
+  requirement).
+- Milestone 0.2 (C-0) is deferred and excluded from the proposed baseline (BC-D7).
+- The section 7.2 paths are now under `specs/012-bulk-generation-ledger/parked-c7/`, where they stay; the section 8.1
+  snapshot is historical.
+- The Flyway target pin is removed in the working tree (BC-D3, uncommitted); D-A item (3) is superseded; P-01 is not
+  formally closed.
+- Developer handoff: `handoff.md` in this folder.

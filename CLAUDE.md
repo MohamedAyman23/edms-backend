@@ -39,6 +39,8 @@ Keep responses concise and minimize context use.
 
 ## Constitution and Spec Kit
 - Engineering invariants live in `.specify/memory/constitution.md`; they are not repeated here.
+- Project status and next step: `specs/000-project-roadmap/roadmap.md` (grants no permissions).
+- Developer handoff (baseline state, Flyway has no target pin, deferred work): `specs/000-project-roadmap/handoff.md`.
 - Feature artifacts (spec, plan, tasks) live in `specs/<NNN-feature>/`.
 - Spec Kit is optional: use it for new features and cross-module changes, not for small isolated bugs or small
   changes (use the workflow above). Use the minimum workflow for the change; generate optional artifacts only

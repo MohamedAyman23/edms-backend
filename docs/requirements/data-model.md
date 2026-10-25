@@ -2,7 +2,7 @@
 
 Generated on 2026-10-19 from the working tree (branch `main`, HEAD `cc32464` plus uncommitted work) by reading the source and by migrating a disposable Testcontainers PostgreSQL 16 database to V32 (the deployed chain). Regenerate rather than hand-edit; status legend in [the documentation index](../DOCUMENTATION-INDEX.md#status-legend).
 
-Schema `edms`, **64 tables** (plus `flyway_schema_history`) after migrations V1-V32. V33 (`bulk_generation_*`, parked, decisions DEC-10) is not part of the deployed chain (`spring.flyway.target=32`). Every business table carries the `BaseEntity` columns `id` (UUID), `is_active` (soft delete), `user_status`, `version` (optimistic lock), `created_at`, `updated_at`, `created_by`, `updated_by`. Status: **verified implemented** (read from a migrated database).
+Schema `edms`, **64 tables** (plus `flyway_schema_history`) after migrations V1-V32. V33 (`bulk_generation_*`) is parked outside the migration classpath in `specs/012-bulk-generation-ledger/parked-c7/` and is not part of the chain (Spec 011 §31 BC-D1, BC-D4). Every business table carries the `BaseEntity` columns `id` (UUID), `is_active` (soft delete), `user_status`, `version` (optimistic lock), `created_at`, `updated_at`, `created_by`, `updated_by`. Status: **verified implemented** (read from a migrated database).
 
 | Table | Columns | JPA entity | FKs | Unique indexes |
 |---|---|---|---|---|

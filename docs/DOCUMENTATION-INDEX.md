@@ -34,6 +34,8 @@ this repository).
 | Traceability matrices | [traceability/traceability-matrices.md](traceability/traceability-matrices.md) | owner, testers | BRD→SRS, SRS→code/API/data, requirements→tests, features→manual, gaps→actions |
 | Test inventory (generated) | [traceability/test-inventory.md](traceability/test-inventory.md) | testers | 275 test classes and counts from the final run |
 | Earlier pages (kept) | [README](README.md), [api](api/README.md), [architecture](architecture/README.md), [deployment](deployment/README.md), [development](development/setup-guide.md), [security](security/README.md), [getting started](user-manual/getting-started.md) | — | pre-existing; where they conflict with this set, this set is based on the verified code |
+| Project roadmap and continuity register | [specs/000-project-roadmap/roadmap.md](../specs/000-project-roadmap/roadmap.md) | owner, engineers, new sessions | project phases 0-6, current position, owner decisions, constraints, update procedure; grants no permissions |
+| Developer handoff | [specs/000-project-roadmap/handoff.md](../specs/000-project-roadmap/handoff.md) | engineers, owner | proposed baseline state, migration behaviour (no Flyway target pin), deferred work, verification status, known risks |
 | Spec 011 records | `specs/011-shipment-document-auto-generation/` (`spec.md`, `decisions.md`, `execution-plan.md`, `evidence.md`) | owner, engineers | authoritative for Spec 011; summarized, not replaced |
 
 ## Coverage summary
