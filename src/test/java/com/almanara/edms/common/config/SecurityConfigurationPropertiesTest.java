@@ -40,8 +40,9 @@ import com.almanara.edms.security.service.TokenBlacklistService;
 import jakarta.servlet.Filter;
 
 /**
- * F5 configuration: the shipped property files disable springdoc in prod only, keep the actuator exposure and pin
- * forwarded-header trust to none; with the real SecurityConfig, the prod flags really stop the OpenAPI endpoints.
+ * F5 configuration: the shipped property files disable springdoc unless API_DOCS_ENABLED=true (prod always), keep the
+ * actuator exposure and pin forwarded-header trust to none; with the real SecurityConfig, the flags really stop the
+ * OpenAPI endpoints.
  */
 class SecurityConfigurationPropertiesTest {
 
@@ -83,15 +84,17 @@ class SecurityConfigurationPropertiesTest {
         return properties;
     }
 
+    private static final String API_DOCS_OPT_IN = "${API_DOCS_ENABLED:false}";
+
     @Test
-    void prodDisablesSpringdocAndDevAndBaseDoNot() throws IOException {
+    void prodDisablesSpringdocAndDevAndBaseOnlyEnableItOnRequest() throws IOException {
         Properties prod = effective("prod");
         assertThat(prod.getProperty("springdoc.api-docs.enabled")).isEqualTo("false");
         assertThat(prod.getProperty("springdoc.swagger-ui.enabled")).isEqualTo("false");
 
-        for (Properties enabled : new Properties[] { effective(null), effective("dev") }) {
-            assertThat(enabled.getProperty("springdoc.api-docs.enabled", "true")).isEqualTo("true");
-            assertThat(enabled.getProperty("springdoc.swagger-ui.enabled", "true")).isEqualTo("true");
+        for (Properties optIn : new Properties[] { effective(null), effective("dev") }) {
+            assertThat(optIn.getProperty("springdoc.api-docs.enabled")).isEqualTo(API_DOCS_OPT_IN);
+            assertThat(optIn.getProperty("springdoc.swagger-ui.enabled")).isEqualTo(API_DOCS_OPT_IN);
         }
     }
 
@@ -132,8 +135,26 @@ class SecurityConfigurationPropertiesTest {
     }
 
     @Test
-    void devStillServesTheOpenApiDocument() {
-        runner().run(context -> {
+    void baseAndDevServeNoOpenApiDocumentByDefault() throws IOException {
+        Properties dev = effective("dev");
+        runner().withPropertyValues(
+                "springdoc.api-docs.enabled=" + dev.getProperty("springdoc.api-docs.enabled"),
+                "springdoc.swagger-ui.enabled=" + dev.getProperty("springdoc.swagger-ui.enabled"))
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    MockMvc mvc = mvc(context);
+                    mvc.perform(get("/v3/api-docs")).andExpect(status().isNotFound());
+                    mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isNotFound());
+                });
+    }
+
+    @Test
+    void apiDocsEnabledServesTheOpenApiDocumentForLocalDevelopment() throws IOException {
+        Properties dev = effective("dev");
+        runner().withPropertyValues("API_DOCS_ENABLED=true",
+                "springdoc.api-docs.enabled=" + dev.getProperty("springdoc.api-docs.enabled"),
+                "springdoc.swagger-ui.enabled=" + dev.getProperty("springdoc.swagger-ui.enabled"))
+                .run(context -> {
             assertThat(context).hasNotFailed();
             MockMvc mvc = mvc(context);
             mvc.perform(get("/v3/api-docs"))

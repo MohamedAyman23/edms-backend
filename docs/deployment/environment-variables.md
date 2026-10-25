@@ -2,12 +2,20 @@
 
 ## Required Variables
 
+The credentials below have no defaults. With the `dev` profile the application refuses to start, naming the variable,
+if one is missing or blank (unit-tested). `docker-compose.dev.yml` declares them required (`${VAR:?}`), so
+`docker compose -f docker-compose.yml -f docker-compose.dev.yml` is expected to stop with an error naming the variable.
+Generate each one (for example `openssl rand -hex 32`) and keep it in the untracked `.env`; never commit it.
+
 | Variable | Description | Example |
 |----------|-------------|---------|
 | `DB_NAME` | Database name | `almanara_edms_dev` |
 | `DB_USER` | Database user | `almanara` |
-| `DB_PASSWORD` | Database password | `almanara` |
-| `JWT_SECRET` | JWT signing secret (min 32 chars) | `change-me-in-production-please-32bytes-min` |
+| `DB_PASSWORD` | Database password (no default) | *generated* |
+| `REDIS_PASSWORD` | Redis password (no default); must equal the one in `secrets/redis-auth.conf` (below) | *generated* |
+| `RABBITMQ_USER` | RabbitMQ username (no default, never `guest`) | `edms` |
+| `RABBITMQ_PASSWORD` | RabbitMQ password (no default) | *generated* |
+| `JWT_SECRET` | JWT signing secret (min 32 chars) | *generated* |
 
 ## Optional Variables
 
@@ -19,9 +27,32 @@
 | `REDIS_PORT` | Redis port | `6379` |
 | `RABBITMQ_HOST` | RabbitMQ host | `localhost` |
 | `RABBITMQ_PORT` | RabbitMQ port | `5672` |
-| `RABBITMQ_USER` | RabbitMQ username | `guest` |
-| `RABBITMQ_PASSWORD` | RabbitMQ password | `guest` |
 | `SPRING_PROFILES_ACTIVE` | Spring profile | `dev` |
+| `API_DOCS_ENABLED` | Serve Swagger UI and `/v3/api-docs`; set `true` only for a local run. No compose file passes it, and the `prod` profile ignores it | `false` |
+
+## Redis Password File (dev compose)
+
+The dev compose Redis reads its password from `secrets/redis-auth.conf` (git-ignored), mounted read-only, so the
+password is not on the Redis command line. The file holds one line, with the same value as `REDIS_PASSWORD`:
+
+```text
+requirepass <the REDIS_PASSWORD value>
+```
+
+- Use a value without spaces or quotes (a hex string as above).
+- Linux host: `mkdir -m 700 secrets`, then create the file with mode `644`: the directory keeps other host users out,
+  and the container's `redis` user must be able to read the file.
+- By design, a missing file stops Redis from starting (`create_host_path: false`), and a file that does not match
+  `REDIS_PASSWORD` fails the Redis healthcheck, so the app (which waits for a healthy Redis) does not start.
+- **Not yet verified in a running environment:** the file mount and its permissions, Redis enforcing the password, and
+  the healthcheck. Only the configuration has been checked (ComposeCredentialsTest). Verify after the first start:
+  every service healthy, and `redis-cli ping` without a password answers `NOAUTH`.
+- Existing data volumes keep the credentials they were created with: `POSTGRES_PASSWORD` and
+  `RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS` only apply to an empty volume, so set `DB_PASSWORD` to the existing
+  database password and create the RabbitMQ user in the existing broker before switching (an operator task).
+
+Production (`docker-compose.prod.yml`, `application-prod.properties`) has not been changed and is pending a separate
+review of the production compose invocation.
 
 ## R2 Storage Variables
 
@@ -50,10 +81,17 @@ Never commit real values; keep them in an untracked `.env` or your secret manage
 # Database
 DB_NAME=almanara_edms_dev
 DB_USER=almanara
-DB_PASSWORD=almanara
+DB_PASSWORD=<generated>
+
+# Redis (same value as in secrets/redis-auth.conf)
+REDIS_PASSWORD=<generated>
+
+# RabbitMQ
+RABBITMQ_USER=edms
+RABBITMQ_PASSWORD=<generated>
 
 # JWT
-JWT_SECRET=change-me-in-production-please-32bytes-min
+JWT_SECRET=<generated, at least 32 characters>
 
 # R2 Storage
 R2_ENDPOINT=https://your-account.r2.cloudflarestorage.com

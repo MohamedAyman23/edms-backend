@@ -10,8 +10,9 @@ services:
       POSTGRES_USER: ${DB_USER:-almanara}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-almanara}
 
+    # Loopback only: the app reaches postgres over edms-network; no remote access (BR-010)
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -30,8 +31,9 @@ services:
     container_name: edms-redis
     restart: unless-stopped
 
+    # Loopback only: Redis has no authentication; never publish it wider (BR-010)
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
     command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
 
@@ -57,9 +59,10 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
 
+    # Loopback only: the app reaches rabbitmq over edms-network; no remote access (BR-010)
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
 
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq

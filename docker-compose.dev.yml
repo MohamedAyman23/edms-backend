@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-almanara_edms_dev}
       POSTGRES_USER: ${DB_USER:-almanara}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-almanara}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
 
     volumes:
       - postgres_data_dev:/var/lib/postgresql/data
@@ -16,10 +16,27 @@ services:
       retries: 5
 
   redis:
+    # The password is read from a local, git-ignored config file, never from the command line; it must match
+    # REDIS_PASSWORD, which the healthcheck and the app use (docs/deployment/environment-variables.md)
+    command: ["redis-server", "/usr/local/etc/redis/redis-auth.conf", "--appendonly", "yes",
+              "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     volumes:
       - redis_data_dev:/data
+      - type: bind
+        source: ./secrets/redis-auth.conf
+        target: /usr/local/etc/redis/redis-auth.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
 
   rabbitmq:
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
     volumes:
       - rabbitmq_data_dev:/var/lib/rabbitmq
 
@@ -46,15 +63,16 @@ services:
       DB_PORT: 5432
       DB_NAME: almanara_edms_dev
       DB_USER: ${DB_USER:-almanara}
-      DB_PASSWORD: ${DB_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
 
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
 
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
-      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
 
       JWT_SECRET: ${JWT_SECRET}
 
@@ -76,7 +94,8 @@ services:
 
     ports:
       - "8080:8080"
-      - "5005:5005"
+      # JDWP is unauthenticated remote code execution: loopback only (BR-010)
+      - "127.0.0.1:5005:5005"
 
     volumes:
       #- ./target:/app/target

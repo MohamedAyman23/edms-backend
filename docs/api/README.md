@@ -57,7 +57,8 @@ Authorization: Bearer <access_token>
 
 ## Swagger UI
 
-Interactive API documentation is available at:
+Swagger UI and the OpenAPI document are off by default (also in the shared dev environment) and always off in `prod`.
+For a local run, start the application with `API_DOCS_ENABLED=true`; the interactive documentation is then at:
 
 ```
 http://localhost:8080/swagger-ui/index.html

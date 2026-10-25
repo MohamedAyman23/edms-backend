@@ -46,17 +46,21 @@ database you care about (for example the dev database).
 
 ```bash
 docker run -d --name edms-it-postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=edms_it   -p 127.0.0.1:55432:5432 postgres:16-alpine
-docker run -d --name edms-it-redis -p 127.0.0.1:56379:6379 redis:7-alpine
+docker run -d --name edms-it-redis -p 127.0.0.1:56379:6379 -v "$PWD/secrets/redis-auth.conf:/usr/local/etc/redis/redis-auth.conf:ro" redis:7-alpine redis-server /usr/local/etc/redis/redis-auth.conf
 
-EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it' EDMS_TEST_JDBC_USER=postgres EDMS_TEST_JDBC_PASSWORD=postgres REDIS_HOST=localhost REDIS_PORT=56379 RABBITMQ_HOST=localhost RABBITMQ_PORT=55672   mvn test "-Dtest=*IT"
+EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it' EDMS_TEST_JDBC_USER=postgres EDMS_TEST_JDBC_PASSWORD=postgres REDIS_HOST=localhost REDIS_PORT=56379 REDIS_PASSWORD="$REDIS_PASSWORD" RABBITMQ_HOST=localhost RABBITMQ_PORT=55672 RABBITMQ_USER=it-unused RABBITMQ_PASSWORD=it-unused   mvn test "-Dtest=*IT"
 
 docker rm -f edms-it-postgres edms-it-redis
 ```
 
 PowerShell (same values; set the variables, then run `mvn test "-Dtest=*IT"`):
 `$env:EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it'; $env:REDIS_HOST='localhost';
-$env:REDIS_PORT='56379'; $env:RABBITMQ_HOST='localhost'; $env:RABBITMQ_PORT='55672'`. Make sure `DB_*` and
-`SPRING_*` variables are not set in that shell: the harness runs with the `dev` profile.
+$env:REDIS_PORT='56379'; $env:RABBITMQ_HOST='localhost'; $env:RABBITMQ_PORT='55672'`, plus `REDIS_PASSWORD`,
+`RABBITMQ_USER` and `RABBITMQ_PASSWORD`. Make sure `DB_*` and `SPRING_*` variables are not set in that shell: the
+harness runs with the `dev` profile, which requires the Redis and RabbitMQ credentials (no defaults; the harness sets
+the datasource itself). `REDIS_PASSWORD` must match `secrets/redis-auth.conf` (see
+`docs/deployment/environment-variables.md`); the RabbitMQ values only need to be non-empty, since the harness points
+RabbitMQ at a closed port and starts no listener.
 `LibreOfficeExternalImageContainerTest` skips unless `EDMS_LO_TEST_IMAGE` names a local image with LibreOffice
 (default `almanara-edms-master-data-app:latest`); set it explicitly for a run that must have no skipped class.
 

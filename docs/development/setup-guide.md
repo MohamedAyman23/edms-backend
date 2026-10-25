@@ -25,9 +25,15 @@ mvn clean install -DskipTests
 
 ## Step 3: Start Docker Services
 
+First set the required credentials in the untracked `.env` (`DB_PASSWORD`, `REDIS_PASSWORD`, `RABBITMQ_USER`,
+`RABBITMQ_PASSWORD`, `JWT_SECRET`) and create `secrets/redis-auth.conf` for Redis; there are no defaults, and the dev
+compose file declares them required. See [Environment Variables](../deployment/environment-variables.md).
+
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 ```
+
+To run the application from the IDE instead, export the same variables; add `API_DOCS_ENABLED=true` to get Swagger UI.
 
 ## Step 4: Verify Services
 

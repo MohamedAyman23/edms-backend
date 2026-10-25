@@ -11,7 +11,7 @@
 
 The Almanara EDMS backend is a REST service that manages master data, orders, shipments, document types, templates and
 generated documents, email, HR and finance records for an export company, and generates documents asynchronously. It
-exposes `/api/v1/**` (395 endpoints), Actuator health/metrics, and OpenAPI/Swagger UI outside the `prod` profile.
+exposes `/api/v1/**` (395 endpoints), Actuator health/metrics, and OpenAPI/Swagger UI only when `API_DOCS_ENABLED=true` (never in the `prod` profile).
 
 Out of scope of this repository and of this SRS: any user interface (none exists here), the external documentation
 site named in the README (not inspected), deployment infrastructure beyond the Docker files in the repository.
@@ -30,7 +30,7 @@ the uncommitted BR-033 `pom.xml`), Hibernate 7, Jackson 3. Detailed diagrams and
 | File storage | Cloudflare R2 through the AWS S3 SDK (`R2FileStorageService`), or local storage (`LocalFileStorageService`) | VT (R2 config), VI (local) |
 | Document rendering | Apache POI (Excel/Word), OpenHTMLToPDF / PDFBox, LibreOffice `soffice` for Office→PDF | VT |
 | Mail | Microsoft Graph (`GraphEmailSender`), Spring Mail starter present | VT (mocked provider) |
-| API docs | springdoc OpenAPI 3.0.3 (disabled in `prod`) | VI |
+| API docs | springdoc OpenAPI 3.0.3 (off unless `API_DOCS_ENABLED=true`; always off in `prod`) | VT (SecurityConfigurationPropertiesTest) |
 
 ## 3. Modules
 

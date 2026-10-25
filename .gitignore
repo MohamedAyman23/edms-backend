@@ -22,6 +22,8 @@ full_log.txt
 .env.local
 .env.prod
 *.env
+# Local secret files (e.g. secrets/redis-auth.conf for the dev compose Redis)
+/secrets/
 
 # Docker
 *.pid

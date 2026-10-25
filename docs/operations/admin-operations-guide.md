@@ -34,16 +34,22 @@ guide wins where they differ.
 
 ### 2.1 Profiles
 `dev` (compose default; shows SQL; Hibernate `validate` in the properties, but the compose files set `SPRING_JPA_HIBERNATE_DDL_AUTO=none`; Hikari pool 20), `prod` (`ddl-auto=none`; Swagger/OpenAPI off;
-WARN logging; Hikari default pool 10), base `application.properties` (shared). [OBS]
+WARN logging; Hikari default pool 10), base `application.properties` (shared; Swagger/OpenAPI off unless
+`API_DOCS_ENABLED=true`, which no compose file sets). The `dev` profile refuses to start, naming the variable, when
+`DB_PASSWORD`, `REDIS_PASSWORD`, `RABBITMQ_USER` or `RABBITMQ_PASSWORD` is missing or blank (DevCredentialsGuard,
+CredentialConfigurationTest [VT]). [OBS]
 
 ### 2.2 Environment variables (keys only)
 
 | Variable | Profiles | Purpose | Default |
 |---|---|---|---|
 | `SPRING_PROFILES_ACTIVE` | all | `dev` or `prod` | compose: `dev` |
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | dev, prod | PostgreSQL connection (`?currentSchema=edms`) | dev: localhost, 5432, user `almanara`; prod: none |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | dev, prod | PostgreSQL connection (`?currentSchema=edms`) | dev: localhost, 5432, user `almanara`, no password default; prod: none |
 | `REDIS_HOST`, `REDIS_PORT` | all | Redis | localhost, 6379 (prod: none) |
-| `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | all | RabbitMQ | localhost, 5672, guest |
+| `REDIS_PASSWORD` | dev (prod pending review) | Redis password; the dev compose Redis reads the same value from `secrets/redis-auth.conf` | none (must be set) |
+| `RABBITMQ_HOST`, `RABBITMQ_PORT` | all | RabbitMQ | localhost, 5672 |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | all | RabbitMQ credentials; never `guest` | none (must be set) |
+| `API_DOCS_ENABLED` | dev, default | Swagger UI and `/v3/api-docs` for a local run | `false` (prod: always off) |
 | `JWT_SECRET` | all | HMAC key for access tokens | none (must be set) |
 | `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET` | dev, prod | object storage; no defaults for the keys (R2StorageConfigurationTest [VT]) | dev bucket `almanara-documents` |
 | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET`, `GRAPH_SENDER_EMAIL`, `GRAPH_BOUNCE_EMAIL` | dev, prod | Microsoft Graph mail | bounce in dev: `bounces@almanaraeg.com` |
@@ -81,9 +87,13 @@ application at startup [VT for the `app.bulk.*` and `app.outbox.fast-path.*` key
 `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d` starts PostgreSQL, Redis, RabbitMQ and the app
 (port 8080, debug 5005). **The dev compose mounts `./src` and the dev image runs `mvn spring-boot:run`**, so the
 migration files under `src/main/resources/db/migration` in this checkout are what Flyway discovers at
-`classpath:db/migration` at startup (section 5). The base compose file
-publishes PostgreSQL 5432, Redis 6379 and RabbitMQ 5672/15672 on all host interfaces; restrict them on shared hosts
-(BR-010).
+`classpath:db/migration` at startup (section 5). PostgreSQL 5432, Redis 6379, RabbitMQ 5672/15672 and the debug port
+5005 are published on 127.0.0.1 only (BR-010); the app port 8080 stays reachable. The dev overlay requires
+`DB_PASSWORD`, `REDIS_PASSWORD`, `RABBITMQ_USER` and `RABBITMQ_PASSWORD` (no defaults) and starts Redis with the
+password from `secrets/redis-auth.conf` ([environment variables](../deployment/environment-variables.md));
+configuration checked by ComposeCredentialsTest [VT], runtime behavior not yet verified [NT]. Existing
+volumes keep their original database password and RabbitMQ users: align them before switching (operator task).
+The base file's own credential defaults and the prod overlay are unchanged, pending the production review.
 
 ### 3.2 Production [OBS, NT]
 `Dockerfile.prod` builds with `mvn package -DskipTests` (tests do not run in the image build) and runs
