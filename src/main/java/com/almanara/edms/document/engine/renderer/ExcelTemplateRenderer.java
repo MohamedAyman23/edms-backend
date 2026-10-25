@@ -39,8 +39,10 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellAddress;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.apache.poi.xssf.usermodel.XSSFEvaluationWorkbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -511,6 +513,7 @@ public class ExcelTemplateRenderer {
      */
     private void setSoleTokenValue(Cell cell, String original, Object value,
             Map<Integer, CellStyle> wrapStyleCache) {
+        dropInlineString(cell);
         if (value instanceof Number number && isExactDouble(number)) {
             cell.setCellValue(number.doubleValue());
             return;
@@ -538,7 +541,18 @@ public class ExcelTemplateRenderer {
         return resolveTableFieldValue(token, sheetName, rowIndex, state);
     }
 
+    /**
+     * An inline-string cell keeps its text in {@code <is>}, which {@code XSSFCell.setCellValue} leaves in place (it
+     * only sets {@code <v>}), so readers would still show the token. Blanking drops that payload and keeps the style.
+     */
+    private static void dropInlineString(Cell cell) {
+        if (cell instanceof XSSFCell xssfCell && xssfCell.getCTCell().getT() == STCellType.INLINE_STR) {
+            cell.setBlank();
+        }
+    }
+
     private void setSmartValue(Cell cell, String original, String value, Map<Integer, CellStyle> wrapStyleCache) {
+        dropInlineString(cell);
         if (value != null && value.contains("\n") && !cell.getCellStyle().getWrapText()) {
             int originalStyleIndex = cell.getCellStyle().getIndex();
             CellStyle wrapped = wrapStyleCache.computeIfAbsent(originalStyleIndex, idx -> {
