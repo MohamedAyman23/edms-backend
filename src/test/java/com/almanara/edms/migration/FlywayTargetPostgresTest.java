@@ -14,8 +14,6 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
-import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -37,10 +35,12 @@ import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
 
 /**
- * Spec 011 AUD-01 / D-A (FX-01): with the real application properties (default, dev and prod profiles) an empty
- * database ends at V32 and V33 is not applied. Each case migrates its own freshly created database in a disposable
- * container bound to the loopback interface only; the migration strategy checks the database identity (never
- * almanara_edms_dev) before Flyway runs. Skipped (not passed) without Docker.
+ * Spec 011 AUD-01 / D-A (FX-01): with the real application properties (default, dev and prod profiles), which set no
+ * Flyway target, an empty database is migrated through every migration in db/migration: today V1-V32, with no
+ * V33 and no ledger tables (the parked C-7 ledger is retired to specs/012-bulk-generation-ledger/parked-c7/). A new
+ * migration must update the expected versions below in the same change. Each case migrates its own freshly created
+ * database in a disposable container bound to the loopback interface only; the migration strategy checks the database
+ * identity (never almanara_edms_dev) before Flyway runs. Skipped (not passed) without Docker.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class FlywayTargetPostgresTest {
@@ -188,8 +188,7 @@ class FlywayTargetPostgresTest {
                     .isEqualTo("prod".equals(profile) ? "none" : "validate");
             assertThat(ctx.getEnvironment().getProperty("spring.jpa.show-sql")).as("show-sql")
                     .isEqualTo(defaults ? null : "dev".equals(profile) ? "true" : "false");
-            assertThat(ctx.getBean(Flyway.class).getConfiguration().getTarget())
-                    .as("Flyway bean target").isEqualTo(MigrationVersion.fromVersion("32"));
+            assertThat(ctx.getEnvironment().getProperty("spring.flyway.target")).as("spring.flyway.target").isNull();
         });
 
         assertThat(STRATEGY_RUNS.get()).as("identity-checking strategy invocations").isEqualTo(1);

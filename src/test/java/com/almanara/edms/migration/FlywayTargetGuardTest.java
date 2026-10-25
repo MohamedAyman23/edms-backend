@@ -10,15 +10,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -31,18 +28,13 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 /**
- * Spec 011 AUD-01 / D-A: the deployed chain is pinned to V32 with {@code spring.flyway.target=32} in
- * application.properties (V33 is parked, DEC-10). The pin silently skips every migration above 32, so this guard
- * fails closed: any migration above 32 other than the parked V33, and any name Flyway might read differently, fails
- * the build until the target and the migration plan are reviewed. Reads the real properties and the migration
- * folder; no database or Docker needed.
+ * Flyway configuration guard. The V32 target pin (Spec 011 D-A) was removed when the parked V33 was retired (C-7
+ * moved to specs/012-bulk-generation-ledger/parked-c7/): Flyway applies every migration in db/migration. This guard
+ * keeps the configuration single-sourced and unpinned, and fails on any migration file name Flyway might read
+ * differently. Reads the real properties and the migration folder; no database or Docker needed.
  */
 class FlywayTargetGuardTest {
 
-    private static final String TARGET = "32";
-    private static final MigrationVersion TARGET_VERSION = MigrationVersion.fromVersion(TARGET);
-    /** The one file above the target that was reviewed, by exact name: the parked V33 (DEC-10). */
-    private static final String REVIEWED_ABOVE_TARGET = "V33__create_bulk_generation_ledger.sql";
     private static final String V32_FILE = "V32__add_bulk_generated_to_generated_documents.sql";
     private static final Pattern MIGRATION_NAME = Pattern.compile("^V(\\d+(?:[._]\\d+)*)__.+\\.sql$");
 
@@ -83,7 +75,7 @@ class FlywayTargetGuardTest {
                             .as("ddl-auto of the loaded files").isEqualTo(ddlAuto);
                     assertThat(ctx.getEnvironment().getProperty("spring.jpa.show-sql"))
                             .as("show-sql of the loaded files").isEqualTo(showSql);
-                    assertThat(String.valueOf(flyway.getTarget())).as("spring.flyway.target").isEqualTo(TARGET);
+                    assertThat(ctx.getEnvironment().getProperty(TARGET_KEY)).as(TARGET_KEY).isNull();
                     assertThat(flyway.getLocations()).as("spring.flyway.locations")
                             .containsExactly("classpath:db/migration");
                     assertThat(flyway.isEnabled()).as("spring.flyway.enabled").isTrue();
@@ -91,21 +83,21 @@ class FlywayTargetGuardTest {
     }
 
     @Test
-    void defaultProfilePinsTheTarget() {
+    void defaultProfileSetsNoTarget() {
         checkBoundProperties(null, "validate", null);
     }
 
     @Test
-    void devProfilePinsTheTarget() {
+    void devProfileSetsNoTarget() {
         checkBoundProperties("dev", "validate", "true");
     }
 
     @Test
-    void prodProfilePinsTheTarget() {
+    void prodProfileSetsNoTarget() {
         checkBoundProperties("prod", "none", "false");
     }
 
-    // ---------- the target has a single source ----------
+    // ---------- no properties file sets a target ----------
 
     private static String normalise(String key) {
         return key.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "");
@@ -129,21 +121,20 @@ class FlywayTargetGuardTest {
     }
 
     @Test
-    void theTargetIsDeclaredOnceInApplicationPropertiesAndNowhereElse() throws IOException {
-        assertThat(keys(BASE)).as(BASE).filteredOn(TARGET_KEY::equals).hasSize(1);
-        assertThat(keys(DEV)).as(DEV).doesNotContain(TARGET_KEY);
-        assertThat(keys(PROD)).as(PROD).doesNotContain(TARGET_KEY);
+    void noPropertiesFileDeclaresATarget() throws IOException {
+        for (String file : List.of(BASE, DEV, PROD)) {
+            assertThat(keys(file)).as(file).doesNotContain(TARGET_KEY);
+        }
     }
 
     @Test
-    void devAndProdFlywayKeysAreUnchanged() throws IOException {
+    void flywayKeysAreUnchanged() throws IOException {
         List<String> expected = Stream.of("enabled", "locations", "baselineonmigrate", "validateonmigrate",
                 "outoforder", "createschemas", "schemas").map(k -> "spring.flyway." + k).sorted().toList();
 
         assertThat(flywayKeys(DEV)).as(DEV + " spring.flyway keys").isEqualTo(expected);
         assertThat(flywayKeys(PROD)).as(PROD + " spring.flyway keys").isEqualTo(expected);
-        assertThat(flywayKeys(BASE)).as(BASE + " spring.flyway keys")
-                .isEqualTo(Stream.concat(expected.stream(), Stream.of(TARGET_KEY)).sorted().toList());
+        assertThat(flywayKeys(BASE)).as(BASE + " spring.flyway keys").isEqualTo(expected);
     }
 
     @Test
@@ -176,35 +167,23 @@ class FlywayTargetGuardTest {
 
     // ---------- migration inventory ----------
 
-    /** Files (relative to db/migration) that fail the guard, each with the reason. Empty means the folder is reviewed. */
+    /** Files (relative to db/migration) that fail the guard, each with the reason. Empty means the folder is valid. */
     static List<String> offenders(Collection<String> files) {
         List<String> offenders = new ArrayList<>();
         for (String file : new TreeSet<>(files)) {
             if (file.contains("/")) {
                 offenders.add(file + " (subdirectory or directory entry)");
-                continue;
-            }
-            Matcher m = MIGRATION_NAME.matcher(file);
-            if (!m.matches()) {
+            } else if (!MIGRATION_NAME.matcher(file).matches()) {
                 offenders.add(file + " (not a plain V<version>__<name>.sql file)");
-                continue;
-            }
-            MigrationVersion version = MigrationVersion.fromVersion(m.group(1).replace('_', '.'));
-            if (version.compareTo(TARGET_VERSION) > 0 && !REVIEWED_ABOVE_TARGET.equals(file)) {
-                offenders.add(file + " (version " + version + " is above the target " + TARGET
-                        + " and is not the reviewed " + REVIEWED_ABOVE_TARGET + ")");
             }
         }
         return offenders;
     }
 
     static String failureMessage(List<String> offenders) {
-        return "Migration files not covered by the Flyway target guard: " + String.join("; ", offenders)
-                + ". application.properties pins spring.flyway.target=" + TARGET + ", which silently skips every"
-                + " migration above " + TARGET + " (V33 is parked, DEC-10, specs/011). Procedure (P-01): decide"
-                + " whether to adopt or retire V33 or to ship the new migration, then change or remove"
-                + " spring.flyway.target in src/main/resources/application.properties and update"
-                + " FlywayTargetGuardTest (target and reviewed versions) in the same change.";
+        return "Migration files Flyway might read differently: " + String.join("; ", offenders)
+                + ". db/migration holds only plain versioned files V<version>__<name>.sql, with no subdirectories"
+                + " (FlywayTargetGuardTest).";
     }
 
     private static Set<String> classpathMigrationFiles() throws IOException {
@@ -242,7 +221,7 @@ class FlywayTargetGuardTest {
     }
 
     @Test
-    void noUnreviewedMigrationAboveTheTarget() throws IOException {
+    void everyMigrationFileIsAPlainVersionedMigration() throws IOException {
         Set<String> all = new TreeSet<>(classpathMigrationFiles());
         all.addAll(diskMigrationFiles());
 
@@ -254,31 +233,19 @@ class FlywayTargetGuardTest {
     // ---------- the guard itself fails closed ----------
 
     @Test
-    void parserAcceptsNothingOrOnlyTheParkedV33() {
+    void parserAcceptsPlainVersionedMigrations() {
         assertThat(offenders(List.of())).isEmpty();
-        assertThat(offenders(List.of("V1__a.sql", "V32__b.sql"))).isEmpty();
-        assertThat(offenders(List.of("V32__b.sql", REVIEWED_ABOVE_TARGET))).isEmpty();
-        assertThat(offenders(List.of(REVIEWED_ABOVE_TARGET))).isEmpty();
+        assertThat(offenders(List.of("V1__a.sql", "V32__b.sql", "V33__c.sql", "V100__d.sql", "V32.1__e.sql",
+                "V32_1__f.sql"))).isEmpty();
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"V34__x.sql", "V33__other.sql", "V32.1__x.sql", "V32_1__x.sql", "R__x.sql",
-            "v34__x.sql", "sub/V34__x.sql", "V34__x.java", "V34__x.class", "V100__x.sql"})
+    @ValueSource(strings = {"R__x.sql", "v34__x.sql", "sub/V34__x.sql", "V34__x.java", "V34__x.class", "V34_x.sql"})
     void parserRejects(String file) {
-        List<String> offenders = offenders(List.of(REVIEWED_ABOVE_TARGET, file));
+        List<String> offenders = offenders(List.of(V32_FILE, file));
 
         assertThat(offenders).hasSize(1);
         assertThat(offenders.get(0)).startsWith(file);
-    }
-
-    @Test
-    void parserRejectsV34NextToV33() {
-        assertThat(offenders(List.of(REVIEWED_ABOVE_TARGET, "V34__b.sql"))).hasSize(1);
-    }
-
-    @Test
-    void parserRejectsAnotherV33NextToTheReviewedOne() {
-        assertThat(offenders(List.of(REVIEWED_ABOVE_TARGET, "V33__other.sql"))).hasSize(1);
     }
 
     @Test
@@ -288,18 +255,9 @@ class FlywayTargetGuardTest {
     }
 
     @Test
-    void failureMessageNamesTheFilesThePropertyAndTheProcedure() {
-        String message = failureMessage(offenders(List.of("V34__x.sql", "R__y.sql")));
+    void failureMessageNamesTheFilesAndTheRule() {
+        String message = failureMessage(offenders(List.of("V34__x.java", "R__y.sql")));
 
-        assertThat(message).contains("V34__x.sql", "R__y.sql", "spring.flyway.target", "application.properties",
-                "DEC-10", "P-01", "FlywayTargetGuardTest");
-    }
-
-    @Test
-    void migrationNamesParseWithFlywayVersions() {
-        Map<String, Boolean> aboveTarget = Map.of("32", false, "32.1", true, "33", true, "9", false);
-
-        aboveTarget.forEach((v, above) -> assertThat(MigrationVersion.fromVersion(v).compareTo(TARGET_VERSION) > 0)
-                .as(v).isEqualTo(above));
+        assertThat(message).contains("V34__x.java", "R__y.sql", "V<version>__<name>.sql", "FlywayTargetGuardTest");
     }
 }
