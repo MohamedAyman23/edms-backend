@@ -1,7 +1,7 @@
 # Almanara EDMS — Project roadmap and continuity register
 
 Written for: the owner, and every new Claude Code session or ChatGPT conversation that resumes work on this project.
-Last updated: 2026-10-25 · HEAD at update: `1f76839a7eeaad1d4fb0fa8ce6f32fc23feb4cc2` (`main`; section 14)
+Last updated: 2026-10-25 · HEAD at update: `66a923bda2e6613a277e7f43ae50d33ae385648d` (`main`; section 14)
 
 **This document grants no permission.** It records state and sequence only. Every implementation, test run against
 shared infrastructure, database access, migration, staging, commit, push, branch or deployment still needs the owner's
@@ -35,10 +35,10 @@ named), DEFERRED (owner decision named).
 | Item | Value |
 |---|---|
 | Phase | 0 — Baseline, reconciliation and continuity; baseline committed and on GitHub `main` (sections 13 and 14) |
-| Active task | Repository reconciliation after the 2026-10-25 commits (section 14): `main` = GitHub `main` = `1f76839` (VERIFIED 2026-10-25); 43 untracked files kept and backed up outside the repository (section 8.4); Monitoring implementation parked, not committed (section 14.3) |
-| Next recommended action | Owner decision on committing the Monitoring archive (`parked-impl/`); C-0 closure records (0.2); an authorized operator's runtime check of the dev security changes before the shared environment uses them (section 14.2). Each needs separate explicit owner approval |
-| Authorized? | Documentation corrections to this file, `handoff.md` and Spec 013 `decisions.md`/`evidence.md`: applied locally on 2026-10-25 under owner authorization and uncommitted at the time of writing; the owner authorized one documentation-only commit of these four files and its push. No other file edit, staging, commit, fetch, push, archive commit, runtime check, release, deployment or database migration is authorized |
-| Awaiting owner | Monitoring archive commit; D2 line-ending handling (also for the parked archives' checksums, F16); C-0 closure records (0.2, F15); production credentials and Compose invocation (BR-010); handling of the 32 never-commit paths; Phase 4 (stays BLOCKED); the gates above |
+| Active task | Repository reconciliation after the 2026-10-25 commits (section 14): `main` = GitHub `main` = `66a923b` (VERIFIED 2026-10-25); the 11-file Monitoring archive committed in `66a923b` as PARKED material (section 14.3); 32 never-commit paths untracked and backed up outside the repository (sections 8.4, 8.5) |
+| Next recommended action | C-0 closure records (0.2); an authorized operator's runtime check of the dev security changes before the shared environment uses them (section 14.2). Each needs separate explicit owner approval |
+| Authorized? | Documentation updates to this file, `handoff.md` and Spec 013 `decisions.md`/`evidence.md` recording the archive commit `66a923b`: applied on 2026-10-25 under owner authorization, uncommitted at the time of writing; the owner authorized one documentation-only commit of these four files and its push. No other file edit, staging, commit, fetch, push, reapplication of the Monitoring patch, runtime check, release, deployment or database migration is authorized |
+| Awaiting owner | D2 line-ending handling (also for the parked archives' checksums, F16); C-0 closure records (0.2, F15); production credentials and Compose invocation (BR-010); handling of the 32 never-commit paths; Phase 4 (stays BLOCKED); the gates above |
 | Current workstream | Baseline closure completed (section 14). Ledger (Spec 012), Monitoring (Spec 013) and Notification Center (Spec 014) are deferred by the owner (2026-10-25): plans kept, nothing active (the Monitoring implementation is parked, section 14.3) |
 
 ## 3. Phase register
@@ -68,7 +68,7 @@ Ordering rules:
 | 1.3 | Ledger implementation (new spec, expected 012) | BLOCKED by 1.2 | focused and regression tests green; diff reviewed; no database touched | — | owner approval of the exact scope |
 | 1.4 | V33 (or successor) applied to DEV | BLOCKED by 1.3 | verified backup; apply log; OPDB-1 rerun | — | separate authorization naming the database and operation |
 | 2.1 | Monitoring gap assessment | DONE (reported in conversation, 2026-10-22) | dependency, version source, exposure, security and metric gaps listed | Assessment reported in the conversation on 2026-10-22; no separately written or independently verified report exists (roadmap F12); key facts in Spec 013 `spec.md` section 2. Historical, superseded by the 2026-10-22 working-tree configuration (see 4.2): RECORDED: Actuator and `micrometer-registry-prometheus` (C-13 `ce57a6f`); `/actuator/prometheus` requires `SYSTEM_METRICS_READ` (EV-R20-16) | read-only |
-| 2.2 | Monitoring completion | DEFERRED (Spec 011 §31 BC-D7, section 13); implementation PARKED 2026-10-25 under `specs/013-monitoring-platform-operations/parked-impl/` (untracked, not compiled; its patch does not apply to `1f76839`; section 14.3); resumes only after 6.0 (BLOCKED by 6.0); not release-ready | smallest config/code change; endpoint-security tests; operations doc | Reported implementation inventory: Spec 013 `spec.md` section 3; MON-D5/MON-D6 gaps, PO-3 open; historical test reports: Spec 013 `evidence.md` section 2; fresh run pending separate authorization (roadmap F11); MON-H0 PENDING-CONFIRMATION | owner scope approval; no new dependency without approval; owner decision PO-3; separate authorization of the fresh run; separate commit authorization |
+| 2.2 | Monitoring completion | DEFERRED (Spec 011 §31 BC-D7, section 13); implementation PARKED 2026-10-25 under `specs/013-monitoring-platform-operations/parked-impl/` (archive committed in `66a923b`; not compiled, not active, not approved for reapplication; its patch does not apply to `1f76839`; section 14.3); resumes only after 6.0 (BLOCKED by 6.0); not release-ready | smallest config/code change; endpoint-security tests; operations doc | Reported implementation inventory: Spec 013 `spec.md` section 3; MON-D5/MON-D6 gaps, PO-3 open; historical test reports: Spec 013 `evidence.md` section 2; fresh run pending separate authorization (roadmap F11); MON-H0 PENDING-CONFIRMATION | owner scope approval; no new dependency without approval; owner decision PO-3; separate authorization of the fresh run; separate commit authorization |
 | 3.1 | Notification architecture proposal | NOT STARTED | reuse analysis of `email/` and `common/outbox`; channel/provider abstraction; status model; preferences | VERIFIED 2026-10-21 (Phase 0, case-insensitive search for "notification" under `src/main/java`: no file): no notification module | read-only |
 | 3.2 | Notification implementation (in-app, email) | BLOCKED by 3.1 | tests per section 4.3 item 9; existing email delivery unchanged | — | owner scope approval |
 | 3.3 | SMS and WhatsApp providers | BLOCKED by 3.1 and provider decision | provider, account, consent, templates and cost confirmed; authorized live test | UNVERIFIED-ENV | owner, per provider |
@@ -390,13 +390,14 @@ deleted, moved or reclassified without an explicit, reviewed disposition change.
   RECOMMENDATION, not an owner decision: do not copy them to shared locations or quote them without an owner
   decision.
 
-### 7.4 Parked Monitoring archive (11 untracked paths; section 14.3)
+### 7.4 Parked Monitoring archive (11 paths, untracked until committed in `66a923b`; section 14.3)
 
 Under `specs/013-monitoring-platform-operations/parked-impl/`: `README.md`, `SHA256SUMS.txt`,
 `monitoring-tracked.patch`, and copies of `src/main/java/com/almanara/edms/common/outbox/service/OutboxMetrics.java`
 and seven tests (`ComposeManagementPortTest`, `ManagementEndpointSecurityTest`, `OutboxMetricsTest`,
 `OutboxPublishMetricsTest`, `DocumentGenerationDlqMetricsTest`, `DocumentGenerationMetricsTest`,
-`EmailDeliveryMetricsTest`) under their original `src/` paths. Not compiled; not committed (owner decision pending).
+`EmailDeliveryMetricsTest`) under their original `src/` paths. Committed in `66a923b` as preservation material (owner
+decision, 2026-10-25). Not compiled (Maven builds only `src/`), not active, and not approved for reapplication.
 
 ## 8. Repository state
 
@@ -459,6 +460,18 @@ Commands: `git rev-parse`, `git rev-list --left-right --count`, `git status --po
 - Backup (not off-machine): the 43 paths copied with relative paths to
   `D:\AlmanaraEDMS\untracked-backup-2026-10-25-1f76839\` (outside the repository) with `MANIFEST.sha256`;
   43/43 verified.
+
+### 8.5 Snapshot after `66a923b` (VERIFIED 2026-10-25, read-only; time of day not recorded)
+
+Commands: `git rev-parse`, `git rev-list --left-right --count`, `git status --porcelain=v1 -uall`, `git ls-remote
+origin refs/heads/main`, `sha256sum -c`.
+
+- Branch `main`, HEAD `66a923bda2e6613a277e7f43ae50d33ae385648d`; local `origin/main` equal; 0 ahead / 0 behind;
+  remote `refs/heads/main` = `66a923bd…` (ls-remote).
+- Nothing staged; no tracked modification before this documentation update.
+- 32 untracked paths = the never-commit set (7.1), SHA-256 unchanged against the 8.4 manifest. The 11 Monitoring
+  archive paths (7.4) are tracked since `66a923b`; `parked-impl/SHA256SUMS.txt` verifies 10/10 in this working tree.
+- The 8.4 backup still holds all 43 paths, including the 11 now committed.
 
 ## 9. Authoritative records (links only)
 
@@ -523,6 +536,9 @@ databases, stage, commit or push until I approve the specific task.
 | 2026-10-25 | `3fe2f6b` (security: loopback ports, required dev credentials, API docs off by default), `8449d19` (C-0), `1f76839` (D1) committed; pushed as fast-forward `8add10d..1f76839` | commits VERIFIED (`git log`); push event REPORTED (push output in the session); presence on GitHub VERIFIED (`git ls-remote`); sections 14.1, 14.2, 14.4 |
 | 2026-10-25 | 43 untracked paths backed up outside the repository, 43/43 SHA-256 verified | section 8.4 |
 | 2026-10-25 | Roadmap, `handoff.md` and Spec 013 records reconciled with the 2026-10-25 state (documentation only, uncommitted) | section 14 |
+| 2026-10-25 | That reconciliation committed as `7b8ada1` (4 files) and pushed (fast-forward `1f76839..7b8ada1`) | commit VERIFIED (`git log`); push event REPORTED (push output in the session); presence on GitHub VERIFIED (ancestor of `66a923b`, `git ls-remote`) |
+| 2026-10-25 | Monitoring archive (11 paths under `specs/013-monitoring-platform-operations/parked-impl/`) committed as `66a923b` and pushed (fast-forward `7b8ada1..66a923b`); preservation only, implementation stays PARKED | commit VERIFIED (`git log`); push event REPORTED (push output in the session); presence on GitHub VERIFIED (`git ls-remote`); sections 7.4, 14.3 |
+| 2026-10-25 | Records updated for `66a923b` (documentation only, uncommitted at the time of writing) | sections 2, 3, 7.4, 8.5, 14 |
 
 ## 13. Direction change (2026-10-25, appended)
 
@@ -558,6 +574,11 @@ state. It authorizes nothing.
 | `3fe2f6b` | fix(security): bind dev ports to loopback and require dev credentials | 16 |
 | `8449d19` | test(outbox): assert shutdown interrupts the fast-path confirmation wait | 1 |
 | `1f76839` | chore: clear compiler warnings in exception handler and tests | 21 |
+| `7b8ada1` | docs: reconcile roadmap and monitoring handoff | 4 |
+| `66a923b` | docs(specs): park monitoring implementation archive | 11 |
+
+Rows `7b8ada1` and `66a923b` added after the heading's check: VERIFIED 2026-10-25 by `git log`; remote tip `66a923b` by
+ls-remote.
 
 ### 14.2 Security remediation (`3fe2f6b`; BR-010)
 
@@ -582,7 +603,7 @@ state. It authorizes nothing.
   without authentication (no production environment exists), production RabbitMQ/Redis properties, and the
   unknown production Compose invocation and interpolation source.
 
-### 14.3 Monitoring implementation parked (not committed)
+### 14.3 Monitoring implementation parked (archive committed in `66a923b`; implementation not active)
 
 - Location and contents: section 7.4. Base commit `8add10d`; `monitoring-tracked.patch` holds the Monitoring diffs
   of 14 tracked files; the README forbids reapplying, copying back, compiling or running it without separate,
@@ -593,7 +614,16 @@ state. It authorizes nothing.
   needs a reviewed three-way merge under a separately approved scope.
 - Still open: PO-1..PO-6 (with PO-2a, PO-3a..PO-3g), MON-D5 and MON-D6 compliance, MON-D7 fresh evidence, and the
   risks recorded for the parked implementation (Spec 013 `decisions.md` §7: MD-1..MD-6). None is resolved.
-- Whether the archive is committed (precedent: `parked-c7/`) is an owner decision.
+- Archive publication (OWNER, 2026-10-25): the owner approved preserving the archive on GitHub as PARKED material,
+  following `parked-c7/`. Committed as `66a923b` (the 11 paths of 7.4, all added; staged content identical to the
+  audited archive) and on GitHub `main` (VERIFIED, `git ls-remote`). This approves preservation only: the
+  implementation is not approved, activated, compiled, run, tested or runtime-verified, and reapplying it still needs
+  separate explicit owner approval and the three-way merge above.
+- The README heading "must be resolved before any reapplication" is a RECOMMENDATION, not an owner decision (Spec 013
+  `decisions.md` §7, §8; also stated in the `66a923b` commit message). The README was not changed, so its checksums
+  stay valid.
+- Known caveat (F16): `SHA256SUMS.txt` covers LF working-tree bytes; a checkout with `core.autocrlf=true` may produce
+  CRLF files that fail it, while the README's Git blob IDs still match. `.gitattributes` is unchanged.
 
 ### 14.4 C-0 and D1
 
@@ -606,5 +636,7 @@ state. It authorizes nothing.
 ### 14.5 Untracked paths
 
 43 = 32 never-commit (7.1) + 11 Monitoring archive (7.4); all exist only on the owner's machine and in the local
-backup of section 8.4. Handling of `EDMS-BUG-AUDIT.md` and `.claude/settings.json`: section 7.3 (never-commit by
+backup of section 8.4. Updated after `66a923b`: the 11 archive paths are tracked; 32 never-commit paths remain
+untracked, on the owner's machine and in that backup (section 8.5). Handling of `EDMS-BUG-AUDIT.md` and
+`.claude/settings.json`: section 7.3 (never-commit by
 the 7.1 classification; the sharing restriction there is a recommendation).

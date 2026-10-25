@@ -9,7 +9,8 @@ require separate explicit owner approval. Check `git log` and the remote for wha
 
 **Update 2026-10-25 (after the 2026-10-25 commits):** the baseline was committed as `a7e9315`, `c130e27`, `a8bb4aa`, `8add10d`,
 followed by `3fe2f6b` (security: loopback ports, required dev credentials, API docs off by default), `8449d19` (C-0)
-and `1f76839` (D1). `main` and GitHub `main` are at `1f76839` (VERIFIED 2026-10-25: local refs and `git ls-remote`).
+and `1f76839` (D1), then `7b8ada1` (records reconciled) and `66a923b` (Monitoring archive committed as PARKED
+material). `main` and GitHub `main` are at `66a923b` (VERIFIED 2026-10-25: local refs and `git ls-remote`).
 Sections 1-7 describe the baseline as proposed, except section 5 (updated); sections 8-10 are updated. Current
 register: roadmap section 14.
 
@@ -68,7 +69,7 @@ register: roadmap section 14.
 | Feature | Plan | State |
 |---|---|---|
 | Bulk-generation request Ledger (C-7) | `specs/012-bulk-generation-ledger/` | out of scope for this version; assessment only; earlier implementation and V33 parked unchanged under `parked-c7/` (`SHA256SUMS.txt`), not to be deleted or relocated; not compiled, not at `classpath:db/migration`; O-02 open; future migrations to be recreated or revised under a separately approved scope |
-| Monitoring / Platform Operations | `specs/013-monitoring-platform-operations/` | deferred; planning documents only. Its `evidence.md` holds REPORTED runs of an uncommitted implementation and does not show that Monitoring is implemented, approved or verified. That implementation is parked, untracked and not compiled, under `specs/013-monitoring-platform-operations/parked-impl/` on the owner's machine (roadmap 14.3); its patch does not apply to `1f76839` and needs a reviewed three-way merge; PO-1..PO-6 and MON-D5/MON-D6 stay open; MD-1..MD-6 are recorded (Spec 013 `decisions.md` §7), none resolved by the owner |
+| Monitoring / Platform Operations | `specs/013-monitoring-platform-operations/` | deferred; planning documents only. Its `evidence.md` holds REPORTED runs of an uncommitted implementation and does not show that Monitoring is implemented, approved or verified. That implementation is parked under `specs/013-monitoring-platform-operations/parked-impl/`, committed as preservation material in `66a923b` (roadmap 7.4, 14.3); it is not compiled, not active and not approved for reapplication; its patch does not apply to `1f76839` and needs a reviewed three-way merge; PO-1..PO-6 and MON-D5/MON-D6 stay open; MD-1..MD-6 are recorded (Spec 013 `decisions.md` §7), none resolved by the owner |
 | Notification Center | `specs/014-notification-center/` | deferred; architecture proposal only |
 
 ## 6. Verification status
@@ -92,16 +93,16 @@ register: roadmap section 14.
 
 ## 8. Not in the repository (owner's machine only)
 Updated 2026-10-25: C-0 (`8449d19`) and D1 (`1f76839`) are now committed and on GitHub `main` (VERIFIED 2026-10-25, `git ls-remote`).
-Still only on the owner's machine,
-untracked: 43 paths = 32 never-commit paths (roadmap 7.1: `.claude` agent and settings files, `EDMS-BUG-AUDIT.md`,
-historical Spec 004/006/009/010 files, the Spec 011 pre-rebuild archive) + 11 Monitoring archive paths (roadmap 7.4).
-A local backup exists outside the repository (roadmap 8.4; not off-machine). `EDMS-BUG-AUDIT.md` and
+The 11 Monitoring archive paths were committed in `66a923b` (roadmap 7.4). Still only on the owner's machine,
+untracked: the 32 never-commit paths (roadmap 7.1: `.claude` agent and settings files, `EDMS-BUG-AUDIT.md`,
+historical Spec 004/006/009/010 files, the Spec 011 pre-rebuild archive). A local backup exists outside the
+repository (roadmap 8.4, 8.5; not off-machine). `EDMS-BUG-AUDIT.md` and
 `.claude/settings.json` are never-commit paths (roadmap 7.1); RECOMMENDATION, not an owner decision: do not share or
 quote them without an owner decision (roadmap 7.3). Ask the owner if you need them.
 
 ## 9. Open decisions
 Spec 011 §31 BC-D2 (O-02) and BC-D9; roadmap §2, §8.3 and §13 (Phase 4 stays BLOCKED); Spec 012 gate 1.2; Spec 013
-PO-1..PO-6; Spec 014 ND-*. Added 2026-10-25: committing the Monitoring archive; C-0 closure records (roadmap F15);
+PO-1..PO-6; Spec 014 ND-*. Added 2026-10-25: C-0 closure records (roadmap F15);
 D2 line endings for the parked archives' checksums (roadmap F16); production credentials and Compose invocation
 (BR-010).
 

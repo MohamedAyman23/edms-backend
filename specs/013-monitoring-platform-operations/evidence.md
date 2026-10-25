@@ -68,6 +68,12 @@ section 3 still apply.
 | A-4 | After parking: the 14 tracked files equal `8add10d` (blob IDs) and the 8 originals are absent from `src/` |
 | A-5 | `git apply --check` against HEAD `1f76839` fails at `src/main/resources/application.properties:76`; reapplying needs a three-way merge |
 | A-6 | Read-only scan of the archive: no private keys or tokens; the only key-like literal is the test JWT key already committed in 13 test files at `1f76839` |
+| A-7 | Archive commit `66a923b` (parent `7b8ada1`): exactly the 11 `parked-impl/` paths, all added; each staged blob equal to the audited file (0 mismatches); checksums 10/10 OK before staging. `git diff --cached --check` flagged trailing whitespace and a blank last line in `monitoring-tracked.patch`: these are the patch's single-space context lines, kept unchanged |
+| A-8 | After the push (push output `7b8ada1..66a923b`, fast-forward; REPORTED from the session): local HEAD, `origin/main` and `git ls-remote origin refs/heads/main` all `66a923b` (VERIFIED); `SHA256SUMS.txt` 10/10 OK in the working tree |
+| A-9 | Not verified: checksums on a fresh checkout (see the line-ending note below). No test, build or runtime check of the archived implementation was made; it is not compiled (Maven builds only `src/`) |
 
 Line endings: the archive files are LF; `SHA256SUMS.txt` covers working-tree bytes, so a checkout with
 `core.autocrlf=true` may fail it; the README's Git blob IDs do not depend on line endings (roadmap F16).
+
+Note (2026-10-25): section 5's "no commit authorization" concerns committing the implementation into the active
+source. Committing the archive as PARKED material (A-7) does not change that.

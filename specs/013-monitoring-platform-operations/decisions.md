@@ -115,3 +115,17 @@ Identifiers PO-2a and PO-3a..PO-3g are approved as identifiers only (owner, 2026
   - MD-6: interaction with the unchanged `ActuatorAuthorizationTest` never verified.
 - PO-1..PO-6 (with PO-2a, PO-3a..PO-3g), MON-D5 and MON-D6 stay open; MON-H0 stays PENDING-CONFIRMATION. Sections
   1-6 remain as written.
+
+## 8. Status (2026-10-25, appended after the archive commit `66a923b`)
+- OWNER (conversation, 2026-10-25): preserve the Monitoring archive on GitHub as explicitly PARKED work, not active or
+  approved implementation. Done: the 11 `parked-impl/` paths were committed as `66a923b` and are on GitHub `main`
+  (`evidence.md` §6, A-7..A-9). This supersedes the §7 sentence "The archive is untracked and not compiled;
+  committing it is a separate owner decision": the archive is now tracked, and still not compiled.
+- Unchanged by the commit: the implementation stays PARKED; it is not approved, activated, compiled, run, tested or
+  runtime-verified, and reapplying it requires separate explicit owner approval and a reviewed three-way merge (§7).
+- The `parked-impl/README.md` heading "must be resolved before any reapplication" remains a RECOMMENDATION (not
+  approved), as in §7; the `66a923b` commit message states this. The README was not edited, so its checksums stay
+  valid.
+- Known caveat: line endings of a fresh checkout can fail `SHA256SUMS.txt` (roadmap F16); `.gitattributes` unchanged.
+- PO-1..PO-6 (with PO-2a, PO-3a..PO-3g), MON-D5, MON-D6 and the risks MD-1..MD-6 stay open; MON-H0 stays
+  PENDING-CONFIRMATION. Sections 1-7 remain as written.
