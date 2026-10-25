@@ -277,7 +277,7 @@ class WordDeepMasterDetailTest {
     private static XWPFTable nested(XWPFTableCell cell, String... rowTexts) {
         XmlCursor cursor = cell.getParagraphs().get(0).getCTP().newCursor();
         XWPFTable nested = cell.insertNewTbl(cursor);
-        cursor.dispose();
+        cursor.close();
         for (String text : rowTexts) {
             nested.getCTTbl().addNewTr().addNewTc().addNewP().addNewR().addNewT().setStringValue(text);
         }

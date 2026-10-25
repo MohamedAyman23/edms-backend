@@ -105,6 +105,7 @@ class ShipmentBulkItemExecutorTest {
     private final UUID rowId = UUID.randomUUID();
 
     @BeforeEach
+    @SuppressWarnings("unchecked")
     void aFailedUnsyncedBulkDocumentWithOneSelection() {
         document = failedBulkDocument();
         requeued = failedBulkDocument();

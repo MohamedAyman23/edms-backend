@@ -1,6 +1,7 @@
 package com.almanara.edms.common.web;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +32,10 @@ class GlobalExceptionHandlerUploadTest {
 
     @Test
     void anOversizedUploadIsPayloadTooLarge() throws Exception {
-        mvc.perform(post("/upload")).andExpect(status().isPayloadTooLarge());
+        mvc.perform(post("/upload"))
+                .andExpect(status().isContentTooLarge())
+                .andExpect(jsonPath("$.status").value(413))
+                .andExpect(jsonPath("$.error").value("Payload Too Large"))
+                .andExpect(jsonPath("$.message").value("Uploaded file exceeds the maximum allowed size"));
     }
 }

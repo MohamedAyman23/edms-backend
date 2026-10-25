@@ -584,7 +584,8 @@ class ShipmentBulkRetryFailedServiceTest {
         GeneratedDocument sibling = document(invoice, DocumentStatus.PROCESSING, false, 30);
         candidates(failedInvoice);
         when(documents.findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(eq(shipmentId), eq(invoice.getId()),
-                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failedInvoice), List.of(failedInvoice, sibling));
+                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failedInvoice))
+                .thenReturn(List.of(failedInvoice, sibling));
         winnerRereadAfterTheRace(failedInvoice); // the named document, now PROCESSING and linked
         tx.commitFailure = new TransactionSystemException("lost");
 
@@ -619,7 +620,8 @@ class ShipmentBulkRetryFailedServiceTest {
         GeneratedDocument sibling = document(invoice, DocumentStatus.PROCESSING, false, 30);
         candidates(failedInvoice);
         when(documents.findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(eq(shipmentId), eq(invoice.getId()),
-                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failedInvoice), List.of(failedInvoice, sibling));
+                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failedInvoice))
+                .thenReturn(List.of(failedInvoice, sibling));
         when(documents.findById(failedInvoice.getId())).thenReturn(Optional.of(failedInvoice));
         tx.commitFailure = new TransactionSystemException("lost");
 

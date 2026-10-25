@@ -160,6 +160,7 @@ class DocumentEngineSignatureTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void runtimeSignatureIdIsIgnoredForTheValidatorWhenAbsentBlankOrMalformed() throws Exception {
         pinTemplate();
         for (Map<String, String> rv : new Map[] { null, Map.of(), Map.of("_signatureId", " "),

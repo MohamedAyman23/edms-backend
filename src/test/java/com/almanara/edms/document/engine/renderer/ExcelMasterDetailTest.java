@@ -464,6 +464,7 @@ class ExcelMasterDetailTest {
         blocks(new ExcelTemplateBlock(S, 0, 1, "orders"));
         List<Map<String, Object>> orders = new ArrayList<>();
         for (int o = 0; o < 500; o++) {
+            @SuppressWarnings("unchecked")
             Map<String, Object>[] items = new Map[10];
             Arrays.setAll(items, i -> item("P" + i, 1));
             orders.add(order("O" + o, o, items));

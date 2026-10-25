@@ -68,6 +68,7 @@ class DocumentRowLimitTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void duplicatesCountTowardTheLimitAndSelectionsAtTheLimitStillWork() {
         List<UUID> oneIdRepeated = new ArrayList<>(Collections.nCopies(4, a));
         EntityManager deep = mock(EntityManager.class, RETURNS_DEEP_STUBS);

@@ -96,6 +96,7 @@ class LockNotAvailableClassifierTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation") // covers the deprecated Spring lock exception types on purpose
     void aLockLookingClassWithAnotherSqlStateIsNotClassified() {
         assertThat(LockNotAvailableClassifier.isLockNotAvailable(
                 new CannotAcquireLockException("x", state("40P01")))).isFalse();

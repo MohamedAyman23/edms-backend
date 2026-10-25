@@ -26,6 +26,7 @@ class TokenResolverTest {
         return row;
     }
 
+    @SafeVarargs
     private static Map<String, Object> parent(String number, Map<String, Object>... children) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("orderNumber", number);
@@ -194,6 +195,7 @@ class TokenResolverTest {
             new com.almanara.edms.document.engine.relation.RelationDefinition("orders", "items", "order_items", "order",
                     List.of())));
 
+    @SafeVarargs
     private static Map<String, Object> customer(String name, Map<String, Object>... orders) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("name", name);

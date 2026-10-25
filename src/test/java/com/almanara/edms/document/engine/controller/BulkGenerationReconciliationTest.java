@@ -231,7 +231,8 @@ class BulkGenerationReconciliationTest {
     void setUp() {
         SecurityContextHolder.clearContext();
         STORE.clear();
-        Mockito.reset(DOCUMENTS, SHIPMENTS);
+        Mockito.reset(DOCUMENTS);
+        Mockito.reset(SHIPMENTS);
         // The intended reads. The document read is the existing "active documents of the shipment" query (which the
         // real repository restricts to active rows in SQL); the type filter, the CANCELLED exclusion and the
         // precedence are the implementation's job here. If T034 adds a dedicated repository query (for example one

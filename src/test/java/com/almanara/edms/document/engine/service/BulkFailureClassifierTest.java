@@ -43,6 +43,7 @@ class BulkFailureClassifierTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation") // covers the deprecated Spring lock exception types on purpose
     void springLockingFailuresAreTransientAndRetryable() {
         assertThat(BulkFailureClassifier.classify(new CannotAcquireLockException("lock")))
                 .isEqualTo(new Failure(BulkItemOutcome.FAILED_TO_QUEUE, "TRANSIENT_DATABASE_CONFLICT", true));

@@ -144,7 +144,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiError> handleUploadTooLarge(MaxUploadSizeExceededException ex, HttpServletRequest req) {
         log.warn("Upload rejected, size limit exceeded: {}", ex.getMessage());
-        return build(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the maximum allowed size", req);
+        // CONTENT_TOO_LARGE is the RFC 9110 name of 413; the reason stays "Payload Too Large" so the body is unchanged
+        return error(HttpStatus.CONTENT_TOO_LARGE).body(ApiError.of(HttpStatus.CONTENT_TOO_LARGE.value(),
+                "Payload Too Large", "Uploaded file exceeds the maximum allowed size", req.getRequestURI()));
     }
 
     /** A message written for the client (BR-008). It is returned as is, so it must carry no internal detail. */

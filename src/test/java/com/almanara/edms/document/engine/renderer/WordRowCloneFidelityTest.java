@@ -112,7 +112,7 @@ class WordRowCloneFidelityTest {
     private static XWPFTable addNestedTable(XWPFTableCell cell, String text) {
         XmlCursor cursor = cell.getParagraphs().get(0).getCTP().newCursor();
         XWPFTable nested = cell.insertNewTbl(cursor);
-        cursor.dispose();
+        cursor.close();
         nested.getCTTbl().addNewTr().addNewTc().addNewP().addNewR().addNewT().setStringValue(text);
         return nested;
     }

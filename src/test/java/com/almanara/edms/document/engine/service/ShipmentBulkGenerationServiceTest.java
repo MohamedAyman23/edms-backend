@@ -309,6 +309,7 @@ class ShipmentBulkGenerationServiceTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation") // covers the deprecated Spring lock exception types on purpose
     void transientDatabaseConflictsAreFailedToQueueAndRetryable() {
         for (RuntimeException transientFailure : List.<RuntimeException>of(
                 new DeadlockLoserDataAccessException("deadlock detected in table x", null),
@@ -345,6 +346,7 @@ class ShipmentBulkGenerationServiceTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation") // covers the deprecated Spring lock exception types on purpose
     void oneItemsFailureDoesNotStopTheOthersAndResultsKeepRequestOrder() {
         when(executor.decideCreate(any())).thenAnswer(call -> {
             CreateCommand c = call.getArgument(0);
@@ -819,7 +821,7 @@ class ShipmentBulkGenerationServiceTest {
         Shipment inactive = new Shipment();
         inactive.setId(shipmentId);
         inactive.setActive(false);
-        when(shipments.findPlainById(shipmentId)).thenReturn(Optional.of(shipment), Optional.of(inactive));
+        when(shipments.findPlainById(shipmentId)).thenReturn(Optional.of(shipment)).thenReturn(Optional.of(inactive));
         when(dataResolver.resolveShipmentTables(shipmentId)).thenThrow(new DocumentGenerationException("x"));
 
         assertThatThrownBy(() -> service.generate(shipmentId, request(item(invoice.getId()))))
@@ -830,7 +832,7 @@ class ShipmentBulkGenerationServiceTest {
 
     @Test
     void aShipmentDeletedBeforeTheTablesAreResolvedIsNotFound() {
-        when(shipments.findPlainById(shipmentId)).thenReturn(Optional.of(shipment), Optional.empty());
+        when(shipments.findPlainById(shipmentId)).thenReturn(Optional.of(shipment)).thenReturn(Optional.empty());
         when(dataResolver.resolveShipmentTables(shipmentId)).thenThrow(new DocumentGenerationException("x"));
 
         assertThatThrownBy(() -> service.generate(shipmentId, request(item(invoice.getId()))))
@@ -857,7 +859,7 @@ class ShipmentBulkGenerationServiceTest {
         GeneratedDocument live = document(invoice.getId(), DocumentStatus.PROCESSING, "INV-LIVE", true);
         // the duplicate read before the item finds nothing; the re-read after the failed mapping finds the document
         when(documents.findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(shipmentId, invoice.getId(),
-                DocumentStatus.CANCELLED)).thenReturn(List.of(), List.of(live));
+                DocumentStatus.CANCELLED)).thenReturn(List.of()).thenReturn(List.of(live));
 
         ShipmentBulkItemResult result = service.generate(shipmentId, request(item(invoice.getId()))).items().get(0);
 

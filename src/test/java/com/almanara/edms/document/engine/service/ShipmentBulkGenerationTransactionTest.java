@@ -270,7 +270,7 @@ class ShipmentBulkGenerationTransactionTest {
     void anUncertainCommitWithABlockingDocumentReportsItsActualStateAndNeverQueued() {
         GeneratedDocument visible = document(invoice, DocumentStatus.PROCESSING, "INV-1");
         when(documents.findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(eq(shipmentId), any(),
-                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(), List.of(visible));
+                eq(DocumentStatus.CANCELLED))).thenReturn(List.of()).thenReturn(List.of(visible));
         tx.commitFailure = new TransactionSystemException("the commit acknowledgement was lost");
 
         ShipmentBulkItemResult result = generate(invoice).items().get(0);
@@ -285,7 +285,7 @@ class ShipmentBulkGenerationTransactionTest {
     void anUncertainCommitWithACompletedDocumentReportsAlreadyExists() {
         GeneratedDocument visible = document(invoice, DocumentStatus.COMPLETED, "INV-1");
         when(documents.findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(eq(shipmentId), any(),
-                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(), List.of(visible));
+                eq(DocumentStatus.CANCELLED))).thenReturn(List.of()).thenReturn(List.of(visible));
         tx.commitFailure = new TransactionSystemException("lost");
 
         assertThat(generate(invoice).items().get(0).outcome()).isEqualTo(BulkItemOutcome.ALREADY_EXISTS);
@@ -336,7 +336,7 @@ class ShipmentBulkGenerationTransactionTest {
         GeneratedDocument nowProcessing = document(invoice, DocumentStatus.PROCESSING, "INV-F");
         nowProcessing.setId(failed.getId());
         when(documents.findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(eq(shipmentId), any(),
-                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failed), List.of(nowProcessing));
+                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failed)).thenReturn(List.of(nowProcessing));
         when(executor.decideRetry(any()))
                 .thenReturn(BulkTestSupport.retry(RetryResult.Status.REQUEUED, nowProcessing, true, null));
         tx.commitFailure = new TransactionSystemException("lost");
@@ -351,7 +351,7 @@ class ShipmentBulkGenerationTransactionTest {
     void anUncertainRetryCommitWhoseDocumentIsStillFailedStaysUncertain() {
         GeneratedDocument failed = document(invoice, DocumentStatus.FAILED, "INV-F");
         when(documents.findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(eq(shipmentId), any(),
-                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failed), List.of(failed));
+                eq(DocumentStatus.CANCELLED))).thenReturn(List.of(failed)).thenReturn(List.of(failed));
         when(executor.decideRetry(any()))
                 .thenReturn(BulkTestSupport.retry(RetryResult.Status.REQUEUED, failed, true, null));
         tx.commitFailure = new TransactionSystemException("lost");

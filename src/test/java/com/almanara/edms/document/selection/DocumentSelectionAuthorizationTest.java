@@ -227,6 +227,7 @@ class DocumentSelectionAuthorizationTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void aCallerWhoCanReadNoTableListsNothing() {
         loginWith("DOCUMENT_READ");
         jakarta.persistence.criteria.CriteriaBuilder cb = mock(jakarta.persistence.criteria.CriteriaBuilder.class);
@@ -237,6 +238,7 @@ class DocumentSelectionAuthorizationTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void bothListingsApplyTheRestriction() {
         loginWith("DOCUMENT_READ", "CUSTOMER_READ");
         DocumentSelectionService spied = org.mockito.Mockito.spy(service);

@@ -63,7 +63,7 @@ public final class WordDocxFixtures {
         XWPFTableCell cell = outer.getRow(0).getCell(0);
         XmlCursor cursor = cell.getParagraphs().get(0).getCTP().newCursor();
         XWPFTable nested = cell.insertNewTbl(cursor);
-        cursor.dispose();
+        cursor.close();
         // insertNewTbl gives an empty table: add its single row and cell through the XML
         nested.getCTTbl().addNewTr().addNewTc().addNewP().addNewR().addNewT().setStringValue(text);
         return nested;

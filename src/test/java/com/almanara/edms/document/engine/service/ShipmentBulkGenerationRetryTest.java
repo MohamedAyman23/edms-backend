@@ -616,6 +616,7 @@ class ShipmentBulkGenerationRetryTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation") // covers the deprecated Spring lock exception types on purpose
     void aDeadlockDuringARetryIsFailedToQueueAndRetryableWithNoExceptionText() {
         when(executor.decideRetry(any())).thenThrow(new DeadlockLoserDataAccessException("deadlock on x", null));
 
