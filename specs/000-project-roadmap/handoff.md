@@ -7,6 +7,12 @@ permission. Authoritative records: Spec 011 `decisions.md` §31 and `evidence.md
 at `eefc550` and none of the changes below is committed or pushed. Staging, each commit, any fetch and the push each
 require separate explicit owner approval. Check `git log` and the remote for what was actually committed.
 
+**Update 2026-10-25 (after the 2026-10-25 commits):** the baseline was committed as `a7e9315`, `c130e27`, `a8bb4aa`, `8add10d`,
+followed by `3fe2f6b` (security: loopback ports, required dev credentials, API docs off by default), `8449d19` (C-0)
+and `1f76839` (D1). `main` and GitHub `main` are at `1f76839` (VERIFIED 2026-10-25: local refs and `git ls-remote`).
+Sections 1-7 describe the baseline as proposed, except section 5 (updated); sections 8-10 are updated. Current
+register: roadmap section 14.
+
 ## 1. Proposed baseline
 - Starting point: `main` at `eefc550` (local HEAD and the local `origin/main` ref on 2026-10-25; GitHub not re-checked).
 - Proposed additions (Spec 011 §31 BC-D7): removal of the Flyway target pin with updated `FlywayTargetGuardTest` and
@@ -62,7 +68,7 @@ require separate explicit owner approval. Check `git log` and the remote for wha
 | Feature | Plan | State |
 |---|---|---|
 | Bulk-generation request Ledger (C-7) | `specs/012-bulk-generation-ledger/` | out of scope for this version; assessment only; earlier implementation and V33 parked unchanged under `parked-c7/` (`SHA256SUMS.txt`), not to be deleted or relocated; not compiled, not at `classpath:db/migration`; O-02 open; future migrations to be recreated or revised under a separately approved scope |
-| Monitoring / Platform Operations | `specs/013-monitoring-platform-operations/` | deferred; planning documents only. Its `evidence.md` holds REPORTED runs of an uncommitted implementation and does not show that Monitoring is implemented, approved or verified; that implementation is not in the repository |
+| Monitoring / Platform Operations | `specs/013-monitoring-platform-operations/` | deferred; planning documents only. Its `evidence.md` holds REPORTED runs of an uncommitted implementation and does not show that Monitoring is implemented, approved or verified. That implementation is parked, untracked and not compiled, under `specs/013-monitoring-platform-operations/parked-impl/` on the owner's machine (roadmap 14.3); its patch does not apply to `1f76839` and needs a reviewed three-way merge; PO-1..PO-6 and MON-D5/MON-D6 stay open; MD-1..MD-6 are recorded (Spec 013 `decisions.md` §7), none resolved by the owner |
 | Notification Center | `specs/014-notification-center/` | deferred; architecture proposal only |
 
 ## 6. Verification status
@@ -85,10 +91,26 @@ require separate explicit owner approval. Check `git log` and the remote for wha
   Release and deployment each require separate explicit owner approval.
 
 ## 8. Not in the repository (owner's machine only)
-Excluded from the proposed baseline and uncommitted: the Monitoring implementation (Spec 013), C-0 (a strengthened
-`OutboxFastPathAsyncTest`), D1 (compiler-warning cleanup in `GlobalExceptionHandler` and 20 tests), and local session
-and tooling files. Ask the owner if you need them.
+Updated 2026-10-25: C-0 (`8449d19`) and D1 (`1f76839`) are now committed and on GitHub `main` (VERIFIED 2026-10-25, `git ls-remote`).
+Still only on the owner's machine,
+untracked: 43 paths = 32 never-commit paths (roadmap 7.1: `.claude` agent and settings files, `EDMS-BUG-AUDIT.md`,
+historical Spec 004/006/009/010 files, the Spec 011 pre-rebuild archive) + 11 Monitoring archive paths (roadmap 7.4).
+A local backup exists outside the repository (roadmap 8.4; not off-machine). `EDMS-BUG-AUDIT.md` and
+`.claude/settings.json` are never-commit paths (roadmap 7.1); RECOMMENDATION, not an owner decision: do not share or
+quote them without an owner decision (roadmap 7.3). Ask the owner if you need them.
 
 ## 9. Open decisions
 Spec 011 §31 BC-D2 (O-02) and BC-D9; roadmap §2, §8.3 and §13 (Phase 4 stays BLOCKED); Spec 012 gate 1.2; Spec 013
-PO-1..PO-6; Spec 014 ND-*.
+PO-1..PO-6; Spec 014 ND-*. Added 2026-10-25: committing the Monitoring archive; C-0 closure records (roadmap F15);
+D2 line endings for the parked archives' checksums (roadmap F16); production credentials and Compose invocation
+(BR-010).
+
+## 10. Development environment security (2026-10-25, `3fe2f6b`)
+- The dev compose files now require `DB_PASSWORD`, `REDIS_PASSWORD`, `RABBITMQ_USER` and `RABBITMQ_PASSWORD` (no
+  defaults), a git-ignored `secrets/redis-auth.conf` for Redis, and publish datastore and debug ports on `127.0.0.1`
+  only. API documentation needs `API_DOCS_ENABLED=true` (local runs only). Setup:
+  `docs/deployment/environment-variables.md`.
+- Static configuration tests and offline unit tests only (roadmap 14.2). The Redis password file, its permissions,
+  Redis authentication and the healthchecks have not been run anywhere. INFERENCE (the images' documented
+  first-start behaviour; not checked against the live volumes): existing volumes keep their old database password
+  and RabbitMQ users, so align them before switching. Production is unchanged (BR-010).

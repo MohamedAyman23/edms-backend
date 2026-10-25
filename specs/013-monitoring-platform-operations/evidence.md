@@ -55,3 +55,19 @@ end-to-end security, runtime metrics collection.
 ## 5. Missing evidence and release blockers
 PO-3 undecided and not implemented (MON-D5, MON-D6); no fresh run under a hash manifest (roadmap F11 open); no
 deployment-level verification (PO-3f); no owner acceptance; no commit authorization.
+
+## 6. Archive integrity observations (2026-10-25; not test evidence)
+Observed by command in the 2026-10-25 session. None is a test run of the Monitoring implementation; MON-D7 and
+section 3 still apply.
+
+| ID | Observation |
+|---|---|
+| A-1 | Archive created from the working tree at base `8add10d`: `git diff --binary --full-index 8add10d -- <14 files>` written to `parked-impl/monitoring-tracked.patch`; the 8 untracked files copied byte-for-byte (`cmp`) |
+| A-2 | Before parking: `git apply --check` of the patch against the raw `8add10d` blobs (`core.autocrlf=false`) PASS; applying it reproduced all 14 working-tree files (identical Git blob IDs); `git apply --check -R` against the working tree PASS |
+| A-3 | `sha256sum -c SHA256SUMS.txt` in `parked-impl/`: 10/10 OK, at creation and again on 2026-10-25 with HEAD and GitHub `main` at `1f76839` |
+| A-4 | After parking: the 14 tracked files equal `8add10d` (blob IDs) and the 8 originals are absent from `src/` |
+| A-5 | `git apply --check` against HEAD `1f76839` fails at `src/main/resources/application.properties:76`; reapplying needs a three-way merge |
+| A-6 | Read-only scan of the archive: no private keys or tokens; the only key-like literal is the test JWT key already committed in 13 test files at `1f76839` |
+
+Line endings: the archive files are LF; `SHA256SUMS.txt` covers working-tree bytes, so a checkout with
+`core.autocrlf=true` may fail it; the README's Git blob IDs do not depend on line endings (roadmap F16).

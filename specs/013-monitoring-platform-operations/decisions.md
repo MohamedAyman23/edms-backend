@@ -89,3 +89,29 @@ Identifiers PO-2a and PO-3a..PO-3g are approved as identifiers only (owner, 2026
 - The working-tree implementation listed in `spec.md` section 3 stays uncommitted on the owner's machine and is
   excluded from the proposed baseline; whether and how it is preserved requires a separate owner decision.
 - PO-1..PO-6 and MON-D5/MON-D6 stay open. Sections 1-5 above remain as written.
+
+## 7. Status (2026-10-25, appended; HEAD and GitHub `main` at `1f76839`)
+- OWNER (conversation, 2026-10-25): the entire Monitoring implementation is out of scope for the current Core
+  release and is parked, following the principle used for the parked V33 migration; the owner approved the
+  parking workflow. It was parked under `parked-impl/` in this folder: the 14 tracked files were returned to their
+  `8add10d` content and the 8 untracked files were removed from `src/` (byte-identical copies kept in the archive)
+  after the archive was verified (`evidence.md` §6). The archive is untracked and not compiled; committing it is a
+  separate owner decision.
+- OWNER (conversation, 2026-10-25): preserving the archive does not authorize reapplying the patch or activating
+  Monitoring. VERIFIED: the patch does not apply to `1f76839`; reapplying would need a reviewed three-way merge
+  (`evidence.md` §6).
+- Risks of the parked implementation (REPORTED: the assistant's read-only review in the 2026-10-25 conversation;
+  not tested). RECOMMENDATION (not approved): resolve them before any reapplication.
+  - MD-1 (High if released): `/actuator/prometheus` and `/actuator/info` anonymous on management port 8081; the
+    parked patch sets `MANAGEMENT_SERVER_ADDRESS: 0.0.0.0` in the base compose file (container network; 8081 not
+    published). Does not meet MON-D5.
+  - MD-2 (Medium): 8080 no longer serves actuator, dropping the `SYSTEM_METRICS_READ` access model (E2E-D11, PO-3).
+  - MD-3 (Low): `build-info` plus anonymous `/actuator/info` discloses build metadata (MON-D6, PO-3e).
+  - MD-4: the management chain is selected by local port and falls back to the main chain without a separate port;
+    classified as accepted design in that review (not an owner decision), so it is not listed in
+    `parked-impl/README.md`.
+  - MD-5: `docker-compose.prod.yml` leaves 8081 on container loopback; the healthcheck works but no scraper can
+    reach it (PO-2).
+  - MD-6: interaction with the unchanged `ActuatorAuthorizationTest` never verified.
+- PO-1..PO-6 (with PO-2a, PO-3a..PO-3g), MON-D5 and MON-D6 stay open; MON-H0 stays PENDING-CONFIRMATION. Sections
+  1-6 remain as written.
