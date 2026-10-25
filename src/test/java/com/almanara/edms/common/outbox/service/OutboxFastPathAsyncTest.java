@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -37,6 +38,10 @@ import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.email.delivery.EmailDeliveryMessage;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -152,19 +157,42 @@ class OutboxFastPathAsyncTest {
     @Test
     void shuttingDownInterruptsAWaitingPublishWithoutMarkingItSentAndLaterCommitsDoNotThrow() throws Exception {
         CountDownLatch published = new CountDownLatch(1);
+        AtomicReference<Thread> worker = new AtomicReference<>();
         doAnswer(inv -> {
+            worker.set(Thread.currentThread());
             published.countDown();
             return null; // never confirmed
         }).when(rabbit).convertAndSend(anyString(), anyString(), any(Object.class), any(MessagePostProcessor.class),
                 any(CorrelationData.class));
+        Logger log = (Logger) LoggerFactory.getLogger(OutboxMessagePublisher.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        log.addAppender(appender);
         OutboxMessagePublisher fast = publisher(60_000, 1, 10);
-        UUID id = enqueueAndCommit(fast);
-        assertThat(published.await(5, TimeUnit.SECONDS)).isTrue();
+        UUID id;
+        long elapsedMs;
+        Thread waiting;
+        try {
+            id = enqueueAndCommit(fast);
+            assertThat(published.await(5, TimeUnit.SECONDS)).isTrue();
+            waiting = worker.get();
+            assertThat(waiting).as("thread that reached the broker call").isNotNull();
 
-        long started = System.nanoTime();
-        fast.shutdownFastPath();
-        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+            long started = System.nanoTime();
+            fast.shutdownFastPath(); // tearDown repeats it, so a failed assertion above cannot leave the wait running
+            elapsedMs = (System.nanoTime() - started) / 1_000_000;
 
+            // only an interrupt ends a 60 s wait on a confirmation that never comes, so the worker must be gone
+            waiting.join(5_000);
+        } finally {
+            log.detachAppender(appender);
+        }
+
+        assertThat(waiting.getName()).startsWith("outbox-fast-path-");
+        assertThat(waiting.isAlive()).as("the interrupt ended the confirmation wait").isFalse();
+        assertThat(appender.list).filteredOn(e -> e.getLevel() == Level.WARN).map(ILoggingEvent::getFormattedMessage)
+                .anySatisfy(message -> assertThat(message).contains(id.toString())
+                        .contains("Interrupted while waiting for the broker confirmation"));
         assertThat(elapsedMs).as("two seconds of grace, then interrupted").isLessThan(5_000);
         verify(repository, never()).markAsSent(eq(id), any(Instant.class));
         assertThat(rows.get(id).getStatus()).isEqualTo(OutboxMessage.Status.PENDING);
