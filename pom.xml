@@ -254,6 +254,17 @@
                         <include>**/*Test.java</include>
                         <include>**/*IT.java</include>
                     </includes>
+                    <!-- IDE terminals may export the dev .env; keep the dev database settings out of the test JVM. -->
+                    <excludedEnvironmentVariables>
+                        <excludedEnvironmentVariable>DB_HOST</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>DB_PORT</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>DB_NAME</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>DB_USER</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>DB_PASSWORD</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>SPRING_DATASOURCE_URL</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>SPRING_DATASOURCE_USERNAME</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>SPRING_DATASOURCE_PASSWORD</excludedEnvironmentVariable>
+                    </excludedEnvironmentVariables>
                 </configuration>
             </plugin>
             <plugin>
