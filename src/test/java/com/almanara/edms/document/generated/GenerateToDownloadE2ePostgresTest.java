@@ -121,7 +121,7 @@ class GenerateToDownloadE2ePostgresTest {
     private final ObjectMapper json = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
-    /** Set up once for the class (the Spring context and the containers are shared by both tests). */
+    /** Set up once for the class (the Spring context and the containers are shared by every test in the class). */
     private static Fixture fixture;
     /** A failed setup is reported as such by every test, never retried against a half-built database. */
     private static Exception fixtureFailure;
@@ -221,6 +221,43 @@ class GenerateToDownloadE2ePostgresTest {
         awaitCompleted(allowed, fixture.adminToken());
     }
 
+    @Test
+    void aGenerationTheConsumerRefusesIsMarkedFailedWithoutDeadLetteringAndCannotBeDownloaded() throws Exception {
+        // a selected row that does not exist: accepted, then refused by the consumer when it resolves the data
+        Map<String, Object> request = Map.of("documentTypeId", fixture.securityTypeId().toString(), "format", "EXCEL",
+                "wantsPdf", false, "selections", List.of(Map.of("tableName", "customers",
+                        "rowIds", List.of(UUID.randomUUID().toString()), "fieldNames", List.of("companyName"))));
+        UUID id = UUID.fromString(send("POST", "/documents/generate", fixture.adminToken(), request)
+                .expect(202).body().get("document").get("id").asString());
+
+        awaitFailed(id, fixture.adminToken());
+        Map<String, Object> row = jdbc.queryForMap(
+                "select generation_error, file_size from edms.generated_documents where id = ?", id);
+        assertThat((String) row.get("generation_error")).as("the consumer's permanent-failure branch")
+                .contains("Selected rows are missing");
+        assertThat(row.get("file_size")).isNull();
+        assertThat(getBytes("/documents/" + id + "/download", fixture.adminToken()).statusCode()).isEqualTo(409);
+
+        // The message went through the broker (outbox SENT). A retried-then-exhausted failure is dead-lettered before
+        // the document is marked FAILED, and the DLQ listener then marks the outbox row FAILED within milliseconds;
+        // the row staying SENT over a bounded window shows the permanent path acknowledged the message instead.
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!"SENT".equals(outboxStatus(id)) && System.nanoTime() - deadline < 0) {
+            Thread.sleep(100);
+        }
+        assertThat(outboxStatus(id)).as("published through the broker").isEqualTo("SENT");
+        long window = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        while (System.nanoTime() - window < 0) {
+            assertThat(outboxStatus(id)).as("not dead-lettered").isEqualTo("SENT");
+            Thread.sleep(250);
+        }
+    }
+
+    private String outboxStatus(UUID documentId) {
+        return jdbc.queryForObject("select status from edms.outbox_messages where aggregate_id = ?", String.class,
+                documentId);
+    }
+
     // ---------------------------------------------------------------- fixture, through the API only
 
     private Fixture createFixture() throws Exception {
@@ -242,7 +279,8 @@ class GenerateToDownloadE2ePostgresTest {
 
         UUID typeId = publishedType(admin, CODE);
         UUID securityTypeId = publishedType(admin, "E2ESEC");
-        // generation needs data: a document without a shipment or selections fails (DocumentDataResolver)
+        // a generate request must select data (a request without selections is refused with 400); the selected customer
+        // row is what the template renders
         UUID customerId = UUID.fromString(send("POST", "/customers", admin, Map.of("companyName", CUSTOMER))
                 .expect(201).body().get("id").asString());
 
@@ -341,6 +379,24 @@ class GenerateToDownloadE2ePostgresTest {
         }
         throw new AssertionError("generation not COMPLETED within " + GENERATION_TIMEOUT + ": "
                 + generationError(id) + "; last document " + last);
+    }
+
+    /** Polls the document until FAILED; COMPLETED or the timeout fails the test. */
+    private void awaitFailed(UUID id, String token) throws Exception {
+        long deadline = System.nanoTime() + GENERATION_TIMEOUT.toNanos();
+        JsonNode last = null;
+        while (System.nanoTime() - deadline < 0) {
+            last = send("GET", "/documents/" + id, token, null).expect(200).body();
+            String status = last.get("status").asString();
+            if ("FAILED".equals(status)) {
+                return;
+            }
+            if ("COMPLETED".equals(status)) {
+                throw new AssertionError("generation unexpectedly COMPLETED: " + last);
+            }
+            Thread.sleep(250);
+        }
+        throw new AssertionError("generation not FAILED within " + GENERATION_TIMEOUT + "; last document " + last);
     }
 
     private String generationError(UUID id) {
