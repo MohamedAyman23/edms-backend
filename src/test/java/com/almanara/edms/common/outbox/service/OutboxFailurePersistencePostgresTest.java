@@ -43,6 +43,7 @@ import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.email.delivery.EmailDeliveryMessage;
+import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -56,7 +57,7 @@ import tools.jackson.databind.json.JsonMapper;
 class OutboxFailurePersistencePostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final String LONG_REASON = "channel error; " + "x".repeat(1000);

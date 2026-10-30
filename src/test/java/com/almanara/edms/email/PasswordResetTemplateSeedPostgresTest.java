@@ -14,6 +14,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Runs the V15 password_reset seed against a real PostgreSQL.
  * Skipped (not passed) when Docker is unavailable.
@@ -22,10 +24,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class PasswordResetTemplateSeedPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> FRESH = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> FRESH = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Container
-    private static final PostgreSQLContainer<?> CUSTOMISED = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> CUSTOMISED = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Test
     void freshInstallGetsDefaultTemplate() throws SQLException {

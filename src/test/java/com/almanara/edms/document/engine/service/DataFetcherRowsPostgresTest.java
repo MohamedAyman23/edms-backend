@@ -34,6 +34,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.currency.CurrencyRepository;
 import com.almanara.edms.currency.entity.Currency;
+import com.almanara.edms.support.LoopbackContainers;
 
 import jakarta.persistence.EntityManagerFactory;
 
@@ -45,7 +46,7 @@ import jakarta.persistence.EntityManagerFactory;
 class DataFetcherRowsPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

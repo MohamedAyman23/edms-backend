@@ -17,6 +17,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * F5: a fresh database migrated by Flyway has SYSTEM_METRICS_READ, granted to ADMINISTRATOR only.
  * Skipped (not passed) when Docker is unavailable.
@@ -25,7 +27,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class SystemMetricsPermissionMigrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @BeforeAll
     static void migrate() {

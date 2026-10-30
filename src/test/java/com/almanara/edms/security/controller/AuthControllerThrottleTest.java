@@ -42,6 +42,7 @@ import com.almanara.edms.security.service.LoginThrottleService.Limit;
 import com.almanara.edms.security.service.LoginThrottleService.Limits;
 import com.almanara.edms.security.service.PasswordResetService;
 import com.almanara.edms.security.util.TokenHasher;
+import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -55,7 +56,7 @@ import tools.jackson.databind.node.ObjectNode;
 class AuthControllerThrottleTest {
 
     @Container
-    private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+    private static final GenericContainer<?> REDIS = LoopbackContainers.bind(new GenericContainer<>("redis:7-alpine")).withExposedPorts(6379);
 
     private static final String IP = "203.0.113.7";
 

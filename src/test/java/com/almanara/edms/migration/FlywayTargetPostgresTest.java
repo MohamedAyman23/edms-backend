@@ -30,9 +30,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * Spec 011 AUD-01 / D-A (FX-01): with the real application properties (default, dev and prod profiles), which set no
@@ -52,11 +50,7 @@ class FlywayTargetPostgresTest {
     static final AtomicInteger STRATEGY_RUNS = new AtomicInteger();
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    static {
-        loopbackOnly(POSTGRES);
-    }
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     /** Asserts, before Flyway runs, that the connected database is the disposable one the test created. */
     @Configuration
@@ -80,12 +74,6 @@ class FlywayTargetPostgresTest {
     }
 
     // ---------- helpers ----------
-
-    static void loopbackOnly(PostgreSQLContainer<?> container) {
-        // the database is reachable from this machine only
-        container.withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
-                .withPortBindings(new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(5432))));
-    }
 
     /** The test must not be able to reach a developer or deployed database through its settings. */
     static void assertNoDatabaseEnvironment() {

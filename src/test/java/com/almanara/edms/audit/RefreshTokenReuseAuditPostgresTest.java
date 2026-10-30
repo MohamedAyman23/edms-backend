@@ -39,6 +39,7 @@ import com.almanara.edms.security.dto.ClientInfo;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.UserRepository;
 import com.almanara.edms.security.service.RefreshTokenService;
+import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -51,7 +52,7 @@ import tools.jackson.databind.json.JsonMapper;
 class RefreshTokenReuseAuditPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final ClientInfo CLIENT = new ClientInfo("test-agent", "127.0.0.1");
 

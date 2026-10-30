@@ -14,6 +14,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Runs V17 (shipment B/L number and booking reference) against a real PostgreSQL.
  * Skipped (not passed) when Docker is unavailable.
@@ -22,7 +24,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class ShipmentCarrierReferenceMigrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> DB = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> DB = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Test
     void addsBothColumnsAsNullableVarchar100() throws SQLException {

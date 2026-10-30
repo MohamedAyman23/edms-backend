@@ -38,9 +38,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.almanara.edms.security.service.RoleService;
+import com.almanara.edms.support.LoopbackContainers;
 import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports;
 
 /**
  * DOC-GAP-01 and DOC-GAP-11: the authorities the code checks and the HR onboarding deny-list are compared with the
@@ -73,9 +72,7 @@ class PermissionCatalogueConsistencyPostgresTest {
     private static final Pattern NAME = Pattern.compile("['\"]([A-Z][A-Z0-9_]*)['\"]");
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
-                    .withPortBindings(new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(5432))));
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final Set<String> SEEDED = new TreeSet<>();
     private static final Map<String, Set<String>> HR_ASSIGNABLE_GRANTS = new TreeMap<>();

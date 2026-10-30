@@ -36,6 +36,7 @@ import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.TooManyRequestsException;
 import com.almanara.edms.security.service.LoginThrottleService.Limit;
 import com.almanara.edms.security.service.LoginThrottleService.Limits;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * F3: the login / forgot-password / reset-password counters against a real Redis (atomic Lua, shared across
@@ -45,7 +46,7 @@ import com.almanara.edms.security.service.LoginThrottleService.Limits;
 class LoginThrottleServiceRedisTest {
 
     @Container
-    private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+    private static final GenericContainer<?> REDIS = LoopbackContainers.bind(new GenericContainer<>("redis:7-alpine")).withExposedPorts(6379);
 
     /** The approved F3 defaults. */
     static final Limits APPROVED = new Limits(

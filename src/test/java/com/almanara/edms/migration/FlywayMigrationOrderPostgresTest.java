@@ -20,6 +20,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Spec 010 US5 (spec 009 T019-T021): an empty database migrates to the latest version with exactly one applied
  * migration per version, and the two admin-only permissions added along the way (V19, V23) end up granted to
@@ -30,7 +32,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class FlywayMigrationOrderPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static Flyway flyway;
 

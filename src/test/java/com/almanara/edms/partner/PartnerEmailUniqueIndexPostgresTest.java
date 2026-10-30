@@ -25,6 +25,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.almanara.edms.common.exception.UniqueIndexViolations;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * BR-039 (V26 to V28): at most one ACTIVE customer, supplier or freight forwarder per e-mail, exact string match.
@@ -40,7 +41,7 @@ class PartnerEmailUniqueIndexPostgresTest {
     private static final String EMAIL = "shared@example.com";
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     /** One entry per table: how to insert a row with the given email and active flag. */
     private enum Table {

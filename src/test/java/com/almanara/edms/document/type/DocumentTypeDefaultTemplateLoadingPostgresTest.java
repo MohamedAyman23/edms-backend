@@ -26,6 +26,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.document.type.entity.DocumentType;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * Spec 011 T030 completion: {@code DocumentType.defaultTemplate} is a lazy association, and the bulk orchestrator is
@@ -38,7 +39,7 @@ import com.almanara.edms.document.type.entity.DocumentType;
 class DocumentTypeDefaultTemplateLoadingPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

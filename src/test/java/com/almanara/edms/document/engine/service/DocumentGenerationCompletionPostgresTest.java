@@ -46,6 +46,7 @@ import com.almanara.edms.finance.settings.service.FinanceMoneyRecordProbes;
 import com.almanara.edms.finance.settings.service.FinanceSettingsService;
 import com.almanara.edms.finance.summary.mapper.FinanceSummaryMapperImpl;
 import com.almanara.edms.finance.summary.service.FinanceSummaryService;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * DOC-G1 against a real PostgreSQL: an invoice cancelled or deleted while it was generating is never COMPLETED and
@@ -56,7 +57,7 @@ import com.almanara.edms.finance.summary.service.FinanceSummaryService;
 class DocumentGenerationCompletionPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final String OLD_KEY = "documents/pending/old.pdf";
 

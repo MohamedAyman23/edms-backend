@@ -50,6 +50,7 @@ import com.almanara.edms.shipment.repository.ShipmentRepository;
 import com.almanara.edms.shipment.service.ShipmentCustomValuesService;
 import com.almanara.edms.shippingline.entity.ShippingLine;
 import com.almanara.edms.shippingterm.entity.ShippingTerm;
+import com.almanara.edms.support.LoopbackContainers;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -73,7 +74,7 @@ import jakarta.persistence.OptimisticLockException;
 class ShipmentCustomValuesConcurrencyPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final UUID CUSTOMER = UUID.randomUUID();
 

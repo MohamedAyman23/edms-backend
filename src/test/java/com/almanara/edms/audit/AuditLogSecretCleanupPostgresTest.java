@@ -16,6 +16,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Runs the V16 audit-log cleanup against a real PostgreSQL.
  * Skipped (not passed) when Docker is unavailable.
@@ -24,7 +26,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class AuditLogSecretCleanupPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static UUID createRow;
     private static UUID updateRow;

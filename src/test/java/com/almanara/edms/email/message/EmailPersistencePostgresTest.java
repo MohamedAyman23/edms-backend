@@ -68,6 +68,7 @@ import com.almanara.edms.email.message.service.EmailService;
 import com.almanara.edms.email.message.service.JpaEmailDeliveryStore;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -80,7 +81,7 @@ import tools.jackson.databind.json.JsonMapper;
 class EmailPersistencePostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final String STORAGE_KEY = "generated/pdf/Invoice_INV-1.pdf";
     private static final byte[] FILE = { '%', 'P', 'D', 'F', 0x00, (byte) 0xFF, 0x0A };

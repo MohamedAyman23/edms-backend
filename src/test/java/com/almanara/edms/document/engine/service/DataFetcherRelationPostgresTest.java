@@ -46,6 +46,7 @@ import com.almanara.edms.document.engine.exception.TemplateResourceLimitExceptio
 import com.almanara.edms.document.engine.relation.RelationDefinition;
 import com.almanara.edms.document.engine.relation.RelationRegistry;
 import com.almanara.edms.order.entity.Order;
+import com.almanara.edms.support.LoopbackContainers;
 
 import jakarta.persistence.EntityManagerFactory;
 
@@ -58,7 +59,7 @@ import jakarta.persistence.EntityManagerFactory;
 class DataFetcherRelationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

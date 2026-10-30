@@ -65,6 +65,7 @@ import com.almanara.edms.shipment.service.ContainerService;
 import com.almanara.edms.shipment.service.ShipmentService;
 import com.almanara.edms.shippingline.ShippingLineRepository;
 import com.almanara.edms.shippingterm.ShippingTermRepository;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * B5 against a real PostgreSQL, through the real ShipmentService / EmployeeService list endpoints:
@@ -75,7 +76,7 @@ import com.almanara.edms.shippingterm.ShippingTermRepository;
 class RelationFilterFlowPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

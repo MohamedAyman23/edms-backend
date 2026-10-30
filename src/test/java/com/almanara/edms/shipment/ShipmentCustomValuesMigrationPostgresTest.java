@@ -40,6 +40,7 @@ import com.almanara.edms.port.entity.Port;
 import com.almanara.edms.shipment.entity.Shipment;
 import com.almanara.edms.shippingline.entity.ShippingLine;
 import com.almanara.edms.shippingterm.entity.ShippingTerm;
+import com.almanara.edms.support.LoopbackContainers;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -57,7 +58,7 @@ import jakarta.persistence.EntityManagerFactory;
 class ShipmentCustomValuesMigrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final UUID CUSTOMER = UUID.randomUUID();
     private static final UUID EXISTING_A = UUID.randomUUID();

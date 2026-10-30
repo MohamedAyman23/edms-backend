@@ -35,6 +35,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.document.engine.service.DataFetcherService;
 import com.almanara.edms.document.engine.service.DocumentDataResolver;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * BR-002 wiring: the real {@link DocumentDataAccess} bean (constructor injection of the document repository and the
@@ -46,7 +47,7 @@ import com.almanara.edms.document.engine.service.DocumentDataResolver;
 class DocumentDataAccessWiringPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

@@ -34,6 +34,7 @@ import com.almanara.edms.common.outbox.entity.OutboxMessage;
 import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
+import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -46,7 +47,7 @@ import tools.jackson.databind.json.JsonMapper;
 class OutboxPublisherRabbitConfirmTest {
 
     @Container
-    private static final GenericContainer<?> RABBIT = new GenericContainer<>("rabbitmq:3.13-alpine")
+    private static final GenericContainer<?> RABBIT = LoopbackContainers.bind(new GenericContainer<>("rabbitmq:3.13-alpine"))
             .withExposedPorts(5672)
             .waitingFor(Wait.forLogMessage(".*Server startup complete.*", 1));
 

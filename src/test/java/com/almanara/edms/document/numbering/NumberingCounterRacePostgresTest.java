@@ -51,6 +51,7 @@ import com.almanara.edms.document.type.DocumentTypeMapperImpl;
 import com.almanara.edms.document.type.DocumentTypeRepository;
 import com.almanara.edms.document.type.DocumentTypeService;
 import com.almanara.edms.document.type.entity.DocumentType;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * Spec 010 numbering history on a real PostgreSQL: counter races (T034), no reuse after soft deletion (T035) and the
@@ -64,7 +65,7 @@ import com.almanara.edms.document.type.entity.DocumentType;
 class NumberingCounterRacePostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

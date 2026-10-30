@@ -34,6 +34,7 @@ import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.finance.settings.dto.FinanceSettingsRequest;
 import com.almanara.edms.finance.settings.mapper.FinanceSettingsMapperImpl;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * B7 against a real PostgreSQL: the base currency cannot change while financial documents, payments or expenses
@@ -44,7 +45,7 @@ import com.almanara.edms.finance.settings.mapper.FinanceSettingsMapperImpl;
 class BaseCurrencyGuardPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

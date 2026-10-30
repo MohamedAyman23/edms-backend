@@ -48,6 +48,7 @@ import com.almanara.edms.country.CountryMapperImpl;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.principal.AppUserPrincipal;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -61,7 +62,7 @@ import tools.jackson.databind.json.JsonMapper;
 class AuditTransactionPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

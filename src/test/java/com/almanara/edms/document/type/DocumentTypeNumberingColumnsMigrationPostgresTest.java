@@ -18,6 +18,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Spec 010 V24: the numbering columns V22 added to document_types are dropped; numbering_configurations is the only
  * numbering store and wins over the discarded type copies. A database migrated through V23 with type values that
@@ -28,7 +30,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class DocumentTypeNumberingColumnsMigrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final UUID TYPE = UUID.randomUUID();
     private static final UUID CONFIG = UUID.randomUUID();

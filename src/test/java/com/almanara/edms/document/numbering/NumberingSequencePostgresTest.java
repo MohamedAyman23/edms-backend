@@ -34,6 +34,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Runs NumberingService.NEXT_SEQUENCE_SQL and the V14 migration against a
  * real PostgreSQL. Skipped (not passed) when Docker is unavailable.
@@ -42,7 +44,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class NumberingSequencePostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     // :year and :month both get the requested period; the row's own reset policy picks the one it uses
     private static final Pattern NAMED_PARAM = Pattern.compile(":(year|month|id)\\b");

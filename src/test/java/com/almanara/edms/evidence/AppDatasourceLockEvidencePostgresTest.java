@@ -42,6 +42,7 @@ import com.almanara.edms.document.numbering.NumberingConfigurationRepository;
 import com.almanara.edms.document.numbering.NumberingService;
 import com.almanara.edms.document.type.DocumentTypeMapperImpl;
 import com.almanara.edms.document.type.DocumentTypeService;
+import com.almanara.edms.support.LoopbackContainers;
 
 import jakarta.persistence.EntityManager;
 
@@ -58,7 +59,7 @@ import jakarta.persistence.EntityManager;
 class AppDatasourceLockEvidencePostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

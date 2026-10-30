@@ -80,6 +80,7 @@ import com.almanara.edms.document.selection.DocumentSelectionService;
 import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.file.service.FileStorageService;
 import com.almanara.edms.shipment.service.ShipmentCustomValuesService;
+import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -105,7 +106,7 @@ import tools.jackson.databind.json.JsonMapper;
 class BulkManualLockOrderPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"))
             .withCommand("postgres", "-c", "log_statement=all", "-c", "log_lock_waits=on", "-c",
                     "log_line_prefix=%m [%p] ");
 

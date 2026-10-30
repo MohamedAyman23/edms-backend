@@ -45,6 +45,7 @@ import com.almanara.edms.finance.summary.mapper.FinanceSummaryMapperImpl;
 import com.almanara.edms.finance.summary.repository.FinanceSummaryRepository;
 import com.almanara.edms.finance.summary.service.FinanceSummaryService;
 import com.almanara.edms.finance.settings.service.FinanceMoneyRecordProbes;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * B6 against a real PostgreSQL: recording a NEW financial document refreshes finance_summary after commit.
@@ -54,7 +55,7 @@ import com.almanara.edms.finance.settings.service.FinanceMoneyRecordProbes;
 class FinanceSummaryRefreshPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final Instant UNTOUCHED = Instant.parse("2000-01-01T00:00:00Z");
 

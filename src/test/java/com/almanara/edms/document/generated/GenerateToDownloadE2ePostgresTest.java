@@ -41,10 +41,8 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
 import com.almanara.edms.support.V1ChainPostgres;
-import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -67,15 +65,15 @@ class GenerateToDownloadE2ePostgresTest {
     private static final PostgreSQLContainer<?> POSTGRES = V1ChainPostgres.container();
 
     @Container
-    private static final GenericContainer<?> RABBIT = loopback(new GenericContainer<>("rabbitmq:3.13-alpine")
+    private static final GenericContainer<?> RABBIT = LoopbackContainers.bind(new GenericContainer<>("rabbitmq:3.13-alpine"))
             .withEnv("RABBITMQ_DEFAULT_USER", "e2e")
             .withEnv("RABBITMQ_DEFAULT_PASS", "e2e-rabbit-password")
             .withExposedPorts(5672)
-            .waitingFor(Wait.forLogMessage(".*Server startup complete.*", 1)), 5672);
+            .waitingFor(Wait.forLogMessage(".*Server startup complete.*", 1));
 
     @Container
-    private static final GenericContainer<?> REDIS = loopback(new GenericContainer<>("redis:7-alpine")
-            .withExposedPorts(6379), 6379);
+    private static final GenericContainer<?> REDIS = LoopbackContainers.bind(new GenericContainer<>("redis:7-alpine"))
+            .withExposedPorts(6379);
 
     private static final Path STORAGE_ROOT = createStorageRoot();
 
@@ -421,12 +419,6 @@ class GenerateToDownloadE2ePostgresTest {
     }
 
     // ---------------------------------------------------------------- containers
-
-    /** Binds the container's port to 127.0.0.1 only, like V1ChainPostgres. */
-    private static GenericContainer<?> loopback(GenericContainer<?> container, int port) {
-        return container.withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
-                .withPortBindings(new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(port))));
-    }
 
     private static Path createStorageRoot() {
         try {

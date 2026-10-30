@@ -51,9 +51,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.document.numbering.NumberingService;
-import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * Spec 011 FX-05: two {@code ShipmentDefaultsService.replace} calls racing each other must run one after the other,
@@ -65,13 +63,7 @@ import com.github.dockerjava.api.model.Ports;
 class ShipmentDefaultsConcurrencyPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    static {
-        // the database is reachable from this machine only
-        POSTGRES.withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
-                .withPortBindings(new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(5432))));
-    }
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final long WAIT_SECONDS = 30;
 

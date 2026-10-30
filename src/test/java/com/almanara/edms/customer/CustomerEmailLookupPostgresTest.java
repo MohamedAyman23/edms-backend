@@ -32,6 +32,7 @@ import com.almanara.edms.customer.entity.Customer;
 import com.almanara.edms.customer.repository.CustomerRepository;
 import com.almanara.edms.document.selection.DocumentSelectionRepository;
 import com.almanara.edms.order.repository.OrderRepository;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * BR-039: customers.email has no unique constraint and create ignores inactive customers, so a soft-deleted and an
@@ -44,7 +45,7 @@ class CustomerEmailLookupPostgresTest {
     private static final String EMAIL = "shared@example.com";
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

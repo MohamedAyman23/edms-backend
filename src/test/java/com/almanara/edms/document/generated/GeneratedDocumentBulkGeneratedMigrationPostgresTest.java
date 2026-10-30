@@ -19,6 +19,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Spec 011 V32 (T021): {@code generated_documents.bulk_generated} is {@code BOOLEAN NOT NULL DEFAULT FALSE}. A
  * document that existed before the migration reads {@code false}; an insert that omits the column gets {@code false};
@@ -29,7 +31,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class GeneratedDocumentBulkGeneratedMigrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final UUID TYPE = UUID.randomUUID();
     private static final UUID EXISTING_DOCUMENT = UUID.randomUUID();

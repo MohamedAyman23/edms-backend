@@ -41,6 +41,7 @@ import com.almanara.edms.supplier.SupplierRepository;
 import com.almanara.edms.supplier.SupplierService;
 import com.almanara.edms.supplier.dto.SupplierRequest;
 import com.almanara.edms.supplier.entity.Supplier;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * BR-039 siblings: companies, suppliers and freight forwarders have no unique email constraint and their create
@@ -53,7 +54,7 @@ class PartnerEmailLookupPostgresTest {
     private static final String EMAIL = "shared@example.com";
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

@@ -30,6 +30,7 @@ import com.almanara.edms.common.config.JpaAuditingConfig;
 import com.almanara.edms.document.template.entity.Template;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.document.template.repository.TemplateVersionRepository;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * BR-043: every entity must pass Hibernate schema validation against a freshly migrated database, and
@@ -40,7 +41,7 @@ import com.almanara.edms.document.template.repository.TemplateVersionRepository;
 class TemplateVersionDefinitionPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

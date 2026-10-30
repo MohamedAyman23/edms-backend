@@ -49,6 +49,7 @@ import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.jwt.JwtService;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * AUTH-08 against a real PostgreSQL: concurrent bootstrap registrations are serialised on the
@@ -58,7 +59,7 @@ import com.almanara.edms.security.repository.UserRepository;
 class AuthBootstrapRegistrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan("com.almanara.edms")

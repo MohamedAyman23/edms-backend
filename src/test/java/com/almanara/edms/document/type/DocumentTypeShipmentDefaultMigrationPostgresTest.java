@@ -18,6 +18,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Spec 011 V29 (T003): {@code document_types.shipment_default} is a NOT NULL boolean that defaults to false; a type
  * that existed before the migration keeps its data and is not a shipment default; the whole chain applies. Skipped
@@ -27,7 +29,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class DocumentTypeShipmentDefaultMigrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final UUID EXISTING = UUID.randomUUID();
     private static final UUID INSERTED_AFTER = UUID.randomUUID();

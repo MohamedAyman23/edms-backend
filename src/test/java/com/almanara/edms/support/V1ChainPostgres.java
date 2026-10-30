@@ -9,10 +9,6 @@ import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 
-import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports;
-
 /**
  * Spec 011 S-00 (decisions S00-D3): the v1 migration chain for new PostgreSQL tests. The database is a disposable
  * Testcontainers instance reachable on the loopback interface only; Flyway applies {@code classpath:db/migration} up to
@@ -30,10 +26,7 @@ public final class V1ChainPostgres {
 
     /** A {@code postgres:16-alpine} container whose port is bound to 127.0.0.1 only. */
     public static PostgreSQLContainer<?> container() {
-        PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:16-alpine");
-        container.withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
-                .withPortBindings(new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(5432))));
-        return container;
+        return LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
     }
 
     /** The container's JDBC URL with {@code currentSchema=edms}, after checking it points at the local container. */

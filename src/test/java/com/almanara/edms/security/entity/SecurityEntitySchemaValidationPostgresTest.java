@@ -15,6 +15,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * BR-021: the security entities (notably PasswordResetToken, which extends BaseEntity) must pass Hibernate schema
  * validation against a freshly migrated database. Disposable container only; skipped (not passed) without Docker.
@@ -23,7 +25,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class SecurityEntitySchemaValidationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     @Configuration
     @EntityScan(basePackageClasses = PasswordResetToken.class)

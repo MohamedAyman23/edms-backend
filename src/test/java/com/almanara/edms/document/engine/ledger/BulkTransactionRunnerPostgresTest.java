@@ -48,6 +48,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.almanara.edms.common.exception.LockNotAvailableClassifier;
 import com.almanara.edms.document.engine.ledger.BulkTransactionRunner.Classification;
 import com.almanara.edms.document.engine.ledger.BulkTransactionRunner.RunOutcome;
+import com.almanara.edms.support.LoopbackContainers;
 import com.almanara.testfixtures.bulkrunner.BulkRunnerEntities;
 import com.almanara.testfixtures.bulkrunner.BulkRunnerEntities.Child;
 import com.almanara.testfixtures.bulkrunner.BulkRunnerEntities.Probe;
@@ -65,7 +66,7 @@ import jakarta.persistence.EntityManagerFactory;
 class BulkTransactionRunnerPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     // ------------------------------------------------------------------ test-owned beans (entities: BulkRunnerEntities)
 

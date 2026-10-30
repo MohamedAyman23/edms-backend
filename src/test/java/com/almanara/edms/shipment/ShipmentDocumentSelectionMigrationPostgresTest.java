@@ -19,6 +19,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.almanara.edms.support.LoopbackContainers;
+
 /**
  * Spec 011 V30 (T008): {@code shipment_document_selections} holds a shipment's saved document-type choice. One row
  * per (shipment, type); a shipment purge takes its selection with it; a document type that a selection references
@@ -30,7 +32,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class ShipmentDocumentSelectionMigrationPostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final UUID CUSTOMER = UUID.randomUUID();
     private static final UUID SHIPMENT = UUID.randomUUID();

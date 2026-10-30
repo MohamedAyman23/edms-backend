@@ -61,6 +61,7 @@ import com.almanara.edms.security.jwt.JwtService;
 import com.almanara.edms.security.repository.RefreshTokenRepository;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.support.LoopbackContainers;
 
 /**
  * A refresh racing a session revocation must never leave a usable refresh token behind: refresh share-locks the
@@ -70,7 +71,7 @@ import com.almanara.edms.security.repository.UserRepository;
 class RefreshTokenRevocationRacePostgresTest {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = LoopbackContainers.bind(new PostgreSQLContainer<>("postgres:16-alpine"));
 
     private static final ClientInfo CLIENT = new ClientInfo("test-agent", "127.0.0.1");
 
