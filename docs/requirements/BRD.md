@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| Product | Almanara Export Documentation Management System (EDMS), backend; branded "Raabit Trade Platform" in the README |
-| Version of this document | 1.0, 2026-10-19 |
-| Basis | the implemented system (branch `main`, HEAD `cc32464` plus uncommitted work), its seed data, the specs under `specs/` and the bug registry. **No business requirements document existed before**; requirements below are recovered from the system and marked with their evidence. |
+| Product | Almanara Export Documentation Management System (EDMS), backend |
+| Version of this document | 1.1, 2026-10-30 (1.0: 2026-10-19) |
+| Basis | the committed `main` at `5f7a242` (RECORDED: the session-start repository snapshot and the owner's instruction; not independently verified in this phase), its seed data, the specs under `specs/` and the bug registry. Local uncommitted changes present at that snapshot (`docker-compose.yml`, `pom.xml`, untracked files) are not described. Version 1.0 described `cc32464` plus the then-uncommitted tree. **No business requirements document existed before**; requirements below are recovered from the system and marked with their evidence. |
+| Changes in 1.1 | branding; BRL-07 format wording; new BRL-20, BRQ-14, AC-B09 (Spec 015); constraints on the migration chain, version scope and per-tenant numbering; Q-04, Q-07, Q-08 updated |
 | Status legend | [documentation index](../DOCUMENTATION-INDEX.md#status-legend) |
 | Related | [SRS](SRS.md), [feature inventory](../traceability/feature-inventory.md), [traceability](../traceability/traceability-matrices.md) |
 
@@ -71,7 +72,7 @@ export documents by holding the master data once and generating documents from t
 | BRL-04 | A customer, supplier or freight forwarder email is unique among active records | V26-V28 partial unique indexes | VT |
 | BRL-05 | Orders that are COMPLETED or CANCELLED cannot be modified | `OrderService.update` | VT |
 | BRL-06 | A shipment moves PLANNED → CONFIRMED → IN_TRANSIT → ARRIVED → DELIVERED; it can be CANCELLED from any of the first four; DELIVERED and CANCELLED are final | `ShipmentService.validateStatusTransition` | VT |
-| BRL-07 | A document is numbered automatically from its type's numbering scheme (prefix, padding, suffix, reset yearly/monthly/never, period in the Africa/Cairo time zone, compact or dashed format such as `CI-202610-00001`); a document type with inactive numbering cannot produce documents; a manually entered number must fit the type's scheme and be unused, is reserved once accepted, and is skipped by automatic numbering; issued numbers are never changed (Spec 015) | `NumberingService`, BR-012 | VT |
+| BRL-07 | A document is numbered automatically from its type's numbering scheme (prefix, padding, suffix, reset yearly/monthly/never, period in the Africa/Cairo time zone, compact format (created when no format is given) or, when explicitly chosen, the dashed format such as `CI-202610-00001` (Spec 015 FR-N03, D15-01)); a document type with inactive numbering cannot produce documents; a manually entered number must fit the type's scheme and be unused, is reserved once accepted, and is skipped by automatic numbering; issued numbers are never changed (Spec 015) | `NumberingService`, BR-012 | VT |
 | BRL-08 | Only a PUBLISHED template version is used for generation; only Excel and Word templates can be generated | `TemplateVersion`, `DocumentGenerationController` | VT |
 | BRL-09 | Document approval: COMPLETED → PENDING_APPROVAL → APPROVED → ISSUED → ARCHIVED (see SRS 6.2 for every allowed step); ISSUED documents can only be archived; a document without a generated file cannot enter approval | `GeneratedDocumentService` | VT |
 | BRL-10 | Generating a document requires read access to every table whose data it uses | `DocumentDataAccess`, BR-002/BR-024 | VT |
@@ -84,6 +85,7 @@ export documents by holding the master data once and generating documents from t
 | BRL-17 | An employee can be given only an HR-assignable role (ADMINISTRATOR is not); an HR-assignable role cannot hold any of 18 seeded system-level permissions (user, role and permission administration, audit, system settings, metrics; DOC-GAP-11 fixed 2026-10-20) | `EmployeeService`, `RoleService`, `roles.hr_assignable` | VT (MANAGEMENT: DOC-GAP-12) |
 | BRL-18 | Sensitive employee fields need `EMPLOYEE_SENSITIVE_READ` | `EmployeeService` | VT |
 | BRL-19 | The base currency cannot change once money records exist | `FinanceSettingsService`, BaseCurrencyGuardPostgresTest | VT |
+| BRL-20 | A downloaded document file is named `{documentNumber}.{extension}` (for example `CI-202610-00001.xlsx`) on every download surface; internal storage names are never shown to users (Spec 015 G2, FR-F01, FR-F02, FR-F06). The name is derived when the file is read, so documents generated before this rule also get it (FR-F05). Attachments of newly queued emails use the same name; emails already queued keep their earlier attachment names (FR-F07) | `GeneratedDocumentFileNames` (VERIFIED: class exists); Spec 015 (RECORDED) | Implemented; test results REPORTED |
 
 ## 5. Business requirements
 
@@ -104,6 +106,7 @@ Each business requirement is detailed by the SRS sections named (traceability: [
 | BRQ-11 | Documents can be emailed from the system; email history and retry from the API | Should / Could | FR-EML-01..06 | VT / RO |
 | BRQ-12 | Basic HR and finance records are held; expenses and payments recorded | Should / Could | FR-HR-01..04, FR-FIN-01..05 | VT / PI |
 | BRQ-13 | Management sees dashboards and reports; operators see health and metrics | Should | FR-REP-01, FR-OPS-01 | VI/VT |
+| BRQ-14 | Document numbers and file names are business-readable and stable: a dashed numbering format is available when chosen (Spec 015 FR-N01..N03); issued series and issued numbers never change (G3, FR-N06, FR-N18); valid manual numbers are accepted, reserved and skipped by automatic numbering (G4, FR-N11..N11b); files are named after their document number (G2). Authority: Spec 015 (approved 2026-10-25; closure D15-21 binds to tree C1; D15-17 is OPEN for the committed tree) | not stated in Spec 015 | FR-DOC-02, FR-DOC-08, FR-GEN-08, FR-EML-02 | Implemented (source VERIFIED); test results REPORTED |
 
 ## 6. Acceptance criteria (business level)
 
@@ -117,6 +120,7 @@ Each business requirement is detailed by the SRS sections named (traceability: [
 | AC-B06 | A queued email is delivered once per claim and recovered if the worker stops | EmailDeliveryWorkerTest, EmailPersistencePostgresTest |
 | AC-B07 | A completed invoice appears as a receivable and in the summary | FinanceSummaryRefreshPostgresTest |
 | AC-B08 | A terminated employee can no longer sign in | EmployeeServiceTerminationSessionTest |
+| AC-B09 | A dashed monthly configuration `CI` issues `CI-202610-00001`, then `-00002` (Spec 015 AC-1); with the sequence at 41, a manual number ending `…45` is accepted and automatic numbering issues 42, 43, 44, 46 (AC-7); a download is named `{number}.{ext}` (AC-8) | tests named in Spec 015 `plan.md` §2, e.g. NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest, GeneratedDocumentFileNamesTest (existence VERIFIED; results REPORTED) |
 
 ## 7. Constraints
 
@@ -128,6 +132,13 @@ Each business requirement is detailed by the SRS sections named (traceability: [
 - No grant or role change may be made by Spec 011 work (decision U1).
 - Template uploads and generated files are size- and row-limited (`app.file-storage.max-file-size` 10 MB,
   `app.document.max-*` row limits).
+- The migration chain is V1-V32 then V34; version 33 is unused (the parked Ledger file, outside
+  `classpath:db/migration`) (VERIFIED: migration folder; Spec 015 FR-M01).
+- Not part of the current version (owner, 2026-10-25): the bulk-generation Ledger (Spec 012), the Notification Center
+  (Spec 014) and Monitoring completion (Spec 013); their plans are kept (Spec 011 `decisions.md` §31, roadmap §13;
+  RECORDED).
+- Per-tenant document numbering is a future requirement; SaaS/tenant-scoped numbering is not implemented in the
+  current version (Spec 015 §2 non-goals; RECORDED).
 
 ## 8. Assumptions
 
@@ -146,8 +157,8 @@ Each business requirement is detailed by the SRS sections named (traceability: [
 | Q-01 | Should the 19 shipment statuses and 6 document statuses that exist in the data model but cannot be reached (DOC-GAP-02) be supported, and with which transitions? | **Deferred (delegated decision 2026-10-20, DL-13):** kept as legitimate future states; supporting them is a later workflow change |
 | Q-02 | Should deleted-record views and purge exist for generated documents (DOC-GAP-01, remaining part)? If so, which role gets them? | **Decided under delegation 2026-10-20 (DL-12):** not in v1; a prepared optional change grants them to ADMINISTRATOR only |
 | Q-03 | Are expenses and payments (tables and permissions exist, no API) in scope (DOC-GAP-06)? | finance totals cover receivables and payroll only |
-| Q-04 | The SALES role mentions quotations and sales contracts; are they planned? | no such module exists |
+| Q-04 | The SALES role mentions quotations and sales contracts; are they planned? | no such module exists. Observed at `5f7a242` (VERIFIED: migration and proposal files): V3 (line 218) still describes SALES as "customers, quotations, sales contracts"; the DL-16 correction exists only in `specs/011-…/proposals/post-v32-seed-corrections.sql`, which is not in `classpath:db/migration`, and V34, the first migration above V32, does not contain it. Whether to apply it is not decided here |
 | Q-05 | Is it intended that DOCUMENTATION manages employees and every role can read employee records? Should an HR-officer role exist? | the seed grants HR writes to DOCUMENTATION and HR reads to all roles (sensitive fields still need `EMPLOYEE_SENSITIVE_READ`) |
 | Q-06 | Email history, retry and file-management APIs (BR-023, DOC-GAP-05): still wanted? | permissions are seeded without endpoints |
-| Q-08 | Should MANAGEMENT stay HR-assignable without `AUDIT_READ`, or keep `AUDIT_READ` and stop being HR-assignable (DOC-GAP-12)? Should `EMPLOYEE_SENSITIVE_READ` also be blocked for HR-assignable roles? | **Decided under delegation 2026-10-20 (DL-11):** MANAGEMENT keeps `AUDIT_READ` and is not HR-assignable. `EMPLOYEE_SENSITIVE_READ` stays grantable by HR (HR can pass on only what it holds; an HR-data policy, still open as a proposal) |
-| Q-07 | Spec 011 owner items (acceptance rows, OPDB-1, D-E2/PC-D4, PC-D3..PC-D9, D-H confirmation, DEC-08b numbers, commit groups) | release of Spec 011 |
+| Q-08 | Should MANAGEMENT stay HR-assignable without `AUDIT_READ`, or keep `AUDIT_READ` and stop being HR-assignable (DOC-GAP-12)? Should `EMPLOYEE_SENSITIVE_READ` also be blocked for HR-assignable roles? | **Decided under delegation 2026-10-20 (DL-11):** MANAGEMENT keeps `AUDIT_READ` and is not HR-assignable. `EMPLOYEE_SENSITIVE_READ` stays grantable by HR (HR can pass on only what it holds; an HR-data policy, still open as a proposal). Observed at `5f7a242` (VERIFIED: migration and proposal files): V12 (lines 11-19) sets `roles.hr_assignable = TRUE` for MANAGEMENT; the DL-11 correction exists only in `specs/011-…/proposals/post-v32-seed-corrections.sql`, which is not in `classpath:db/migration`, and V34, the first migration above V32, does not contain it. That HR cannot assign MANAGEMENT is enforced in code (REPORTED: EmployeeServiceRoleGrantTest, not run in this audit). Whether to apply the correction is not decided here |
+| Q-07 | Spec 011 owner items (acceptance rows, OPDB-1, D-E2/PC-D4, PC-D3..PC-D9, D-H confirmation, DEC-08b numbers, commit groups) | Updated in 1.1: Spec 011 gates are recorded as passed (G-RELEASE, PC-DRY, COMMIT-GATE, PC-VERIFY; `execution-plan.md` §24.9; RECORDED). Task acceptance is the delegated record AP-1, not the owner's signature. Still open: C-0 closure records, E2E-D11, E2E-D14. Spec 011 is not recorded as closed; release and deployment are not authorized. See the [index, Release gates](../DOCUMENTATION-INDEX.md#release-gates-spec-011) |

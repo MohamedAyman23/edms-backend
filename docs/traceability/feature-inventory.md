@@ -1,8 +1,11 @@
 # Feature, role and flow inventory
 
-Evidence-based inventory of what the Almanara EDMS backend actually contains, 2026-10-19 (branch `main`, HEAD `cc32464`
-plus uncommitted work). Sources: the controllers (395 endpoints, [API catalogue](../requirements/api-catalogue.md)),
-the V1-V32 schema and seed ([data model](../requirements/data-model.md),
+Version 1.1, 2026-10-30 (1.0: 2026-10-19). Evidence-based inventory of what the Almanara EDMS backend actually
+contains, for the committed `main` at `5f7a242` (RECORDED: the session-start repository snapshot and the owner's
+instruction; not independently verified in this phase); local uncommitted changes present at that snapshot are not
+described. Version 1.0 described `cc32464` plus uncommitted work. Sources: the controllers (395 endpoint mappings in
+concrete controllers; effective runtime route count not established; [API catalogue](../requirements/api-catalogue.md)),
+the V1-V32 schema and seed as generated (V34 adds no table) ([data model](../requirements/data-model.md),
 [roles and permissions](../security/roles-and-permissions.md)), the services read for this inventory, and the final
 regression reports ([test inventory](test-inventory.md), Spec 011 evidence EV-R18-14). Status codes:
 [legend](../DOCUMENTATION-INDEX.md#status-legend).
@@ -17,13 +20,14 @@ task as the API operation a client performs. The README links an external docume
 | Item | Count | Evidence |
 |---|---|---|
 | Top-level modules (`com.almanara.edms.*`) | 36 (35 functional + `common`) | source tree |
-| REST endpoints | 395 (388 permission-checked, 7 public auth) | API catalogue |
+| REST endpoints | 395 endpoint mapping declarations in concrete controllers (VERIFIED 2026-10-30: 402 mapping annotations in controller sources, minus the 7 in the abstract `AbstractCrudController`); 388 permission-checked, 7 public auth (RECORDED from v1.0). The effective number of runtime routes has not been independently established | API catalogue; controller sources |
 | Endpoints no seeded role can use (authority not seeded) | 2 (generated documents; 4 fixed 2026-10-20) | DOC-GAP-01 |
-| Tables (schema `edms`, V1-V32) | 64 plus `flyway_schema_history` (59 mapped by JPA entities; the other 5: two join tables, `sequence_numbers`, `expenses`, `payments`) | data model |
+| Tables (schema `edms`) | 64 tables at the generated V32 baseline (RECORDED, data model dated 2026-10-19). V34 adds one column, one CHECK constraint and one partial unique index, but no table (VERIFIED). The current total has not been independently re-audited. Whether the original count includes `flyway_schema_history` is UNKNOWN. v1.0 breakdown (RECORDED): 59 mapped by JPA entities; the other 5: two join tables, `sequence_numbers`, `expenses`, `payments` | data model; V34 file |
 | Seeded roles / permissions / grants | 6 / 268 / 423 | roles and permissions |
 | Features in this inventory | 40: 31 VT, 7 VI without behavioural tests, 1 PI, 1 RO (FEAT-17 and FEAT-24 also have RO parts) | section 3 |
 | End-to-end flows | 14 (section 5) | |
-| v1 test classes / tests (final run) | 275 / 2592, 0 failures, 0 skipped | EV-R18-14 |
+| v1 test classes / tests (final run) | 275 / 2592, 0 failures, 0 skipped (REPORTED) | EV-R18-14 |
+| Later run (2026-10-30) | 294 / 2,823, 0 failures, on Amazon Corretto 21.0.13.0.11 (REPORTED); recorded as non-qualifying for Spec 015 D15-17 under the owner's instruction of 2026-10-30 (RECORDED); D15-17 stays OPEN for the committed tree | handoff §6, roadmap §14.6 |
 
 ## 2. Modules
 
@@ -55,7 +59,7 @@ classes in the final run that exercise it (count of tests in brackets where usef
 | FEAT-01 | Login, token refresh (rotation), logout, logout-all | VT | `auth/login`, `auth/refresh`, `auth/logout`, `auth/logout-all` | users, refresh_tokens | AuthControllerErrorStatusTest, AuthServiceLogoutTest, RefreshTokenRevocationRacePostgresTest, RefreshTokenReuseAuditPostgresTest, JwtAuthenticationFilterTest, `*IT` (every IT logs in) | BRQ-01 | FR-SEC-01..04 | UM-2 | — |
 | FEAT-02 | First-administrator bootstrap (register only while no user exists) | VT | `auth/register` | users, user_roles | AuthServiceRegisterTest, AuthBootstrapRegistrationPostgresTest | BRQ-01 | FR-SEC-05 | OPS-4.1 | — |
 | FEAT-03 | Password reset by email | VT | `auth/forgot-password`, `auth/reset-password` (an invalid or expired token is a 400) | password_reset_tokens, email_templates | PasswordResetServiceTest, PasswordResetTokenRepositoryTest, PasswordResetTemplateSeedPostgresTest | BRQ-01 | FR-SEC-06 | UM-2.4 | — |
-| FEAT-04 | Login and reset throttling (Redis), fail closed on Redis outage | VT | (on the auth endpoints) | — (Redis) | LoginThrottleServiceRedisTest, AuthControllerThrottleTest, SecurityRedisOutageFlowTest, LoginThrottleServiceOutageTest | BRQ-02 | FR-SEC-07, NFR-SEC-03 | UM-2.5 | — |
+| FEAT-04 | Login and password-reset throttling (Redis counters). On a Redis error the throttle is skipped and the request proceeds (source VERIFIED, `LoginThrottleService`; see SRS FR-SEC-07 for the separate behaviour of token validation, refresh and logout) | VT | (on the auth endpoints) | — (Redis) | LoginThrottleServiceRedisTest, AuthControllerThrottleTest, SecurityRedisOutageFlowTest, LoginThrottleServiceOutageTest | BRQ-02 | FR-SEC-07, NFR-SEC-03 | UM-2.5 | — |
 | FEAT-05 | User administration (CRUD, status ENABLED/DISABLED/LOCKED, roles) | VT | `users/**` | users, user_roles | UserServiceStatusTest, UserServiceRoleAssignmentTest, UserServicePasswordTest, UserRequestValidationTest, UserControllerPasswordTest | BRQ-02 | FR-SEC-08 | UM-3.1 | — |
 | FEAT-06 | Role and permission administration | VT | `roles/**`, `permissions/**` | roles, permissions, role_permissions | RoleServicePermissionGrantTest, RoleServiceProtectionTest, RoleServiceNeverOnboardableTest, PermissionServiceSystemNameTest, PermissionCatalogueConsistencyPostgresTest | BRQ-02 | FR-SEC-09 | UM-3.2 | DOC-GAP-12 (decided) |
 | FEAT-07 | Audit trail (automatic, redacted) and audit query | VT (audit query VI) | `audit-logs/**` | audit_logs | AuditAspectSnapshotTest, AuditLogServiceRedactionTest, SecurityEventAuditTest, CrudAuditIT, AuditTransactionPostgresTest | BRQ-03 | FR-AUD-01..03 | UM-3.4 | — |
@@ -71,11 +75,11 @@ classes in the final run that exercise it (count of tests in brackets where usef
 | FEAT-17 | Shipment status lifecycle | VT (6 statuses) / RO (19 more enum values) | `shipments/{id}/status` | shipments | ShipmentServiceUpdateStatusTest | BRQ-07 | FR-SHP-03 | UM-6.2 | DOC-GAP-02 |
 | FEAT-18 | Link and unlink documents to shipments | VT | `shipments/{id}/documents/{documentId}`, `documentIds` on create/update | shipment_documents, generated_documents.shipment_id | ShipmentServiceDocumentLinksTest, ShipmentDocumentLinkAuthorizationTest, ShipmentDocumentLinkConcurrencyTest, ShipmentDocumentLinkIT, ShipmentDocumentIT | BRQ-07 | FR-SHP-04 | UM-6.3 | — |
 | FEAT-19 | Government files of a shipment (upload, metadata, download) | VT (upload, filtered list, JSON create refused, shipment scoping, deleted-file download) | `shipments/{shipmentId}/government-files/**` | government_files | ControllerAuthorizationGuardTest, E2eFindingsRegressionIT, ShipmentChildWriteCacheEvictionTest | BRQ-07 | FR-SHP-05 | UM-6.4 | DOC-GAP-08 |
-| FEAT-20 | Document types and numbering (prefix/suffix/padding, reset NEVER/YEARLY/MONTHLY, period counters) | VT | `document-types/**`, `numbering/**` | document_types, numbering_configurations | DocumentTypeIT, DocumentTypeServiceNumberingTest, NumberingServiceTest, NumberingSequencePostgresTest, NumberingCounterRacePostgresTest, NumberingDeactivatedIT | BRQ-08 | FR-DOC-01..03 | UM-7.1 | — |
+| FEAT-20 | Document types and numbering (prefix/suffix/padding, reset NEVER/YEARLY/MONTHLY, period counters; number format COMPACT when omitted or DASHED when chosen; manual numbers reserved and skipped by automatic numbering, Spec 015) | VT (v1.0); Spec 015 parts: Implemented (source VERIFIED; results REPORTED; D15-17 OPEN) | `document-types/**`, `numbering/**`, `documents` (POST, manual number) | document_types, numbering_configurations, generated_documents | DocumentTypeIT, DocumentTypeServiceNumberingTest, NumberingServiceTest, NumberingSequencePostgresTest, NumberingCounterRacePostgresTest, NumberingDeactivatedIT, NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest | BRQ-08, BRQ-14 | FR-DOC-01..03, FR-DOC-08 | UM-7.1, UM-7.1a | — |
 | FEAT-21 | Templates and versions (Excel/Word upload, analysis, token mapping, publish, preview, file) | VT (preview/file/analysis endpoints VI) | `templates/**`, `template-versions/**`, `template-mapper/**`, `document-templates/**` | templates, template_versions, document_templates | TemplateCreationFormatRulesTest, TemplateMappingTempFileTest, TemplateStorageKeysTest, TemplateUploadIT, ExcelTemplateAnalyzerTest, WordTemplateAnalyzerTest | BRQ-08 | FR-DOC-04..06 | UM-7.2 | DOC-GAP-03 |
 | FEAT-22 | Data selection for a document (table, rows, fields; row limits; read authority per table) | VT | `document-selections/**` | document_selections | DocumentSelectionLifecycleTest (73), DocumentSelectionAuthorizationTest, DocumentSelectionRelationAuthorizationTest, DocumentSelectionRowLimitTest | BRQ-08 | FR-DOC-07 | UM-7.3 | DOC-GAP-01 |
 | FEAT-23 | Document generation (manual): create + queue, asynchronous rendering (Excel/Word), optional PDF via LibreOffice, signature stamping, retry/DLQ | VT | `documents/generate`, `documents/{id}/requeue` | generated_documents, outbox_messages | DocumentGenerationConsumerTest, DocumentGenerationRetryFlowTest, DocumentGenerationCompletionGuardTest, DocumentConversionServiceTest, DocumentEngineSignatureTest, Excel*/Word* renderer tests, LibreOfficeExternalImageContainerTest | BRQ-09 | FR-GEN-01..06 | UM-7.4 | DOC-GAP-03 |
-| FEAT-24 | Generated-document lifecycle (status workflow, regenerate by upload, download, presigned URL, runtime values) | VT (9 statuses) / RO (6 enum values) | `documents/**` | generated_documents | GeneratedDocumentLifecycleTest, GeneratedDocumentRegenerateTest, GeneratedDocumentStorageProtectionTest, GeneratedDocumentMarkFailedTest, GeneratedDocumentRequeueTest | BRQ-09 | FR-GEN-07..10 | UM-7.5 | DOC-GAP-01, DOC-GAP-02 |
+| FEAT-24 | Generated-document lifecycle (status workflow, regenerate by upload, download with file name `{number}.{ext}`, presigned URL, runtime values) | VT (9 statuses) / RO (6 enum values); file name: Implemented (source VERIFIED; results REPORTED) | `documents/**` | generated_documents | GeneratedDocumentLifecycleTest, GeneratedDocumentRegenerateTest, GeneratedDocumentStorageProtectionTest, GeneratedDocumentMarkFailedTest, GeneratedDocumentRequeueTest, GeneratedDocumentFileNamesTest, PresignedDownloadUrlTest | BRQ-09, BRQ-14 | FR-GEN-07..10 | UM-7.5 | DOC-GAP-01, DOC-GAP-02 |
 | FEAT-25 | Sync / unsync and data snapshot of a document | VT | `documents/{id}/unsync`, `documents/{id}/data`, `documents/{id}/snapshot` | generated_documents.data_snapshot | GeneratedDocumentSyncTest (40), GeneratedDocumentSyncAuthorizationTest | BRQ-09 | FR-GEN-11 | UM-7.6 | — |
 | FEAT-26 | Personal signatures (upload image, default, owner-only access, trash) | VT | `signatures/**` | signatures | SignatureImageValidatorTest, SignatureServiceImageUploadTest, SignatureServiceStampingTest, SignatureStamper*Test | BRQ-09 | FR-GEN-12 | UM-7.7 | — |
 | FEAT-27 | Spec 011: shipment default document types | VT | `document-types/shipment-defaults` | document_types.shipment_default | ShipmentDefaultsServiceTest, ShipmentDefaultsAuthorizationTest, ShipmentDefaultsConcurrencyPostgresTest, ShipmentDefaultsRepositoryIT | BRQ-10 | FR-BLK-01 | UM-8.1 | — |
@@ -117,7 +121,7 @@ Full matrix: [roles and permissions](../security/roles-and-permissions.md). The 
 
 | ID | Flow | Steps (features) | Status | Evidence | Manual |
 |---|---|---|---|---|---|
-| FLOW-01 | First start and first administrator | migrations V1-V32 → `auth/register` (once) → login | VT | AuthBootstrapRegistrationPostgresTest, FlywayTargetPostgresTest | OPS-4 |
+| FLOW-01 | First start and first administrator | migrations V1-V32, V34 → `auth/register` (once) → login | VT | AuthBootstrapRegistrationPostgresTest, FlywayTargetPostgresTest | OPS-4 |
 | FLOW-02 | Sign in, use, refresh, sign out | FEAT-01, FEAT-04 | VT | `*IT`, auth tests | UM-2 |
 | FLOW-03 | Forgot and reset password | FEAT-03, FEAT-34 (mail) | VT (mail delivery mocked) | PasswordResetServiceTest | UM-2.4 |
 | FLOW-04 | Onboard staff: employee with login and an HR-assignable role | FEAT-36, FEAT-05 | VT | EmployeeServiceCreateLoginTest, EmployeeServiceRoleGrantTest | UM-10.2 |

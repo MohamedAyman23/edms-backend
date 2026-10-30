@@ -1,10 +1,15 @@
 # Traceability matrices
 
-Version 1.0, 2026-10-19. IDs: BRQ (business requirement, [BRD](../requirements/BRD.md)), FR / NFR
+Version 1.1, 2026-10-30 (1.0: 2026-10-19). Describes the committed `main` at `5f7a242` (RECORDED: the session-start
+repository snapshot and the owner's instruction; not independently verified in this phase); local uncommitted changes
+present at that snapshot are not described. Test pass results in this file are REPORTED; test-class existence is
+VERIFIED only where stated. IDs: BRQ (business requirement, [BRD](../requirements/BRD.md)), FR / NFR
 ([SRS](../requirements/SRS.md)), FEAT and FLOW ([feature inventory](feature-inventory.md)), UM (user-manual section,
 [user manual](../user-manual/user-manual.md)), DOC-GAP (gaps found by this documentation). Status legend:
 [index](../DOCUMENTATION-INDEX.md#status-legend). Test evidence: the final v1 run, Spec 011 EV-R18-14 (275 classes, 2592
-tests, 0 failures) — [test inventory](test-inventory.md).
+tests, 0 failures; REPORTED) — [test inventory](test-inventory.md). A later run (2026-10-30: 294 classes, 2,823 tests,
+0 failures, Amazon Corretto 21.0.13.0.11; REPORTED, handoff §6, roadmap §14.6) is recorded as non-qualifying for
+Spec 015 D15-17 (roadmap §14.6; RECORDED); D15-17 stays OPEN for the committed tree.
 
 ## 1. BRD to SRS
 
@@ -23,6 +28,7 @@ tests, 0 failures) — [test inventory](test-inventory.md).
 | BRQ-11 | FR-EML-01..06, NFR-SEC-06 | FEAT-33, FEAT-34, FEAT-40 |
 | BRQ-12 | FR-HR-01..04, FR-FIN-01..05 | FEAT-35..37, FEAT-39 |
 | BRQ-13 | FR-REP-01, FR-OPS-01, NFR-OBS-01 | FEAT-09, FEAT-38 |
+| BRQ-14 | FR-DOC-02, FR-DOC-08, FR-GEN-08, FR-EML-02 | FEAT-20, FEAT-24 |
 
 Every BRQ has at least one FR; every FR section of the SRS traces to a BRQ (checked: no orphan FR group).
 
@@ -47,6 +53,7 @@ Every BRQ has at least one FR; every FR section of the SRS traces to a BRQ (chec
 | FR-DOC-01..03 | `document.type.*`, `document.numbering.NumberingService` | `document-types/**`, `numbering/**` | document_types, numbering_configurations, sequence_numbers |
 | FR-DOC-04..06 | `document.template.*` (`TemplateService`, `TemplateVersionService`, `TemplateMappingService`) | `templates/**`, `template-versions/**`, `template-mapper/**`, `document-templates/**` | templates, template_versions, document_templates |
 | FR-DOC-07 | `document.selection.*` (`DocumentSelectionService`, `DocumentDataAccess`) | `document-selections/**` | document_selections |
+| FR-DOC-08 | `document.generated.GeneratedDocumentService.create`, `document.numbering.NumberingService.checkManualNumber` (VERIFIED 2026-10-30) | `documents` (POST) | generated_documents, numbering_configurations |
 | FR-GEN-01..06 | `document.engine.controller.DocumentGenerationController`, `document.engine.messaging.DocumentGenerationConsumer`, `document.engine.service.*`, renderers | `documents/generate`, `documents/{id}/requeue` | generated_documents, outbox_messages |
 | FR-GEN-07..11 | `document.generated.GeneratedDocumentService`, `GeneratedDocumentController` | `documents/**` | generated_documents |
 | FR-GEN-12 | `document.signature.*` | `signatures/**` | signatures |
@@ -60,14 +67,16 @@ Every BRQ has at least one FR; every FR section of the SRS traces to a BRQ (chec
 | FR-FIN-05 | — (probes only: `FinanceMoneyRecordProbes`) | — | expenses, payments |
 | FR-REP-01 | `reporting.service.ReportingService` | `reports/**` | (reads) |
 | NFR-REL-01, async | `common.outbox.service.OutboxMessagePublisher`, `common.config.RabbitMQConfig` | — | outbox_messages |
-| NFR-DATA-01 | `src/main/resources/db/migration` V1-V32, `application.properties` | — | all |
+| NFR-DATA-01 | `src/main/resources/db/migration` V1-V32, V34 (VERIFIED 2026-10-30), `application.properties` | — | all |
 
 ## 3. Requirements to tests
 
 Final run EV-R18-14 unless stated. "None" means no behavioural test exists (only the structural authorization guard).
+Columns added in v1.1: rows unchanged since v1.0 keep their legacy status code and leave the two new columns empty;
+the new columns are filled only for rows changed or added in v1.1 (implementation status, evidence label and source).
 
-| SRS | Tests | Status |
-|---|---|---|
+| SRS | Test classes | Status (legacy code) / implementation status | Evidence label | Evidence source |
+|---|---|---|---|---|
 | FR-SEC-01..04 | AuthControllerErrorStatusTest, AuthServiceLogoutTest, RefreshTokenRevocationRacePostgresTest, RefreshTokenReuseAuditPostgresTest, JwtAuthenticationFilterTest, AppUserPrincipalTest | VT |
 | FR-SEC-05 | AuthServiceRegisterTest, AuthBootstrapRegistrationPostgresTest | VT |
 | FR-SEC-06 | PasswordResetServiceTest, PasswordResetTokenRepositoryTest, PasswordResetTemplateSeedPostgresTest | VT |
@@ -86,11 +95,12 @@ Final run EV-R18-14 unless stated. "None" means no behavioural test exists (only
 | FR-SHP-03 | ShipmentServiceUpdateStatusTest | VT |
 | FR-SHP-04 | ShipmentServiceDocumentLinksTest, ShipmentDocumentLinkAuthorizationTest, ShipmentDocumentLinkConcurrencyTest, ShipmentDocumentLinkIT, ShipmentDocumentIT | VT |
 | FR-SHP-05 | none | VI |
-| FR-DOC-01..03 | DocumentTypeIT, DocumentTypeServiceNumberingTest, NumberingServiceTest, NumberingSequencePostgresTest, NumberingCounterRacePostgresTest, NumberingDeactivatedIT, NumberingConfigurationTest | VT |
+| FR-DOC-01..03 | DocumentTypeIT, DocumentTypeServiceNumberingTest, NumberingServiceTest, NumberingSequencePostgresTest, NumberingCounterRacePostgresTest, NumberingDeactivatedIT, NumberingConfigurationTest; added in v1.1 for FR-DOC-02 (Spec 015): NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest | VT (v1.0 rows); Spec 015 number format: Implemented | Spec 015 format: source VERIFIED (`NumberingConfiguration.formatNumber`); added test files VERIFIED to exist; all results REPORTED; D15-17 OPEN for the committed tree | `NumberingConfiguration`; Spec 015 `plan.md` §2 |
+| FR-DOC-08 | NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest | Implemented | source VERIFIED; test files VERIFIED to exist; results REPORTED; D15-17 OPEN for the committed tree | `GeneratedDocumentService.create`, `NumberingService.checkManualNumber`; Spec 015 `plan.md` §2 |
 | FR-DOC-04..06 | TemplateCreationFormatRulesTest, TemplateMapping*Test, TemplateStorageKeys*Test, TemplateUploadIT, TemplateVersionDefinitionPostgresTest, ExcelTemplateAnalyzerTest, WordTemplateAnalyzerTest | VT (preview/file/analysis endpoints VI) |
 | FR-DOC-07 | DocumentSelectionLifecycleTest, DocumentSelectionAuthorizationTest, DocumentSelectionRelationAuthorizationTest, DocumentSelectionRowLimitTest, DocumentDataAccess*Test | VT |
 | FR-GEN-01..06 | DocumentGenerationController*Test, DocumentGenerationConsumerTest, DocumentGenerationRetryFlowTest, DocumentGenerationCompletion*Test, DocumentGenerationFailureRecovererTest, DocumentConversion*Test, DocumentEngine*Test, Excel*Test, Word*Test, Token*Test, ExternalResourceStripperTest, PoiResourceLimitsTest, LibreOfficeExternalImageContainerTest | VT |
-| FR-GEN-07..11 | GeneratedDocumentLifecycleTest, GeneratedDocumentRegenerateTest, GeneratedDocumentStorageProtectionTest, GeneratedDocumentMarkFailedTest, GeneratedDocumentRequeueTest, GeneratedDocumentSyncTest, GeneratedDocumentSyncAuthorizationTest, GeneratedDocumentMapperRuntimeValuesTest | VT |
+| FR-GEN-07..11 | GeneratedDocumentLifecycleTest, GeneratedDocumentRegenerateTest, GeneratedDocumentStorageProtectionTest, GeneratedDocumentMarkFailedTest, GeneratedDocumentRequeueTest, GeneratedDocumentSyncTest, GeneratedDocumentSyncAuthorizationTest, GeneratedDocumentMapperRuntimeValuesTest; added in v1.1 for FR-GEN-08 (Spec 015): GeneratedDocumentFileNamesTest, PresignedDownloadUrlTest | VT (v1.0 rows); Spec 015 download file name: Implemented | file-name helper: source VERIFIED (`GeneratedDocumentFileNames`); added test files VERIFIED to exist; all results REPORTED; R2 presigned overrides UNKNOWN (U4); D15-17 OPEN for the committed tree | `GeneratedDocumentFileNames`; Spec 015 `plan.md` §2 |
 | FR-GEN-12 | SignatureImageValidatorTest, SignatureServiceImageUploadTest, SignatureServiceStampingTest, SignatureStamper*Test | VT |
 | FR-BLK-01..09 | Spec 011 AC1-AC14 verdict table, `specs/011-…/execution-plan.md` 18.7a (ShipmentDefaults*, ShipmentDocumentSelection*, ShipmentCustomValues*, ShipmentBulk* incl. IT, BulkGenerationReconciliationTest, BulkRequestLimiterTest) | VT |
 | FR-EML-01 | PasswordResetTemplateSeedPostgresTest (seed only) | VI |
@@ -135,7 +145,8 @@ Found while preparing this documentation (DOC-GAP) or carried from the project r
 governance decision. **Dispositions of 2026-10-20** (decisions taken under the user's explicit delegation; Spec 011
 `decisions.md` section 22, evidence `evidence.md` EV-R14-*): DOC-GAP-11, DOC-GAP-09 and the selection/settings part of
 DOC-GAP-01 are fixed in code with tests; DOC-GAP-03 was already mitigated in code; the others have a recorded interim
-disposition and stay open where a product decision or a migration above V32 is needed.
+disposition and stay open where a product decision or a migration above V32 is needed. Observed in v1.1 (VERIFIED,
+migration files): V34, the first migration above V32, did not carry the seed corrections (DOC-GAP-07, DOC-GAP-12).
 
 | ID | Gap | Evidence | Severity (proposed) | Follow-up action | Owner? |
 |---|---|---|---|---|---|
@@ -145,10 +156,10 @@ disposition and stay open where a product decision or a migration above V32 is n
 | DOC-GAP-04 | Order statuses beyond DRAFT have no endpoint | `OrderService` | Low/Medium | **Final (DL-14): DEFERRED WITH RATIONALE.** No status endpoint is invented; orders stay DRAFT until the order workflow is specified | no |
 | DOC-GAP-05 | Email history/read/retry and file-management permissions exist without endpoints (BR-023 deferred) | seed, BUG-REGISTRY BR-023 | Low | **Decided (delegated):** stays deferred with BR-023; the seeded permissions grant nothing and are harmless | no |
 | DOC-GAP-06 | `expenses` and `payments` tables (V9) and `EXPENSE_*`/`PAYMENT_*` permissions without any application code | data model, seed | Low | **Decided (delegated):** out of v1 scope; tables and permissions stay (removing them needs a migration and data check) | no |
-| DOC-GAP-07 | SALES role description names quotations and sales contracts that do not exist | seed | Info | **Final (DL-16):** corrected by `specs/011-…/proposals/post-v32-seed-corrections.sql` with the first migration batch above V32; until then documents describe the actual capability | no |
+| DOC-GAP-07 | SALES role description names quotations and sales contracts that do not exist | seed | Info | **Final (DL-16):** corrected by `specs/011-…/proposals/post-v32-seed-corrections.sql` with the first migration batch above V32; until then documents describe the actual capability. Observed at `5f7a242` (VERIFIED: migration and proposal files): V3 (line 218) still describes SALES as "customers, quotations, sales contracts"; the correction exists only in that proposal file, which is not in `classpath:db/migration`, and V34 does not contain it; whether to apply it is not decided here | no |
 | DOC-GAP-08 | Implemented features without behavioural tests: settings, 20 reference resources, product specifications, government files, email templates, departments, positions, payment methods, expense categories, reports, audit query | [feature inventory](feature-inventory.md) | Low/Medium | add focused tests per area (open engineering backlog; not release-blocking for Spec 011) | no (engineering) |
 | DOC-GAP-09 | `LIBREOFFICE_TIMEOUT_SECONDS` set in both compose files is read by nothing (timeout fixed at 120 s) | compose files, `application*.properties` | Low | **Fixed 2026-10-20:** bound in all three properties files with default 120 (compose sets 120, so no behaviour change); startup refuses a value below 1; LibreOfficeTimeoutPropertyTest | no |
 | DOC-GAP-11 | `RoleService.NEVER_ONBOARDABLE_PERMISSIONS` (permissions an HR-assignable role may never hold) lists `USER_CREATE`, `USER_MANAGE`, `USER_DELETE`, `ROLE_CREATE`, `ROLE_UPDATE`, `ROLE_DELETE`, `ROLE_ASSIGN`, `PERMISSION_MANAGE`, `AUDIT_READ`, `SYSTEM_ADMIN`, `TENANT_MANAGE`; `USER_MANAGE`, `PERMISSION_MANAGE`, `ROLE_ASSIGN`, `SYSTEM_ADMIN`, `TENANT_MANAGE` are not seeded permissions, while seeded `USER_UPDATE` (changes a user's roles), `USER_PURGE`, `ROLE_PURGE`, `PERMISSION_CREATE/UPDATE/DELETE/PURGE` are not blocked; an administrator could therefore create an HR-assignable role that lets HR staff escalate privileges | `RoleService.java` lines 42-46, seed | Medium (security; needs an administrator's mistake) | **Fixed 2026-10-20 (delegated decision):** one shared list of 18 seeded names (user/role/permission create, update, delete, purge; `AUDIT_READ`; `SETTINGS_CREATE/UPDATE/DELETE`; `SYSTEM_SETTING_PURGE`; `SYSTEM_METRICS_READ`); tests RoleServiceNeverOnboardableTest, EmployeeServiceRoleGrantTest, PermissionCatalogueConsistencyPostgresTest; renames of held or system-level permissions refused (DL-15, PermissionServiceSystemNameTest). Correction to the earlier wording: seeded MANAGEMENT already held a listed name (`AUDIT_READ`), see DOC-GAP-12. Live custom roles: operator check B1 | no |
-| DOC-GAP-12 | Seeded MANAGEMENT is `hr_assignable` and holds `AUDIT_READ` (on the list before and after DOC-GAP-11): HR cannot assign it, and a role edit keeping both is refused with 400 | V3/V12 seed, PermissionCatalogueConsistencyPostgresTest | Low (fails closed) | **Final (DL-11):** MANAGEMENT is not HR-assignable (already enforced; pinned by EmployeeServiceRoleGrantTest); no migration needed for safety; the flag is corrected by `specs/011-…/proposals/post-v32-seed-corrections.sql` with the first migration batch above V32 | no |
+| DOC-GAP-12 | Seeded MANAGEMENT is `hr_assignable` and holds `AUDIT_READ` (on the list before and after DOC-GAP-11): HR cannot assign it, and a role edit keeping both is refused with 400 | V3/V12 seed, PermissionCatalogueConsistencyPostgresTest | Low (fails closed) | **Final (DL-11):** MANAGEMENT is not HR-assignable (already enforced; pinned by EmployeeServiceRoleGrantTest); no migration needed for safety; the flag is corrected by `specs/011-…/proposals/post-v32-seed-corrections.sql` with the first migration batch above V32. Observed at `5f7a242` (VERIFIED: migration and proposal files): V12 (lines 11-19) sets `roles.hr_assignable = TRUE` for MANAGEMENT; the correction exists only in that proposal file, which is not in `classpath:db/migration`, and V34, the first migration above V32, does not contain it; that HR cannot assign MANAGEMENT is enforced in code (REPORTED: EmployeeServiceRoleGrantTest, not run in this audit); whether to apply the correction is not decided here | no |
 | DOC-GAP-10 | Existing pages were stale: `docs/README.md` links `user-manual/README.md` and `security/roles-and-permissions.md` (did not exist), states Spring Boot 4.1.0 (working tree 4.1.1, BR-033 uncommitted); `SECURITY-HANDOFF.md` 4 says unauthenticated requests get 403 (now 401) | link check | Info | fixed for the docs index and the two missing pages; handoff note recorded in the SRS NFR-SEC-08 | no |
-| SPEC011-OWNER | Spec 011 release items: acceptance rows, OPDB-1, D-E2/PC-D4, PC-D3..PC-D9, D-H, DEC-08b numbers, amended commit groups, COMMIT-GATE, PC-VERIFY | `specs/011-…/execution-plan.md` 18.5-18.9 | release-blocking for Spec 011 | owner/operator actions in the order of the documentation index | yes |
+| SPEC011-OWNER | Spec 011 closure items still outstanding (v1.1; RECORDED): C-0 closure evidence (no Spec 011 evidence row; the `execution-plan.md` §24.9 residual is not closed; roadmap F3, F15); owner item E2E-D11; owner item E2E-D14; the `spec.md` status line still reads "uncommitted" (roadmap F5, unresolved) | `specs/011-…/execution-plan.md` 18.5-18.9 | release-blocking for Spec 011 | owner/operator actions in the order of the documentation index. Updated in v1.1: the Spec 011 gates are recorded as passed and the closure records still outstanding are listed in the [index, Release gates](../DOCUMENTATION-INDEX.md#release-gates-spec-011) (RECORDED); Spec 011 is not recorded as closed, and the gates authorize no push, release or deployment | yes |

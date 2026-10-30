@@ -1,9 +1,11 @@
 # Documentation index — Almanara EDMS
 
-System-wide documentation set, version 1.0, 2026-10-19. It describes the backend in this repository (branch `main`,
-HEAD `cc32464` plus the uncommitted working tree). It was produced from the code, the configuration, a disposable
-database migrated to V32, and the final regression reports; it was not produced from a user interface (none exists in
-this repository).
+System-wide documentation set, version 1.1, 2026-10-30. Describes the committed `main` at `5f7a242` (RECORDED: the
+session-start repository snapshot and the owner's instruction; not independently verified in this phase). Local
+uncommitted changes present at that snapshot (`docker-compose.yml`, `pom.xml`, untracked files) are not described.
+Version 1.0 (2026-10-19) described `cc32464` plus the then-uncommitted tree; it was produced from the code, the
+configuration, a disposable database migrated to V32, and the final regression reports. No part of this set was
+produced from a user interface (none exists in this repository).
 
 ## Status legend
 
@@ -17,16 +19,40 @@ this repository).
 | **UK** | unknown: cannot be determined from this repository (UI, production data and grants, live third-party behaviour) |
 | **OBS / NT** | (operations guide) observed in files but not executed / not tested here |
 
+The codes above are the v1.0 legacy codes. Rows not changed in v1.1 keep them.
+
+### Evidence labels (v1.1)
+
+Used for facts added or changed in v1.1. These definitions apply to `docs/` only; the records under `specs/` keep
+their own label definitions.
+
+| Label | Meaning |
+|---|---|
+| **VERIFIED** | directly confirmed from inspected implementation or test evidence |
+| **RECORDED** | present in an existing approved document, decision or evidence record |
+| **REPORTED** | stated in a prior handover or report but not independently verified in this audit (all test pass results, until verified in an authorized phase) |
+| **INFERENCE** | reasoned interpretation, not directly established |
+| **UNKNOWN** | insufficient evidence |
+
+Implementation status (separate from the evidence label): **Implemented**, **Partial**, **Requirement only**,
+**Planned**, **Unknown**. Mapping of the legacy codes: VT → Implemented, test result REPORTED; VI → Implemented,
+RECORDED (source read on 2026-10-19); PI → Partial; RO → Requirement only; PR → Planned; UK → UNKNOWN.
+
 ## Documents
 
 | Document | Path | Audience | Content |
 |---|---|---|---|
 | Business Requirements Document | [requirements/BRD.md](requirements/BRD.md) | owner, analysts | objectives, actors, processes, 19 business rules, 13 business requirements, acceptance criteria, constraints, assumptions, 7 open questions |
 | Software Requirements Specification | [requirements/SRS.md](requirements/SRS.md) | engineers, testers | architecture, 69 functional and 16 non-functional requirements, 9 state models, errors, security, integrations, async processing, NFRs, conflicts |
-| API catalogue (generated) | [requirements/api-catalogue.md](requirements/api-catalogue.md) | integrators | all 395 endpoints with authority and handler |
-| Data model (generated) | [requirements/data-model.md](requirements/data-model.md) | engineers, DBAs | 64 tables, columns, keys, constraints |
+| API catalogue (generated) | [requirements/api-catalogue.md](requirements/api-catalogue.md) | integrators | 395 endpoint mappings with authority and handler |
+| Data model (generated) | [requirements/data-model.md](requirements/data-model.md) | engineers, DBAs | 64 tables at V32, columns, keys, constraints |
 | Validation rules (generated) | [requirements/validation-rules.md](requirements/validation-rules.md) | integrators, testers | 72 request types and their constraints |
 | Roles and permissions (generated) | [security/roles-and-permissions.md](security/roles-and-permissions.md) | administrators, security | 6 roles, 268 permissions, matrix, code/seed consistency |
+
+> **Generated appendices are known-stale for Spec 015** (RECORDED: roadmap §8.3 F17, Spec 015 D15-19): the V34
+> column and index, the `numberFormat`, `numberingFormat` and `downloadFileName` DTO fields, and handler line
+> references are missing. The generator is UNKNOWN (not found in the repository). They are to be regenerated, never
+> hand-edited.
 | User manual | [user-manual/user-manual.md](user-manual/user-manual.md) | end users, client developers | every user-facing task, prerequisites, results, errors, troubleshooting |
 | Administrator and operations guide | [operations/admin-operations-guide.md](operations/admin-operations-guide.md) | administrators, operators | configuration, start, access, migration safety, monitoring, recovery |
 | Architecture and decision register | [architecture/architecture-and-decisions.md](architecture/architecture-and-decisions.md) | architects, owner | diagrams, runtime flows, 16 decision records, owner-reserved decisions |
@@ -43,8 +69,9 @@ this repository).
 | Item | Discovered | Documented in | Coverage |
 |---|---|---|---|
 | Modules | 36 | inventory 2, SRS 3 | 36/36 |
-| Endpoints | 395 | API catalogue | 395/395 (generated) |
-| Tables | 64 (+ `flyway_schema_history`) | data model | 64/64 (generated) |
+| Endpoints | 395 endpoint mapping declarations in concrete controllers (VERIFIED 2026-10-30: 402 `@Get/Post/Put/Patch/DeleteMapping` annotations in controller sources, minus the 7 in the abstract `AbstractCrudController`). The effective number of runtime routes has not been independently established (it would include inherited base routes a subclass does not re-declare, which are always denied, Actuator, and springdoc when enabled) | API catalogue | 395/395 (generated) |
+| Tables | 64 tables at the generated V32 baseline (RECORDED, data model dated 2026-10-19). V34 adds one column, one CHECK constraint and one partial unique index, but no table (VERIFIED). The current total has not been independently re-audited. Whether the original count includes `flyway_schema_history` is UNKNOWN | data model | 64/64 (generated, V32) |
+| Tests | v1 run: 275 classes / 2,592 tests, 0 failures (Spec 011 EV-R18-14; REPORTED). 2026-10-30 run: 294 classes / 2,823 tests, 0 failures, on Amazon Corretto 21.0.13.0.11 (handoff §6, roadmap §14.6; REPORTED); recorded as non-qualifying for Spec 015 D15-17 under the owner's instruction of 2026-10-30 to wait for a Java 21 build that officially fixes CVE-2026-91403 and CVE-2026-114820, which that Corretto build (dated 2026-10-20) predates (roadmap §14.6; RECORDED). D15-17 stays OPEN for the committed tree | test inventory (v1 run only) | test-class existence is VERIFIED only where stated; pass results are REPORTED |
 | Request types | 72 | validation rules | 72/72 (generated) |
 | Roles / permissions | 6 / 268 | roles and permissions | complete (generated) |
 | Features | 40 (31 VT, 7 VI, 1 PI, 1 RO) | inventory 3, SRS 4, manual | 40/40 in inventory and SRS; 38/38 user-facing in the manual |
@@ -57,6 +84,8 @@ database, live behaviour of Cloudflare R2 and Microsoft Graph, production capaci
 matter.
 
 ## Validation performed (2026-10-19)
+
+Historical (v1.0, 2026-10-19); not re-run for v1.1.
 
 Script-based checks (a validator kept outside the repository; rerun before relying on a changed page):
 - **Links and anchors**, all 27 Markdown files under `docs/`: every relative link and `#anchor` resolves (GitHub
@@ -85,6 +114,9 @@ Script-based checks (a validator kept outside the repository; rerun before relyi
 
 ## Remaining owner and operator actions (in order)
 
+Historical (2026-10-20). Current owner and operator items: [roadmap](../specs/000-project-roadmap/roadmap.md) §2 and
+§14.6. The list below is kept as it was written.
+
 On 2026-10-20 the user delegated the decisions previously reserved to the owner to the engineering session (Spec 011
 `decisions.md` sections 22 and 23), including task acceptance (23.2 AP-1: delegated acceptance, labelled as such, never
 the owner's signature; the owner may revoke it). What only a person can do, in order (`execution-plan.md` section 22):
@@ -103,12 +135,26 @@ delegated decisions (decisions 22-23); DOC-GAP-08 is engineering backlog.
 
 ## Release gates (Spec 011)
 
-| Gate | State |
-|---|---|
-| G-RELEASE | NOT PASSED (OPDB-1 operator evidence missing; task acceptance is met by the delegated record, AP-1) |
-| PC-DRY | NOT PASSED (a rehearsal ran again on the ninth-session source, EV-R15-10; the gate needs G-RELEASE) |
-| B02-D5 | NOT PASSED as a whole: (a) passed on the frozen lists and final source (EV-R15-7), (b)(i) passed; (b)(ii) runs immediately before each commit |
-| COMMIT-GATE | NOT PASSED |
-| PC-VERIFY | NOT PASSED |
+Updated in v1.1 from the Spec 011 records; the v1.0 table (all gates NOT PASSED) described the state of 2026-10-20.
 
-Spec 011 status: **NOT CLOSED — OWNER ACTION REQUIRED.**
+**Gates, as recorded in Spec 011:**
+
+| Gate | Recorded state | Source (label) |
+|---|---|---|
+| G-RELEASE | PASS, 2026-10-21 | `evidence.md` EV-R21-4 (RECORDED) |
+| PC-DRY | PASS, 2026-10-21 | `evidence.md` EV-R21-5 (RECORDED) |
+| B02-D5 | (a) passed; (b)(ii) no evidence record found | (a) EV-R20-21 (RECORDED); (b)(ii) UNKNOWN |
+| COMMIT-GATE | DONE, C-0..C-13 | `execution-plan.md` §24.9; EV-R21-8, EV-R21-10 (RECORDED) |
+| PC-VERIFY | PASS at `a135ff9` | `evidence.md` EV-R21-11 (RECORDED) |
+
+**Closure records still outstanding:**
+- C-0 shutdown-test residual: the test is committed as `8449d19` (roadmap §14.4), but no Spec 011 evidence row exists
+  and the `execution-plan.md` §24.9 residual is not closed (roadmap F3, F15).
+- Open owner items E2E-D11 and E2E-D14 (`execution-plan.md` §24.9, `decisions.md` §28).
+- `spec.md`'s own status line still reads "uncommitted" (roadmap F5; not reconciled here).
+
+Spec 011 is **not recorded as closed**.
+
+**Authorization:** the gates do not authorize push, release or deployment (`execution-plan.md` §24.9: "Push / release
+/ deployment — not authorized"). Later pushes of `main` were each authorized separately (roadmap §14). No deployment
+target exists (`decisions.md` §30 ENV-D1; RECORDED).

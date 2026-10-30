@@ -2,29 +2,29 @@
 
 | | |
 |---|---|
-| Version | 1.0, 2026-10-19 |
-| Describes | the implemented backend on branch `main`, HEAD `cc32464` plus the uncommitted working tree (Spec 011, AUD-27, S-16, BR-033 `pom.xml`) |
-| Method | every statement was checked against source, configuration, a V1-V32 migrated disposable database, or the final regression reports; each carries a status ([legend](../DOCUMENTATION-INDEX.md#status-legend)) |
-| Companion documents | [BRD](BRD.md), [API catalogue](api-catalogue.md) (all 395 endpoints), [data model](data-model.md) (64 tables), [validation rules](validation-rules.md) (72 request types), [roles and permissions](../security/roles-and-permissions.md), [architecture and decisions](../architecture/architecture-and-decisions.md), [feature inventory](../traceability/feature-inventory.md), [traceability](../traceability/traceability-matrices.md) |
+| Version | 1.1, 2026-10-30 (1.0: 2026-10-19) |
+| Describes | the committed `main` at `5f7a242` (RECORDED: the session-start repository snapshot and the owner's instruction; not independently verified in this phase). Local uncommitted changes present at that snapshot (`docker-compose.yml`, `pom.xml`, untracked files) are not described. Version 1.0 described `cc32464` plus the then-uncommitted tree (Spec 011, AUD-27, S-16, BR-033 `pom.xml`) |
+| Method | v1.0: every statement was checked against source, configuration, a V1-V32 migrated disposable database, or the final regression reports; each carries a status ([legend](../DOCUMENTATION-INDEX.md#status-legend)). v1.1 changes carry the evidence labels of the [index](../DOCUMENTATION-INDEX.md#evidence-labels-v11) |
+| Companion documents | [BRD](BRD.md), [API catalogue](api-catalogue.md) (395 endpoint mappings in concrete controllers; effective runtime route count not established), [data model](data-model.md) (64 tables at the generated V32 baseline; see the [index coverage summary](../DOCUMENTATION-INDEX.md#coverage-summary)), [validation rules](validation-rules.md) (72 request types), [roles and permissions](../security/roles-and-permissions.md), [architecture and decisions](../architecture/architecture-and-decisions.md), [feature inventory](../traceability/feature-inventory.md), [traceability](../traceability/traceability-matrices.md) |
 
 ## 1. Scope
 
 The Almanara EDMS backend is a REST service that manages master data, orders, shipments, document types, templates and
 generated documents, email, HR and finance records for an export company, and generates documents asynchronously. It
-exposes `/api/v1/**` (395 endpoints), Actuator health/metrics, and OpenAPI/Swagger UI only when `API_DOCS_ENABLED=true` (never in the `prod` profile).
+exposes `/api/v1/**` (395 endpoint mappings in concrete controllers; runtime route count not established), Actuator health/metrics, and OpenAPI/Swagger UI only when `API_DOCS_ENABLED=true` (never in the `prod` profile).
 
 Out of scope of this repository and of this SRS: any user interface (none exists here), the external documentation
 site named in the README (not inspected), deployment infrastructure beyond the Docker files in the repository.
 
 ## 2. System overview and architecture
 
-Modular monolith, one Maven module, root package `com.almanara.edms`, Java 21, Spring Boot 4.1 (4.1.0 at HEAD; 4.1.1 in
-the uncommitted BR-033 `pom.xml`), Hibernate 7, Jackson 3. Detailed diagrams and decisions:
+Modular monolith, one Maven module, root package `com.almanara.edms`, Java 21, Spring Boot 4.1 (4.1.1 per the developer
+handoff; not re-checked against the committed `pom.xml`; REPORTED), Hibernate 7, Jackson 3. Detailed diagrams and decisions:
 [architecture and decisions](../architecture/architecture-and-decisions.md).
 
 | Concern | Implementation | Status |
 |---|---|---|
-| Persistence | PostgreSQL 16, schema `edms`, Flyway V1-V32 (no target pin since 2026-10-25; V33 parked outside the migration classpath, Spec 011 §31) | VT |
+| Persistence | PostgreSQL 16, schema `edms`, Flyway V1-V32 and V34 (no target pin since 2026-10-25; version 33 unused: the parked Ledger file, outside `classpath:db/migration`, Spec 011 §31, Spec 015 FR-M01; chain VERIFIED from the migration folder) | VT |
 | Cache, token blacklist, throttling | Redis (Lettuce) | VT |
 | Asynchronous work | transactional outbox table + RabbitMQ (publisher confirms) | VT |
 | File storage | Cloudflare R2 through the AWS S3 SDK (`R2FileStorageService`), or local storage (`LocalFileStorageService`) | VT (R2 config), VI (local) |
@@ -51,9 +51,9 @@ Each requirement: ID, statement, evidence, status. "Endpoint" paths are relative
 | FR-SEC-04 | Every other request needs `Authorization: Bearer <access token>` of an active user; a disabled or locked user, or a revoked session, is refused (401) | `JwtAuthenticationFilter`, JwtAuthenticationFilterTest | VT |
 | FR-SEC-05 | `POST auth/register` creates the first user as ADMINISTRATOR only while no user exists (serialized on the ADMINISTRATOR role row); afterwards 403 | `AuthService.register`, AuthBootstrapRegistrationPostgresTest | VT |
 | FR-SEC-06 | `POST auth/forgot-password` sends a reset link using the seeded `password_reset` email template (same answer whether or not the email exists); `POST auth/reset-password` with token and new password (min 8) | `PasswordResetService`, V15 | VT |
-| FR-SEC-07 | Login is throttled per username+IP (5 / 15 min), per username (20 / 15 min), per IP (100 / 15 min); forgot-password per email (3 / h); reset-password per IP (30 / 15 min); 429 when exceeded; if Redis is unavailable the protected operations fail closed (503) | `LoginThrottleService`, `app.auth.throttle.*`, SecurityRedisOutageFlowTest | VT |
+| FR-SEC-07 | Login is throttled per username+IP (5 / 15 min), per username (20 / 15 min), per IP (100 / 15 min); forgot-password per email (3 / h); reset-password per IP (30 / 15 min); 429 when exceeded. Behaviour when Redis is unavailable, per mechanism (corrected in v1.1): (a) throttling of login, forgot-password and reset-password: the counters are skipped and the request proceeds, with a WARN logged (`LoginThrottleService`, class comment and `fail open` comment); (b) access-token blacklist check on each request: a token that cannot be checked is not authenticated, the request continues unauthenticated, and protected endpoints answer 503 (`JwtAuthenticationFilter`, `AuthenticationUnavailableEntryPoint`); (c) refresh tokens are stored in the database (`RefreshTokenService` uses `RefreshTokenRepository`), and refresh is expected to work without Redis (REPORTED: `SecurityRedisOutageFlowTest.loginAndRefreshDoNotDependOnRedis`); (d) logout revokes the refresh-token family and writes the audit row, then answers 503 "Logout could not be completed, please try again" if the access token could not be blacklisted (`AuthService.logout`) | `LoginThrottleService`, `JwtAuthenticationFilter`, `AuthenticationUnavailableEntryPoint`, `AuthService`, `app.auth.throttle.*` (source VERIFIED 2026-10-30); SecurityRedisOutageFlowTest (results REPORTED) | VT |
 | FR-SEC-08 | Users: CRUD (`users/**`), status `PATCH users/{id}/status` (ENABLED, DISABLED, LOCKED), role assignment; password min 8 | `UserService`, UserServiceStatusTest | VT |
-| FR-SEC-09 | Roles and permissions: CRUD, add/remove/patch a role's permissions. The ADMINISTRATOR role cannot be updated, deleted or re-permissioned. An HR-assignable role can never hold the 18 seeded system-level permissions of `NEVER_ONBOARDABLE_PERMISSIONS` (user, role and permission create/update/delete/purge, `AUDIT_READ`, `SETTINGS_CREATE/UPDATE/DELETE`, `SYSTEM_SETTING_PURGE`, `SYSTEM_METRICS_READ`; one list shared by `RoleService` and `EmployeeService`; DOC-GAP-11 fixed 2026-10-20). Seeded MANAGEMENT holds `AUDIT_READ` and therefore cannot be assigned by HR (DOC-GAP-12, decided: not HR-assignable). A permission held by an active role, or with a system-level name, cannot be renamed (400; DL-15) | `RoleService`, `EmployeeService`, `PermissionService`, RoleServiceNeverOnboardableTest, EmployeeServiceRoleGrantTest, PermissionServiceSystemNameTest, PermissionCatalogueConsistencyPostgresTest, RoleServiceProtectionTest, RoleServicePermissionGrantTest | VT |
+| FR-SEC-09 | Roles and permissions: CRUD, add/remove/patch a role's permissions. The ADMINISTRATOR role cannot be updated, deleted or re-permissioned. An HR-assignable role can never hold the 18 seeded system-level permissions of `NEVER_ONBOARDABLE_PERMISSIONS` (user, role and permission create/update/delete/purge, `AUDIT_READ`, `SETTINGS_CREATE/UPDATE/DELETE`, `SYSTEM_SETTING_PURGE`, `SYSTEM_METRICS_READ`; one list shared by `RoleService` and `EmployeeService`; DOC-GAP-11 fixed 2026-10-20). Seeded MANAGEMENT holds `AUDIT_READ` and therefore cannot be assigned by HR (DOC-GAP-12, decided: not HR-assignable). Observed at `5f7a242` (VERIFIED: migration and proposal files): V12 (lines 11-19) sets `roles.hr_assignable = TRUE` for MANAGEMENT; the DL-11 correction exists only in `specs/011-…/proposals/post-v32-seed-corrections.sql`, which is not in `classpath:db/migration`, and V34, the first migration above V32, does not contain it; that HR cannot assign MANAGEMENT is enforced in code (REPORTED: EmployeeServiceRoleGrantTest, not run in this audit); whether to apply the correction is not decided here. A permission held by an active role, or with a system-level name, cannot be renamed (400; DL-15) | `RoleService`, `EmployeeService`, `PermissionService`, RoleServiceNeverOnboardableTest, EmployeeServiceRoleGrantTest, PermissionServiceSystemNameTest, PermissionCatalogueConsistencyPostgresTest, RoleServiceProtectionTest, RoleServicePermissionGrantTest | VT |
 
 ### 4.2 Audit (FR-AUD)
 
@@ -101,12 +101,13 @@ Each requirement: ID, statement, evidence, status. "Endpoint" paths are relative
 | ID | Requirement | Evidence | Status |
 |---|---|---|---|
 | FR-DOC-01 | Document types (code ≤ 20, name, description, default template, numbering columns) | DocumentTypeIT | VT |
-| FR-DOC-02 | Numbering configuration per type: prefix ≤ 10 (required), suffix, padding ≥ 1, start ≥ 1, reset NEVER/YEARLY/MONTHLY, number format COMPACT (default) or DASHED (`CI-202610-00001`; code 2-10 upper-case letters/digits, no suffix); the counter is per period in `app.numbering.zone` (Africa/Cairo), taken under a row lock, never moves to an earlier period, and skips numbers already held by a document; an issued series cannot change its scheme and overlapping schemes are refused (409); manual numbers must match the type's scheme (400) and be unused (409) (Spec 015) | NumberingService, NumberingCounterRacePostgresTest, NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest | VT |
+| FR-DOC-02 | Numbering configuration per type: prefix ≤ 10 (required), suffix, padding ≥ 1, start ≥ 1, reset NEVER/YEARLY/MONTHLY, number format COMPACT (default) or DASHED (`CI-202610-00001`; code 2-10 upper-case letters/digits, no suffix); the counter is per period in `app.numbering.zone` (Africa/Cairo), taken under a row lock, never moves to an earlier period, and skips numbers already held by a document; an issued series cannot change its scheme and overlapping schemes are refused (409); manual numbers must match the type's scheme (400) and be unused (409) (Spec 015). Full contract: Spec 015 FR-N01..FR-N21 (authoritative). A request that omits the format creates COMPACT (FR-N03, D15-01). An allocation whose number would exceed 50 characters is 409 and is never truncated (FR-N12) | NumberingService, NumberingCounterRacePostgresTest, NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest | VT |
 | FR-DOC-03 | A type whose numbering is inactive cannot create documents (refused before any number is taken) | NumberingDeactivatedIT, BR-012 | VT |
 | FR-DOC-04 | Templates belong to a document type and a format; versions are DRAFT or PUBLISHED; source types DESIGNER, UPLOADED_EXCEL, UPLOADED_WORD, UPLOADED_PDF; publishing a version makes it the one used | `TemplateVersionService`, TemplateCreationFormatRulesTest | VT |
 | FR-DOC-05 | Template mapper: `upload-and-analyze` stores the uploaded Excel/Word file in a temporary area and returns the tokens/cells found; `create-from-mapping` builds the template and version from the mapping (field, block, collection, runtime mappings, signature location) | `TemplateMappingService`, TemplateMappingTempFileTest, spec 002 | VT |
 | FR-DOC-06 | `GET template-versions/{id}/preview`, `/file`, `/analysis`, `latest` | TemplateVersionController | VI |
 | FR-DOC-07 | Data selection: per generated document, rows and fields of registered tables (`document-selections/**`); row limits (`app.document.max-selected-rows` 5000, child 5000, expanded 10000, rendered 50000); reading a table needs that table's read authority | DocumentSelectionLifecycleTest, DocumentSelectionRowLimitTest, DocumentSelectionRelationAuthorizationTest | VT |
+| FR-DOC-08 | Manual document numbers (new in v1.1): `POST documents` (`DOCUMENT_CREATE`) accepts an optional `documentNumber` (at most 50 characters). Blank or absent: the next number is allocated. Otherwise the number is validated (Spec 015 FR-N11; 400) under the configuration locks (FR-N11c), refused if already registered (409, FR-N11b), and reserved by inserting the document; automatic allocation then skips it (FR-N11a, FR-N17). A number issued by `POST numbering/generate/{code}` without a document is not registered (FR-N11b). `DocumentGenerationRequest` has no number field | `GeneratedDocumentService.create`, `GeneratedDocumentController.create`, `GeneratedDocumentRequest.documentNumber`, `NumberingService.checkManualNumber` (source VERIFIED 2026-10-30); Spec 015 FR-N11..N11c, FR-N17 (RECORDED); NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest (existence VERIFIED; results REPORTED) | Implemented; D15-17 OPEN for the committed tree |
 
 ### 4.8 Document generation and lifecycle (FR-GEN)
 
@@ -119,7 +120,7 @@ Each requirement: ID, statement, evidence, status. "Endpoint" paths are relative
 | FR-GEN-05 | `POST documents/{id}/requeue` queues a DRAFT or FAILED document again (no new document) | GeneratedDocumentRequeueTest, DocumentGenerationControllerRequeueTest | VT |
 | FR-GEN-06 | External resources in templates (remote images, links) are stripped before conversion; POI resource limits apply | ExternalResourceStripperTest, PoiResourceLimitsTest, LibreOfficeExternalImageContainerTest | VT |
 | FR-GEN-07 | Status `PATCH documents/{id}/status`: see section 6.2; PROCESSING, COMPLETED and FAILED are set only by the system; PENDING_APPROVAL, APPROVED and ISSUED need a generated file | GeneratedDocumentLifecycleTest | VT |
-| FR-GEN-08 | `GET documents/{id}/download` streams the file (`no-store`) as `{documentNumber}.{extension}` with the extension's content type; `GET documents/{id}/presigned-url?expirySeconds=` (1..3600, default 300) returns a time-limited URL that requests the same name and type; both need `DOCUMENT_DOWNLOAD`, the document's data read access, and a generated file; document responses carry the same name as `downloadFileName` (Spec 015) | GeneratedDocumentStorageProtectionTest, GeneratedDocumentFileNamesTest, PresignedDownloadUrlTest | VT |
+| FR-GEN-08 | `GET documents/{id}/download` streams the file (`no-store`) as `{documentNumber}.{extension}` with the extension's content type; `GET documents/{id}/presigned-url?expirySeconds=` (1..3600, default 300) returns a time-limited URL that requests the same name and type; both need `DOCUMENT_DOWNLOAD`, the document's data read access, and a generated file; document responses carry the same name as `downloadFileName` (Spec 015). Whether Cloudflare R2 honours the presigned name and type overrides is NOT VERIFIED (Spec 015 FR-F08, U4; rollout gate D15-16; UNKNOWN); local storage returns its plain URL. The existing `fileName` keeps its stored meaning (FR-F07) | GeneratedDocumentStorageProtectionTest, GeneratedDocumentFileNamesTest, PresignedDownloadUrlTest | VT |
 | FR-GEN-09 | `POST documents/{id}/regenerate` replaces the file by an uploaded one (PDF, XLSX, XLSM, XLS, DOCX validated by extension, type and content) for DRAFT, COMPLETED or FAILED documents; the document's minor version is incremented and the change audited | GeneratedDocumentRegenerateTest | VT |
 | FR-GEN-10 | `PUT documents/{id}/runtime-values` replaces the runtime values (free key/value map) | GeneratedDocumentMapperRuntimeValuesTest | VT |
 | FR-GEN-11 | Synced documents read live master data; `PATCH documents/{id}/unsync?confirm=true` freezes a snapshot (irreversible); `GET data` returns live or snapshot data, `GET/PUT snapshot` reads/edits the snapshot of an unsynced editable document | GeneratedDocumentSyncTest | VT |
@@ -147,7 +148,7 @@ Summary here.
 | ID | Requirement | Evidence | Status |
 |---|---|---|---|
 | FR-EML-01 | Email templates CRUD (name ≤ 50, subject ≤ 255, body); `{{variable}}` placeholders | `EmailTemplateController` | VI |
-| FR-EML-02 | `POST emails` (`EMAIL_SEND`): to/cc/bcc lists, single-line subject ≤ 255, HTML body (sanitized), optional text body, attachments = generated documents the caller may read, optional shipment/customer link; at most 50 recipients, 10 attachments of at most 3 MB each, 500000 body characters (`app.email.max-*`); stored QUEUED with an outbox event in one transaction; 202 | `EmailController`, `EmailService`, EmailControllerTest, EmailHtmlSanitizerTest | VT |
+| FR-EML-02 | `POST emails` (`EMAIL_SEND`): to/cc/bcc lists, single-line subject ≤ 255, HTML body (sanitized), optional text body, attachments = generated documents the caller may read, optional shipment/customer link; at most 50 recipients, 10 attachments of at most 3 MB each, 500000 body characters (`app.email.max-*`); stored QUEUED with an outbox event in one transaction; 202. Newly queued attachments use the derived `{documentNumber}.{ext}` name and content type; emails already queued keep their snapshot (Spec 015 FR-F07; RECORDED) | `EmailController`, `EmailService`, EmailControllerTest, EmailHtmlSanitizerTest | VT |
 | FR-EML-03 | Delivery worker claims QUEUED → PROCESSING, reads attachments from storage, sends via Microsoft Graph, marks SENT; a failure releases the claim and retries (1-5 s back-off), then FAILED and dead-letter; a worker that dies leaves PROCESSING, recovered after the lease (30 min) by the recovery job (every 60 s), up to 5 attempts | `EmailDeliveryWorker`, `JpaEmailDeliveryStore`, EmailDeliveryWorkerTest, EmailPersistencePostgresTest | VT |
 | FR-EML-04 | Legacy `POST email/send/sync` and `email/send/async`: one recipient, a named template with variables, optional document attachment | `EmailSendController`, EmailSendControllerAuthorizationTest | VT |
 | FR-EML-05 | Bounces go to `microsoft.graph.bounce-email` | config | VI (part of FEAT-34) |
@@ -175,8 +176,8 @@ Summary here.
 
 ## 5. Roles and permissions
 
-Permission-based; 6 seeded roles, 268 permissions, 423 grants:
-[roles and permissions](../security/roles-and-permissions.md). Deny by default for the inherited CRUD handlers (`denyAll()` in `AbstractCrudController`); every other handler must carry its own `@PreAuthorize`, which ControllerAuthorizationGuardTest enforces structurally; at URL level every request except the public paths needs authentication (`anyRequest().authenticated()`). Known inconsistency: 2 endpoints (deleted list and purge of generated documents) reference authorities that are not
+Permission-based; 6 seeded roles, 268 permissions, 423 grants (RECORDED, generated at V32; V34 adds no permission:
+VERIFIED): [roles and permissions](../security/roles-and-permissions.md). Deny by default for the inherited CRUD handlers (`denyAll()` in `AbstractCrudController`); every other handler must carry its own `@PreAuthorize`, which ControllerAuthorizationGuardTest enforces structurally; at URL level every request except the public paths needs authentication (`anyRequest().authenticated()`). Known inconsistency: 2 endpoints (deleted list and purge of generated documents) reference authorities that are not
 seeded and stay closed on purpose (DOC-GAP-01, remaining part); 21 seeded permissions are referenced by no endpoint.
 
 ## 6. State models
@@ -266,13 +267,15 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 | Unexpected | 500 (generic message) |
 | Authentication store (Redis) unavailable; bulk capacity reached | 503 |
 
+Numbering and manual-number messages and statuses: Spec 015 `spec.md` §3.7 (RECORDED).
+
 ## 10. Security requirements (NFR-SEC)
 
 | ID | Requirement | Evidence | Status |
 |---|---|---|---|
 | NFR-SEC-01 | Stateless JWT; CSRF disabled (no cookies); CORS limited to `app.cors.allowed-origins` (`CORS_ALLOWED_ORIGINS` in prod) | `SecurityConfig` | VT |
 | NFR-SEC-02 | Inherited CRUD handlers deny by default; every other handler declares method security (structural guard test); everything else needs authentication | ControllerAuthorizationGuardTest, CrudEndpointAuthorizationTest | VT |
-| NFR-SEC-03 | Brute-force protection (FR-SEC-07); fail closed on Redis outage | SecurityRedisOutageFlowTest | VT |
+| NFR-SEC-03 | Brute-force protection (FR-SEC-07). Redis-outage behaviour differs per mechanism; see FR-SEC-07 (a)-(d) | SecurityRedisOutageFlowTest (results REPORTED) | VT |
 | NFR-SEC-04 | Secrets only from the environment (`JWT_SECRET`, `R2_*`, `GRAPH_*`, DB password); R2 credentials have no defaults | `application-*.properties`, 18ed966, R2StorageConfigurationTest | VT |
 | NFR-SEC-05 | Uploaded and generated files are validated by content, not only by extension; storage keys of generated files are system-assigned and protected | GeneratedDocumentStorageProtectionTest, TemplateStorageKeyEnforcementTest | VT |
 | NFR-SEC-06 | Email HTML is sanitized; legacy path escapes variables | EmailHtmlSanitizerTest (98), GraphEmailServiceHtmlEscapingTest | VT |
@@ -286,7 +289,7 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 | PostgreSQL 16 | all persistent data | `spring.datasource.*`, `DB_*` | VT |
 | Redis | caches, access-token blacklist, throttling | `REDIS_HOST/PORT` | VT |
 | RabbitMQ | queues `edms.document.queue`, `edms.email.delivery.queue`, `edms.email.queue` (legacy) with DLX/DLQ; publisher confirms | `RABBITMQ_*` | VT |
-| Cloudflare R2 (S3 API) | template files, generated files, government files, signature images; presigned URLs | `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET` | VT (config), VI (live service not tested) |
+| Cloudflare R2 (S3 API) | template files, generated files, government files, signature images; presigned URLs | `R2_ENDPOINT`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET` | VT (config), VI (live service not tested); presigned name and type overrides UNKNOWN (Spec 015 U4) |
 | Microsoft Graph | sending mail as `GRAPH_SENDER_EMAIL` | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET` | VT with a mocked client; live tenant UK |
 | LibreOffice | Office → PDF conversion (`soffice`, 120 s timeout, 2 concurrent) | `LIBREOFFICE_BINARY` | VT (container image) |
 
@@ -294,7 +297,7 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 
 | Mechanism | Detail | Status |
 |---|---|---|
-| Transactional outbox | business change and outbox row commit together; after commit a bounded fast-path pool (2 threads, queue 500) publishes; the poller (every 5 s, rows older than 2 s) publishes the rest; FAILED rows retried after 1 h up to 5 attempts; SENT rows purged daily 03:00 after 30 days | VT (AUD-27 fix, Spec 011 EV-R13) |
+| Transactional outbox | business change and outbox row commit together; after commit a bounded fast-path pool (2 threads, queue 500) publishes; the poller (every 5 s, rows older than 2 s) publishes the rest; FAILED rows retried after 1 h up to 5 attempts; SENT rows purged daily 03:00 after 30 days. A job every 10 minutes first marks FAILED any document whose latest generation message has used all its publish attempts (the document can then be requeued), then resets FAILED messages older than 1 hour to PENDING, up to 5 attempts (`OutboxMessagePublisher.retryFailedMessages`; VERIFIED 2026-10-30) | VT (AUD-27 fix, Spec 011 EV-R13) |
 | Document generation consumer | prefetch 1, 2-8 consumers, stateless retry with back-off 2-15 s, recoverer marks FAILED; DLQ listener | VT |
 | Email delivery worker | prefetch/concurrency configurable (2-4 default), retry 1-5 s, recoverer FAILED + DLQ; recovery job every 60 s with a 30-minute lease, max 5 attempts | VT |
 | Legacy email listener | `edms.email.queue`, 2 retries, then DLQ | VT |
@@ -309,7 +312,7 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 | NFR-CAP-01 | At most 4 concurrent bulk requests per instance; outbox fast path ≤ 2 connections | DEC-08b, AUD-27 | VT |
 | NFR-REL-01 | Every document generation or email is delivered at least once (outbox + poller + recovery); consumers are idempotent (generation attempt check, email claim) | outbox, consumer tests | VT |
 | NFR-LIM-01 | Upload ≤ 10 MB (request ≤ 12 MB); row limits 5000/5000/10000/50000; LibreOffice 120 s; presigned URL ≤ 3600 s; list page size default 20 (signatures max 100) | config, UploadLimitTest, DocumentRowLimitTest | VT |
-| NFR-DATA-01 | Schema changes only by Flyway; validate on migrate; no Flyway target: pending migrations discovered at `classpath:db/migration` are applied at startup (V1-V32); Hibernate `validate` (base and dev properties) or `none` (prod; the compose files also force `none`) | FlywayTargetGuardTest, FlywayValidationPolicyConfigTest | VT |
+| NFR-DATA-01 | Schema changes only by Flyway; validate on migrate; no Flyway target: pending migrations discovered at `classpath:db/migration` are applied at startup (V1-V32, V34); Hibernate `validate` (base and dev properties) or `none` (prod; the compose files also force `none`) | FlywayTargetGuardTest, FlywayValidationPolicyConfigTest | VT |
 | NFR-OBS-01 | Health, Prometheus metrics, structured logs (no exception text to clients); client errors (unknown route, wrong method or media type, missing parameter) keep their 4xx status instead of a logged 500 | ActuatorAuthorizationTest, E2eFindingsRegressionIT (E2E-F1/F2) | VT |
 | NFR-PORT-01 | Runs in Docker (`Dockerfile.dev/prod`, compose files) with LibreOffice in the image | Docker files | VI (image not reproducible: floating base tag, unpinned packages; Spec 011 O3) |
 
@@ -323,9 +326,9 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 | DOC-GAP-04 | Order statuses beyond DRAFT have no endpoint (deferred to a later workflow change) | FR-ORD-04 |
 | DOC-GAP-05 | Email history/retry and file-management permissions without endpoints | FR-EML-06 |
 | DOC-GAP-06 | Expenses and payments schema without application code | FR-FIN-05 |
-| DOC-GAP-07 | The SALES role names quotations and sales contracts; none exist | BRD Q-04 |
+| DOC-GAP-07 | The SALES role names quotations and sales contracts; none exist. Observed at `5f7a242` (VERIFIED: migration and proposal files): V3 (line 218) still describes SALES as "customers, quotations, sales contracts"; the DL-16 correction exists only in `specs/011-…/proposals/post-v32-seed-corrections.sql`, which is not in `classpath:db/migration`, and V34 does not contain it; whether to apply it is not decided here | BRD Q-04 |
 | DOC-GAP-08 | Several implemented features have no behavioural tests | [feature inventory](../traceability/feature-inventory.md) |
 | DOC-GAP-11 | The HR-assignable block list named five permissions that do not exist and missed seeded administration permissions (fixed 2026-10-20) | FR-SEC-09 |
-| DOC-GAP-12 | Seeded MANAGEMENT is HR-assignable but holds `AUDIT_READ`, so HR cannot assign it (decided: not HR-assignable; flag corrected by a later migration) | FR-SEC-09 |
+| DOC-GAP-12 | Seeded MANAGEMENT is HR-assignable but holds `AUDIT_READ`, so HR cannot assign it (decided: not HR-assignable; the stored flag has not been corrected by any migration — see FR-SEC-09) | FR-SEC-09 |
 
 Follow-up actions: [traceability matrix 5](../traceability/traceability-matrices.md#5-gaps-to-follow-up-actions).

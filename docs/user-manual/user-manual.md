@@ -1,7 +1,10 @@
 # User manual — Almanara EDMS
 
-Version 1.0, 2026-10-19. Describes the behaviour of the backend on branch `main` (HEAD `cc32464` plus uncommitted
-work). Status legend: [documentation index](../DOCUMENTATION-INDEX.md#status-legend).
+Version 1.1, 2026-10-30 (1.0: 2026-10-19). Describes the behaviour of the committed `main` at `5f7a242` (RECORDED: the
+session-start repository snapshot and the owner's instruction; not independently verified in this phase). Local
+uncommitted changes present at that snapshot (`docker-compose.yml`, `pom.xml`, untracked files) are not described.
+Version 1.0 described `cc32464` plus the then-uncommitted tree. Status legend and evidence labels:
+[documentation index](../DOCUMENTATION-INDEX.md#status-legend).
 
 ## 1. About this manual
 
@@ -50,8 +53,8 @@ session of that login was ended for safety: sign in again and tell your administ
 ### 2.5 Too many attempts (FEAT-04)
 After 5 failed sign-ins for one username from one network address within 15 minutes (or more broadly 20 per username,
 100 per address), sign-in is refused with **429 Too Many Requests** until the window passes. Password-reset requests
-are limited to 3 per email per hour, and password resets to 30 per network address per 15 minutes. If the sign-in service reports it is unavailable (503), the protection store is
-down: try later and inform your administrator.
+are limited to 3 per email per hour, and password resets to 30 per network address per 15 minutes. If the system answers 503 while you are signed in, or when you sign out, a
+supporting service is unavailable: try again later and tell your administrator.
 
 ## 3. Administration
 
@@ -159,10 +162,28 @@ delete. A shipment shows and changes only its own files, and a deleted file can 
 ### 7.1 Document types and numbering (FEAT-20) — *Needs* `DOCUMENT_TYPE_*`
 1. Create a document type: name required, code (up to 20), description.
 2. Give it numbering: prefix (required, up to 10), suffix, padding (digits), first number, reset NEVER, YEARLY or
-   MONTHLY. Numbers look like `<prefix><zero-padded number><suffix>` and restart per year or month (Cairo time).
+   MONTHLY, and a number format. If you choose no format, the format is **compact**.
+   - **Compact:** the prefix, then the suffix (if any), then the period (the two-digit year for YEARLY, or year and
+     month for MONTHLY), then the zero-padded number.
+   - **Dashed** (only if you choose it): `<code>-<yyyyMM>-<number>` (MONTHLY), `<code>-<yyyy>-<number>` (YEARLY) or
+     `<code>-<number>` (NEVER), for example `CI-202610-00001`. The code is 2-10 capital letters or digits starting
+     with a letter, and a dashed scheme has no suffix.
+
+   Periods follow Cairo time. Once a series has issued a number, its scheme cannot be changed (409). A scheme that
+   could produce another configuration's numbers is refused (409).
 3. A type whose numbering is inactive cannot produce documents.
 4. Five HR document types are present in a new installation (offer letter, employment contract, payslip, experience
    letter, warning letter), without numbering or templates.
+
+### 7.1a Give a document your own number — *Needs* `DOCUMENT_CREATE`
+When you create a document (`POST /documents`), you may enter its number (`documentNumber`); leave it empty to get the
+next number.
+- Allowed: letters, digits and `. _ / -`, up to 50 characters, starting with a letter or digit.
+- If the document type has numbering, the number must fit its scheme (400; the message shows an example).
+- A number that is already used is refused (409).
+- Once the document is created, the number is reserved, and automatic numbering skips it.
+
+The generate operation (7.4) has no field for a number of your own.
 
 ### 7.2 Templates (FEAT-21) — *Needs* `TEMPLATE_CREATE` / `TEMPLATE_READ` / `TEMPLATE_PUBLISH`
 1. **Upload and analyse** an Excel or Word file (`POST /template-mapper/upload-and-analyze`): the system lists the
@@ -199,6 +220,8 @@ fields. Limits: 5000 selected rows per table, 50000 rendered rows. You can only 
   approval (409 "has not been generated yet").
 - **Download** the file (`GET /documents/{id}/download`) or get a temporary link valid 1 second to 1 hour, 5 minutes by
   default (`GET /documents/{id}/presigned-url`). *Needs* `DOCUMENT_DOWNLOAD` and read access to the document's data.
+  The file is named after the document number, for example `CI-202610-00001.pdf`, also for documents generated before
+  this change. The temporary link requests the same name (whether the storage service honours it is not verified).
 - **Replace the file** with one you edited (`POST /documents/{id}/regenerate`, a PDF, XLSX, XLSM, XLS or DOCX file):
   allowed for DRAFT, COMPLETED or FAILED documents; the document's version goes up.
 - **Change runtime values:** `PUT /documents/{id}/runtime-values`.
@@ -262,7 +285,8 @@ is present in a new installation.
    characters; unsafe content is removed), optional plain text, attached generated documents (at most 10, each at
    most 3 MB), optionally the shipment or customer it concerns.
 2. The system accepts it at once (202) and sends it in the background through the company mailbox. If sending fails it
-   retries automatically; an email that could not be sent after its attempts is marked FAILED.
+   retries automatically; an email that could not be sent after its attempts is marked FAILED. Attachments of newly
+   queued emails are named after their document numbers.
 3. There is currently no screen operation to view sent emails or retry one (DOC-GAP-05).
 4. Older "send with template" operations (`/email/send/sync`, `/email/send/async`) send one templated email to one
    address.
@@ -308,6 +332,9 @@ shipment statistics (`/reports/shipments`). Figures may be a few minutes old (ca
 | 403 | your role lacks a permission or read access to the data | ask your administrator; for bulk generation the response lists the permissions |
 | 404 | the record does not exist, was deleted, or (signatures) is not yours | check the id |
 | 409 | duplicate (email, number, username), record cannot be changed in its state, or the document has no file yet | read the message |
+| 400 "does not match the numbering format…" | your number does not fit the type's scheme | use the example in the message |
+| 409 "Document number already exists" | the number is already used | choose another, or leave it empty |
+| 409 "Cannot change an issued numbering series" or "…has no number left" | the scheme of an issued series cannot change, or the series is exhausted | ask your administrator |
 | 413 | upload larger than 10 MB | use a smaller file |
 | 422 | the template file is not valid | fix the template and upload again |
 | 429 | too many attempts | wait as long as the `Retry-After` header says, otherwise 15 minutes (sign-in) or 1 hour (password-reset request) |

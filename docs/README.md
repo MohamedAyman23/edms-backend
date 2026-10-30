@@ -1,17 +1,17 @@
-# Raabit Trade Documentation
+# Almanara EDMS Documentation
 
-Welcome to the **Raabit Trade Export Documentation Management System (EDMS)** documentation.
+Welcome to the **Almanara Export Documentation Management System (EDMS)** documentation.
 
 ## Table of Contents
 
-**Start here: [Documentation index](./DOCUMENTATION-INDEX.md)** — BRD, SRS, user manual, operations guide, architecture and decisions, traceability (2026-10-19, verified against the code).
+**Start here: [Documentation index](./DOCUMENTATION-INDEX.md)** — BRD, SRS, user manual, operations guide, architecture and decisions, traceability (version 1.1, 2026-10-30; evidence labels in the index).
 
-1. [API Documentation](./api/README.md)
-2. [Architecture](./architecture/README.md)
-3. [Deployment Guide](./deployment/README.md)
-4. [User Manual](./user-manual/README.md)
+1. API: [API catalogue](./requirements/api-catalogue.md) (generated; known-stale for Spec 015) and [Document management API](./api/documents.md)
+2. [Architecture and decisions](./architecture/architecture-and-decisions.md)
+3. Deployment and operations: [Administrator and operations guide](./operations/admin-operations-guide.md) and [Environment variables](./deployment/environment-variables.md)
+4. [User manual](./user-manual/user-manual.md)
 5. [Development Guide](./development/setup-guide.md)
-6. [Security](./security/README.md)
+6. [Roles and permissions](./security/roles-and-permissions.md)
 
 ## Quick Links
 
@@ -24,7 +24,7 @@ Welcome to the **Raabit Trade Export Documentation Management System (EDMS)** do
 
 ## Project Overview
 
-The **Raabit Trade EDMS** is a comprehensive export documentation management system designed for agricultural export companies. It manages:
+The **Almanara EDMS** is a comprehensive export documentation management system designed for agricultural export companies. It manages:
 
 - Master Data (Customers, Products, Suppliers, Ports, etc.)
 - Document Generation (PDF/Excel)
@@ -38,7 +38,7 @@ The **Raabit Trade EDMS** is a comprehensive export documentation management sys
 | Layer | Technology |
 |-------|------------|
 | Language | Java 21 |
-| Framework | Spring Boot 4.1 (4.1.0 at HEAD `cc32464`; 4.1.1 in the uncommitted BR-033 `pom.xml`) |
+| Framework | Spring Boot 4.1 (4.1.1 per the developer handoff; not re-checked against the committed `pom.xml`) |
 | Security | Spring Security + JWT |
 | Database | PostgreSQL 16 |
 | Migration | Flyway |
