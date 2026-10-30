@@ -1,0 +1,18 @@
+label=mutant-download
+started=2026-10-29T15:47:17+03:00
+copy=<SCRATCH-THIS>\s015\run-mutant-download\copy (src, pom.xml, 3 compose files, 2 Dockerfiles; no .env, no target)
+JAVA_HOME=<SCRATCH-PREV>\spec015-j21-592f19b99d9c\jdk\extracted\jdk21.0.13_0 (process-local)
+env removed (values never read): JWT_SECRET MAIL_USERNAME MAIL_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD CLAUDE_CODE_MESSAGING_TOKEN
+command=mvn -o -B -ntp test -Dtest=GenerateToDownloadE2ePostgresTest -Dsurefire.failIfNoSpecifiedTests=false -DargLine=-Duser.home=<SCRATCH-THIS>\s015\run-mutant-download\home -Djava.io.tmpdir=<SCRATCH-THIS>\s015\run-mutant-download\tmp
+mutation (scratch copy only)=sed -i '98s/.*@PreAuthorize("hasAuthority(.DOCUMENT_DOWNLOAD.)")/    \/\/ MUTANT: download authority removed/' src/main/java/com/almanara/edms/document/generated/GeneratedDocumentController.java && sed -n 97,99p src/main/java/com/almanara/edms/document/generated/GeneratedDocumentController.java
+exit=1
+finished=2026-10-29T15:49:31+03:00
+
+# derived from mvn.log (60332 bytes, SHA-256 03ce9c2b1aa14a39e72c74305db918d7af61f3f80871a655ac1cf93bd4cd9bb0, not retained)
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 71.93 s <<< FAILURE! -- in com.almanara.edms.document.generated.GenerateToDownloadE2ePostgresTest
+expected: 403
+ but was: 200
+expected: 403
+ but was: 200
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE

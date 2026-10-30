@@ -1,0 +1,67 @@
+# SHA-256 of the retained Spec 015 evidence (2026-10-27). Paths are relative to this directory.
+# Verify with: grep -v '^#' SHA256SUMS.txt | sha256sum -c -
+# Each copied file is byte-identical to its scratchpad source (source hash = destination hash below).
+# full-test-20261027-summary.txt is derived (grep output of the original log), not a copy. Original log, not
+# retained: full-test.log, 2100849 bytes, SHA-256 da0d89154226a231201d2b3fd8c71a1dbd57e76ebed3f3b483dea9b54177b5de
+# opdb015-DEV-20261027T1442Z.txt (raw DEV audit, 5521 bytes, SHA-256
+#   2eaeda47e60ab07354824c794dbb4bc027c0d6ebe00fe0c52fbb316f891656d3) is NOT committed: it holds operational DEV
+#   values. It is retained untracked in this directory and preserved outside Git; see opdb015-DEV-summary.md.
+8a7a0e03defc8372ae4eb1588d22526c371e9d1cf67a83a8510ba1c95818e3ce  opdb015-DEV-summary.md
+e60238c9dc15efa483243623dfe22412e928f0e91c3799053a81484ba2b55130  opdb015-readonly.sql
+c4ad6676f64c08518b99ef43222efba371cd3673799046143f554c7d4c7b4563  full-test-20261027-summary.txt
+0a6be3aa87783261f3e1c41e3aad0c78402d5bfd9eea1ba94277c06fb2b8641d  dryrun-20261027/S1-v32-normal.txt
+76a7084a51183ba6d498e34b4cbe340a9bd8cb78f0e0d5897026f2a549e899a5  dryrun-20261027/S2-v32-seeded.txt
+30f69896585ac0df29add28f70f3a4c374b9a556ed4f5ab7fac7c930339bf507  dryrun-20261027/S3-v34-dashed.txt
+ef86fe5e6ff9c2508a6bd56c7aefaeff72f03665ca1ec9b6841995a8c1c26ada  dryrun-20261027/S4-never-migrated.txt
+3884425a678e7cd77736646cc97a28759dffdcf7b3189e2fffaff0687dfd6c81  dryrun-20261027/S5-missing-codes.txt
+10ed7332c007fbcec85d5bc14c63c82584cccb8e0bd3666ea05163af8f37c7a5  dryrun-20261027/S6-injected-error.txt
+# --- Rollback rehearsal of 2026-10-27 (added 2026-10-27; the entries above are unchanged) ---
+# Isolated rehearsal: HEAD d472d05 against throwaway V34 databases s015rb_prod and s015rb_default.
+# Copies of the scratchpad rehearsal outputs. Renamed from .log to .log.txt only because .gitignore ignores *.log;
+# content is byte-identical to the source unless marked redacted. Source names and SHA-256:
+#   step3-s015rb_prod.log      bf9bac257d34c43b68cc18eea50017ba0011d8028d02bb570d3ebcac6ce26a0f
+#   step3-s015rb_default.log   d8c6cce2d22eab6f9f24588dbbd3eecb7b4fb41ba462b846774cf32fce74f95d
+#   step4-s015rb_prod.log      74291eeb7a5ee8ea930ae367120c147b1efc483e219b63fd6e2c1ef0c8c0c8d9
+#   step4-s015rb_default.log   b45230ddb1dbf410011c68e4efaf41ce567d4202f80ac9a56a3c42afac9483c2
+#   app-prod.log               46fa750ee24ba001be7092f13ec0270401e91c3b5300b0a08c26c33d9e14aedd
+#   app-default.log            d4737a6b9dbebdef3fc8aa7616bcef23505fb96deaf534c7306dc9dc2d3bcf68 (not retained; see redaction)
+#   app-prod-http.txt          6f5bab1f3bb206c179da4f710c4efd51c2efe8eb49460eb72f650e0878a5c1f4
+#   app-default-http.txt       af58949f8a3dab5140c746676e0bf149227a8616a38b34f283340f6d7ece857d
+# REDACTION: app-default.redacted.log.txt equals app-default.log except line 11, where the parenthesised local jar
+#   path, Windows user name and working directory after 'PID 17816' were replaced by
+#   '(<local jar path, user name and working directory redacted>)'. No credentials were present in any file.
+bf9bac257d34c43b68cc18eea50017ba0011d8028d02bb570d3ebcac6ce26a0f  rollback-rehearsal-20261027/step3-s015rb_prod.log.txt
+d8c6cce2d22eab6f9f24588dbbd3eecb7b4fb41ba462b846774cf32fce74f95d  rollback-rehearsal-20261027/step3-s015rb_default.log.txt
+74291eeb7a5ee8ea930ae367120c147b1efc483e219b63fd6e2c1ef0c8c0c8d9  rollback-rehearsal-20261027/step4-s015rb_prod.log.txt
+b45230ddb1dbf410011c68e4efaf41ce567d4202f80ac9a56a3c42afac9483c2  rollback-rehearsal-20261027/step4-s015rb_default.log.txt
+46fa750ee24ba001be7092f13ec0270401e91c3b5300b0a08c26c33d9e14aedd  rollback-rehearsal-20261027/app-prod.log.txt
+7c8e7a7507b477fe8c84b569875e291adafbdda17d99ef159b4940d2d2ac32fc  rollback-rehearsal-20261027/app-default.redacted.log.txt
+6f5bab1f3bb206c179da4f710c4efd51c2efe8eb49460eb72f650e0878a5c1f4  rollback-rehearsal-20261027/app-prod-http.txt
+af58949f8a3dab5140c746676e0bf149227a8616a38b34f283340f6d7ece857d  rollback-rehearsal-20261027/app-default-http.txt
+# --- Corretto 21 gate and E2E of 2026-10-29 (added 2026-10-29; the entries above are unchanged) ---
+# Full `mvn test` and the D15-21 E2E on Amazon Corretto 21.0.13.0.11, each in a fresh copy of the working tree.
+# Every file below is DERIVED (redacted and/or summarized), not a byte copy. REDACTION: the local scratchpad paths,
+#   which contain the Windows user name, are replaced by <SCRATCH-THIS> (this session) and <SCRATCH-PREV> (the session
+#   that downloaded the JDK). No credentials were present. Console logs are not retained; their sizes and SHA-256 are
+#   stated inside full-test-summary.txt, e2e-final.txt and mutant-*.txt. Sources (scratchpad, not retained) and SHA-256:
+#   full-command.txt <- evidence/full-command.txt 1019 1f145a4f8c648ed78408b11cf87aa765a629d9f8148175926a115af150057151
+#   full-mvn-version.txt <- evidence/full-mvn-version.txt 478 d8144ca23cdedd6eab5e4fefc28e4ef17e90565d6563a8f907bb642b3bfa113c
+#   jdk-integrity.txt <- evidence/01-corretto-integrity.txt 16937 ac1b9c1eb34f75025a7c6f5a4fd92d7364f99a78c47bd6ccebb33500ef8e0344
+#   docker-images.txt <- evidence/02-docker-images.txt 867 6434a573570a99d8bb9f3d5ec006da0dd2e48bb29986e5791baa3fcaf9fb3d4c
+#   tree-binding.txt <- evidence/03-tree-binding.txt 632 3495e8b09a2f1d112603f99ee3e9f0f1c5f5fc22112c76d4bfcfe04d2e94ca87
+#   e2e-final.txt <- evidence/e2e-final-command.txt 1120 6d352a8707ec60147e10ede415e36c21f8ef0a81c5e7a08a5e8cfd587f0cb79a
+#   mutant-download.txt <- evidence/mutant-download-command.txt 1469 f2075e060f2fde2c2255ac845d929c3a10cab8ab89b600704d9fffa565bf5a09
+#   mutant-generate.txt <- evidence/mutant-generate-command.txt 1491 0c9c49a653e5986580668a150b5db5683adbf15ff3c5caa1e7890e4518540158
+8d4a8ebea994bbdd2236906d889d84790f00221c0318cab877f2e3d02aa218b9  corretto21-20261029/full-test-summary.txt
+fb5970b04a13842aa3188973fc9eb7d204b50e7bb9d5d0851708b34742a86cf2  corretto21-20261029/full-command.txt
+44b905afedcbcad8f2603a95059ec41e6b30d60f6a17ae29144d0ae9de8a4980  corretto21-20261029/full-mvn-version.txt
+b7044d8334a8ee832cbac0665cbf7d73d4a8ad33814577d008a507aa47762b3b  corretto21-20261029/surefire-jvm.txt
+ddbebb073a15f5e03b10f564bd851fce1e97b15e892fa3ea5e8b71e76a7b86c0  corretto21-20261029/jdk-integrity.txt
+6434a573570a99d8bb9f3d5ec006da0dd2e48bb29986e5791baa3fcaf9fb3d4c  corretto21-20261029/docker-images.txt
+3495e8b09a2f1d112603f99ee3e9f0f1c5f5fc22112c76d4bfcfe04d2e94ca87  corretto21-20261029/tree-binding.txt
+e503737f84b546cff88e4dd037fa5365e4cf393837d10d69a8a1726b479d7860  corretto21-20261029/e2e-final.txt
+501470685fa1fe47b03ff2578d2f0770b4f99278f48925f71760dd4c3c6f2dd0  corretto21-20261029/mutant-download.txt
+e64bd488b9320bada1415f79151e5532aa669724e69e44379df7912d974620ed  corretto21-20261029/mutant-generate.txt
+# Added 2026-10-29 after the final review: binding of pom.xml, the Compose files, the Dockerfiles and the targeted runs
+#   (derived; generated from the repository and the scratchpad copies, redacted as above).
+5b1014e93e16c03bad8ffb654390d4f4b59b019a7455eb7464697682e4a28296  corretto21-20261029/tree-binding-extra.txt

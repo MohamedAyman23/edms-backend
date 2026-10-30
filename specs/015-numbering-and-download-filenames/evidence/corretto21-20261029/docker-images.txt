@@ -1,0 +1,9 @@
+captured=2026-10-29T15:49:53+03:00
+docker client=29.8.0 server=29.8.0 os=linux
+postgres:16-alpine id=sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea created=2026-09-17T21:31:24.32976807Z
+rabbitmq:3.13-alpine id=sha256:d7af1c87c5f1eda13fcfca06db452bf3aeab6619fc3358b68535c0c02c4e52bc created=2025-12-02T01:21:39.627928381Z
+redis:7-alpine id=sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499 created=2026-09-17T21:32:46.989770417Z
+testcontainers/ryuk:0.12.0 id=sha256:dd3f023a6ed7015b3f95a49ccd65a2daf0c56e681422c12952b19a810dfa6298 created=2025-06-02T12:33:46.008184404Z
+almanara-edms-master-data-app:latest id=sha256:862a1500c4e790b045366ad0f52e6adaf58c5b78b66034c26cafa41acf673cd0 created=2026-10-21T21:08:34.084918624Z
+EDMS_LO_TEST_IMAGE=<unset; default almanara-edms-master-data-app:latest>
+EDMS_TEST_JDBC_URL=<unset>

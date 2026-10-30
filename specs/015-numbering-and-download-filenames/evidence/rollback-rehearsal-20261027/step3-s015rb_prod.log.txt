@@ -1,0 +1,57 @@
+CONFIG mode=current34 target=34 ignorePatterns=[*:future] validateOnMigrate=true outOfOrder=false
+19:45:07.991 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+19:45:08.106 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "edms"."flyway_schema_history" does not exist yet
+INFO-BEFORE current=none
+19:45:08.200 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+19:45:08.252 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "edms"."flyway_schema_history" does not exist yet
+INFO-BEFORE   30 PENDING
+INFO-BEFORE   31 PENDING
+INFO-BEFORE   32 PENDING
+INFO-BEFORE   34 PENDING
+19:45:08.336 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+19:45:08.407 [main] INFO org.flywaydb.core.internal.database.base.Schema -- Creating schema "edms" ...
+19:45:08.423 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table "edms"."flyway_schema_history" ...
+19:45:08.576 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema "edms": null
+19:45:08.663 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "1 - initial schema"
+19:45:08.671 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: schema "edms" already exists, skipping (SQL State: 42P06 - Error Code: 0)
+19:45:09.617 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "2 - add constraints and indexes"
+19:45:11.099 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "3 - seed data"
+19:45:11.186 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "4 - create orders"
+19:45:11.289 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "5 - add order permissions"
+19:45:11.335 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "6 - add signatures"
+19:45:11.441 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "7 - grant signature trash permissions"
+19:45:11.479 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "8 - create hr module"
+19:45:11.709 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "9 - create finance module"
+19:45:12.101 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "10 - add finance settings"
+19:45:12.164 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "11 - create financial documents"
+19:45:12.265 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "12 - add hr assignable"
+19:45:12.293 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "13 - auth refresh token and session revocation"
+19:45:12.355 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "14 - numbering period and counter semantics"
+19:45:12.388 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "15 - seed password reset email template"
+19:45:12.415 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "16 - redact secrets in audit logs"
+19:45:12.443 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "17 - add shipment bl and booking reference"
+19:45:12.474 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "18 - create email messages"
+19:45:12.599 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "19 - add employee sensitive read permission"
+19:45:12.626 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "20 - add document sync"
+19:45:12.653 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "21 - add generated document shipment"
+19:45:12.694 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "22 - document type numbering scheme"
+19:45:12.727 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "23 - add system metrics permission"
+19:45:12.754 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "24 - drop document type numbering duplicates"
+19:45:12.783 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "25 - add audit columns to password reset tokens"
+19:45:12.808 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "26 - add unique active email to customers"
+19:45:12.838 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "27 - add unique active email to suppliers"
+19:45:12.867 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "28 - add unique active email to freight forwarders"
+19:45:12.895 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "29 - add shipment default to document types"
+19:45:12.921 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "30 - create shipment document selections"
+19:45:12.974 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "31 - add custom values to shipments"
+19:45:13.007 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "32 - add bulk generated to generated documents"
+19:45:13.045 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "edms" to version "34 - add numbering number format"
+19:45:13.106 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 33 migrations to schema "edms", now at version v34 (execution time 00:03.670s)
+MIGRATE success=true executed=33 initialSchemaVersion=null targetSchemaVersion=34 warnings=[]
+19:45:13.150 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+INFO-AFTER current=34
+19:45:13.291 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+INFO-AFTER   30 SUCCESS
+INFO-AFTER   31 SUCCESS
+INFO-AFTER   32 SUCCESS
+INFO-AFTER   34 SUCCESS

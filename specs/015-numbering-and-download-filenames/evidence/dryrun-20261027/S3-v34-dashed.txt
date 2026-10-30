@@ -1,0 +1,129 @@
+Pager usage is off.
+Null display is "(null)".
+OPDB-015 environment: 'S3-v34-dashed'  operator: 'dry run'  proposed codes: 'PI,CI'
+ default_transaction_read_only 
+-------------------------------
+ on
+(1 row)
+
+ server_version 
+----------------
+ 16.15
+(1 row)
+
+BEGIN
+ transaction_read_only 
+-----------------------
+ on
+(1 row)
+
+         db         |  role  | standby |          checked_at           
+--------------------+--------+---------+-------------------------------
+ opdb015_dryrun_v34 | dryrun | f       | 2026-10-27 14:33:41.286674+00
+(1 row)
+
+S0 has_history: t  has_numbering: t
+--- F1 history rows for versions >= 29 (V29-V32 checksums: compare with Spec 011 operator-handoff-db-status.md)
+ installed_rank | version |                description                | type |                       script                       |  checksum   | success |        installed_on        
+----------------+---------+-------------------------------------------+------+----------------------------------------------------+-------------+---------+----------------------------
+             29 | 29      | add shipment default to document types    | SQL  | V29__add_shipment_default_to_document_types.sql    |   281951637 | t       | 2026-10-27 17:33:04.41034
+             30 | 30      | create shipment document selections       | SQL  | V30__create_shipment_document_selections.sql       |   880418493 | t       | 2026-10-27 17:33:04.458188
+             31 | 31      | add custom values to shipments            | SQL  | V31__add_custom_values_to_shipments.sql            |  -936161935 | t       | 2026-10-27 17:33:04.54253
+             32 | 32      | add bulk generated to generated documents | SQL  | V32__add_bulk_generated_to_generated_documents.sql | -1832639599 | t       | 2026-10-27 17:33:04.583378
+             33 | 34      | add numbering number format               | SQL  | V34__add_numbering_number_format.sql               |   250102935 | t       | 2026-10-27 17:33:04.630699
+(5 rows)
+
+--- F2 highest successful numeric version (expected {32})
+ max_success_version 
+---------------------
+ {34}
+(1 row)
+
+--- F3 rows for version 33 or above, any state (expected: 0 rows)
+ installed_rank | version |                script                | checksum  | success |        installed_on        
+----------------+---------+--------------------------------------+-----------+---------+----------------------------
+             33 | 34      | V34__add_numbering_number_format.sql | 250102935 | t       | 2026-10-27 17:33:04.630699
+(1 row)
+
+--- F4 failed rows (expected 0)
+ failed_rows 
+-------------
+           0
+(1 row)
+
+--- F5 rows without a numeric version: repeatable or baseline markers (expected: 0 rows)
+ installed_rank | version | type | script | success 
+----------------+---------+------+--------+---------
+(0 rows)
+
+O1 V34 objects (expected all false): number_format t  check t  index t
+--- O2 V33 objects, bulk_generation_* tables (expected: 0 rows)
+ table_name 
+------------
+(0 rows)
+
+--- O3 unique constraints of generated_documents (expected: generated_documents_document_number_key UNIQUE (document_number))
+                 conname                 |        definition        
+-----------------------------------------+--------------------------
+ generated_documents_document_number_key | UNIQUE (document_number)
+(1 row)
+
+--- N1 every numbering configuration, active and deactivated (U1: issued series)
+ type_code | type_active | config_active | prefix | suffix | padding | reset_policy | sequence_start | current_sequence | current_period | issued | documents | compact_max_length 
+-----------+-------------+---------------+--------+--------+---------+--------------+----------------+------------------+----------------+--------+-----------+--------------------
+ DRY_CI34  | t           | t             | CI     | (null) |       5 | MONTHLY      |              1 |                0 | (null)         | f      |         0 |                 13
+(1 row)
+
+--- N1b number formats (V34 column already present)
+ number_format | count 
+---------------+-------
+ DASHED        |     1
+(1 row)
+
+--- N2 configurations sharing a stem, case-insensitive (U2; expected: 0 rows)
+ stem_upper | configurations | type_codes 
+------------+----------------+------------
+(0 rows)
+
+--- N3 prefix or suffix with surrounding blanks (expected: 0 rows; Spec 015 trims input, so re-sending these values reads as a scheme change)
+ type_code | prefix | suffix | issued 
+-----------+--------+--------+--------
+(0 rows)
+
+--- N4 COMPACT stems that can produce each other's numbers (decisions section 4, out of scope; informational)
+ type_code | stem | other_type_code | other_stem 
+-----------+------+-----------------+------------
+(0 rows)
+
+--- N5 proposed DASHED codes against every existing configuration (U11; FR-N05 code rule, FR-N10 overlap rule)
+ code | valid_code | type_code | prefix | suffix | is_active | issued |                            relation                            | refused_if_never | refused_if_yearly | refused_if_monthly 
+------+------------+-----------+--------+--------+-----------+--------+----------------------------------------------------------------+------------------+-------------------+--------------------
+ CI   | t          | DRY_CI34  | CI     | (null) | t         | f      | same text as an existing COMPACT stem: allowed, cannot collide | f                | f                 | f
+ PI   | t          | (null)    | (null) | (null) | (null)    | (null) | no existing configuration relates to this code                 | f                | f                 | f
+(2 rows)
+
+--- N5b proposed codes already used by a DASHED configuration (V34 already applied; refused if any row)
+ code | type_code | prefix | is_active 
+------+-----------+--------+-----------
+ CI   | DRY_CI34  | CI     | t
+(1 row)
+
+--- R1 registered numbers already in a proposed DASHED shape (allocation would skip them; informational)
+ code | registered | first  |  last  
+------+------------+--------+--------
+ CI   |          0 | (null) | (null)
+ PI   |          0 | (null) | (null)
+(2 rows)
+
+--- R2 registered numbers outside the new manual-number rule (U3 indicator; Spec 015 would refuse such input with 400)
+ total | outside_manual_rule 
+-------+---------------------
+     0 |                   0
+(1 row)
+
+ document_number 
+-----------------
+(0 rows)
+
+ROLLBACK
+OPDB-015 finished: read-only transaction, rolled back, no other command run

@@ -35,10 +35,10 @@ named), DEFERRED (owner decision named).
 | Item | Value |
 |---|---|
 | Phase | 0 — Baseline, reconciliation and continuity; baseline committed and on GitHub `main` (sections 13 and 14) |
-| Active task | Repository reconciliation after the 2026-10-25 commits (section 14): `main` = GitHub `main` = `66a923b` (VERIFIED 2026-10-25); the 11-file Monitoring archive committed in `66a923b` as PARKED material (section 14.3); 32 never-commit paths untracked and backed up outside the repository (sections 8.4, 8.5) |
-| Next recommended action | C-0 closure records (0.2); an authorized operator's runtime check of the dev security changes before the shared environment uses them (section 14.2). Each needs separate explicit owner approval |
-| Authorized? | Documentation updates to this file, `handoff.md` and Spec 013 `decisions.md`/`evidence.md` recording the archive commit `66a923b`: applied on 2026-10-25 under owner authorization, uncommitted at the time of writing; the owner authorized one documentation-only commit of these four files and its push. No other file edit, staging, commit, fetch, push, reapplication of the Monitoring patch, runtime check, release, deployment or database migration is authorized |
-| Awaiting owner | D2 line-ending handling (also for the parked archives' checksums, F16); C-0 closure records (0.2, F15); production credentials and Compose invocation (BR-010); handling of the 32 never-commit paths; Phase 4 (stays BLOCKED); the gates above |
+| Active task | 2026-10-30: Spec 015 and the test harness committed on top of `d472d05` and published to GitHub `main` (section 14.6); Spec 015 D15-17 OPEN for the committed tree (no eligible Java 21 runtime); 32 never-commit paths plus the 2026-10-30 local-only paths (14.6) untracked |
+| Next recommended action | Rerun the agreed Spec 015 suite on an eligible Java 21 build once one is available (D15-17, 14.6); C-0 closure records (0.2); an authorized operator's runtime check of the dev security changes before the shared environment uses them (section 14.2). Each needs separate explicit owner approval |
+| Authorized? | 2026-10-30: the owner authorized completing, verifying, committing and pushing the current baseline to GitHub `main` under stated gates (section 14.6). No release, tag, deployment, persistent-database access, Java/Docker change or reapplication of parked work is authorized |
+| Awaiting owner | D2 line-ending handling (also for the parked archives' checksums, F16); C-0 closure records (0.2, F15); production credentials and Compose invocation (BR-010); handling of the 32 never-commit paths; Phase 4 (stays BLOCKED); the gates above; an eligible Java 21 build for D15-17 (14.6); a LICENSE (none exists; 14.6); the disposition of the 2026-10-30 local-only paths (14.6) |
 | Current workstream | Baseline closure completed (section 14). Ledger (Spec 012), Monitoring (Spec 013) and Notification Center (Spec 014) are deferred by the owner (2026-10-25): plans kept, nothing active (the Monitoring implementation is parked, section 14.3) |
 
 ## 3. Phase register
@@ -445,6 +445,7 @@ refs/heads/main`.
 | F14 (roadmap) | Owner project sequencing of 2026-10-22 (Spec 013 `decisions.md`) versus sections 3 (rows 4 and 6), 4.4, 4.6 and 5 (found 2026-10-22) | as first recorded, the sequence placed SaaS work before the return to Monitoring, while row 4 makes Core closure depend on 2.x and section 4.6 and row 6 placed all SaaS work after the Almanara deployment; together a cycle | owner decision 2026-10-22 (Option C): a separate design-only milestone 6.0 (SaaS requirements/discovery and architecture design; no SaaS implementation, tenant provisioning, speculative tenancy decision, Phase 6 completion or deployment) precedes the return to Monitoring (2.2); SaaS implementation and deployment (6) stay after 5.3; Phase 4 blockers and Phase 5 criteria unchanged; Monitoring stays a Core closure requirement. Reconcile sections 2, 3, 4.6 and 5 and Spec 013 `decisions.md` and `spec.md` — HANDLED 2026-10-22: reconciled as described and checked (no cycle in section 3 and section 5 dependencies) |
 | F15 (roadmap) | Spec 011 `decisions.md` §31 BC-D7 and section 13 of this file (found 2026-10-25) | record C-0 (0.2) as deferred and excluded; the owner authorized the C-0 commit in the conversation on 2026-10-25 (`8449d19`, on GitHub `main`). The Spec 011 evidence row and `execution-plan.md` §24.9 closure (F3) are still missing | owner decision, then an append-only record in Spec 011 (separate authorization); this file is not authoritative for it |
 | F16 (roadmap) | `SHA256SUMS.txt` of the parked archives (`parked-c7/`, `parked-impl/`) (found 2026-10-25) | checksums are of working-tree bytes; with `core.autocrlf=true` a fresh checkout can change line endings and fail them (the `parked-c7` working tree mixes CRLF and LF; `parked-impl` is LF). Git blob IDs (in `parked-impl/README.md`) do not depend on line endings | owner decision on D2 line-ending handling (for example a `.gitattributes` rule for the archives) |
+| F17 (roadmap) | Generated requirement documents `docs/requirements/api-catalogue.md`, `data-model.md` and `validation-rules.md`, and their index counts (found 2026-10-27; Spec 015 D15-19) | known-stale for Spec 015: V34 `numbering_configurations.number_format`, its CHECK and `uk_numbering_dashed_code`; the `numberFormat` and `numberingFormat` DTO fields; handler line references. The generator is not identified in the repository records (UNKNOWN); the files name only their method | identify the generator, then regenerate the three files from the committed Spec 015 tree; never hand-edit them. Recorded 2026-10-29 as the D15-19 closure condition of Spec 015 (separate review and authorization) |
 
 ### 8.4 Snapshot (VERIFIED 2026-10-25, read-only; time of day not recorded)
 
@@ -640,3 +641,42 @@ backup of section 8.4. Updated after `66a923b`: the 11 archive paths are tracked
 untracked, on the owner's machine and in that backup (section 8.5). Handling of `EDMS-BUG-AUDIT.md` and
 `.claude/settings.json`: section 7.3 (never-commit by
 the 7.1 classification; the sharing restriction there is a recommendation).
+
+### 14.6 State after the 2026-10-30 commits (appended)
+
+Owner authorization of 2026-10-30: complete, verify, commit and push the current baseline to GitHub `main` without
+changing architecture, business rules, numbering, document generation or security boundaries; deferred specs stay
+deferred. It authorizes nothing further (no release, tag, deployment, persistent database, Java/Docker change).
+
+- **Preflight (VERIFIED 2026-10-30):** `main` at `d472d05`, one commit ahead of GitHub `main` `7ec3f60`
+  (`git ls-remote`); 103 modified, 84 untracked, 1,905 ignored paths; nothing staged; Spec 015 evidence manifest
+  verifies. All 103 modified and 84 untracked paths were classified before staging.
+- **Commits (on top of `d472d05`; hashes in `git log`):** (1) Spec 015 production code, V34 and its tests, exactly the
+  tree C1 tested on 2026-10-29; (2) loopback binding of every test container; (3) `*IT` classes on disposable
+  Testcontainers; (4) the third E2E test and the two harness unit tests; (5) records and documentation. Commits 1-3
+  reproduce the intermediate trees verified on 2026-10-29 (C1 on Corretto 21; the others on Oracle JDK 21.0.10,
+  external historical evidence only); commit 4 yields the current tree.
+- **Tests (VERIFIED 2026-10-30, non-qualifying):** full `mvn test` of the current tree in an isolated copy: 294
+  classes, 2,823 tests, 0 failures, errors or skips, no zero-test class, all 12 `*IT` classes executed, all container
+  ports on loopback, on Amazon Corretto 21.0.13.0.11. Evidence kept outside the repository (not retained here).
+- **Java 21 gate (OPEN, BLOCKED):** owner instruction 2026-10-30: wait for a free Java 21 build officially fixing
+  CVE-2026-91403 and CVE-2026-114820; no Oracle JDK, no Java/Docker change. Corretto 21.0.13.0.11 (2026-10-20)
+  predates both fixes, so it is not eligible; Oracle JDK 21.0.10 is excluded. Spec 015 D15-17 is OPEN for the
+  committed tree; its 2026-10-29 closure is historical and binds to C1 (Spec 015 decisions D15-17, D15-21).
+- **Not published, local only (2026-10-30 dispositions; owner may revise):** the 32 never-commit paths (7.1,
+  unchanged); `.claude/agents/haiku-lookup.md` (same class as the two never-commit agent files); the raw DEV audit
+  `specs/015-numbering-and-download-filenames/evidence/opdb015-DEV-20261027T1442Z.txt` (its committed summary and
+  manifest say it stays outside Git); the git-ignored `.specify/feature.json` (F8, owner decision) and
+  `generate_master_data.py` (a one-off code scaffolder writing to fixed non-repository paths; the broad `*.py` rule of
+  `.gitignore` is unchanged, and new Python files need a deliberate `git add -f`, as the tracked Spec 011 tools did).
+  `.env`, `.env.prod`, `secrets/`, IDE folders, logs, archives and `target/` stay ignored and unpublished.
+- **Publication checks (2026-10-30):** a regex scan of every published change (keys, tokens, private keys, URL
+  credentials, user names, e-mail addresses, local paths) found no secret; the only hits are fixed test fixture
+  passwords for disposable containers. One local workspace path in Spec 015 `decisions.md` U3 was generalised;
+  three earlier, already-published workspace-path mentions in this file (7.2, 8.4, section 9) were left unchanged.
+  No dedicated secret scanner (gitleaks or similar) is installed, so the scan is pattern-based only. The tracked
+  Compose base file keeps its known development defaults (BR-010, open; no credential rotation was performed).
+  No LICENSE file exists; choosing one is an owner decision. The repository's visibility was not changed (an
+  unauthenticated API read returns 404: INFERENCE, private).
+- **Deferred, unchanged:** Spec 012 (Ledger; V33 parked, not active), Spec 013 beyond the committed baseline, Spec 014.
+  Future SaaS is not authorized; tenant-scoped numbering stays a future requirement (Spec 015 decisions §2.9).

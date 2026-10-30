@@ -1,0 +1,16 @@
+label=mutant-generate
+started=2026-10-29T15:55:08+03:00
+copy=<SCRATCH-THIS>\s015\run-mutant-generate\copy (src, pom.xml, 3 compose files, 2 Dockerfiles; no .env, no target)
+JAVA_HOME=<SCRATCH-PREV>\spec015-j21-592f19b99d9c\jdk\extracted\jdk21.0.13_0 (process-local)
+env removed (values never read): JWT_SECRET MAIL_USERNAME MAIL_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD CLAUDE_CODE_MESSAGING_TOKEN
+command=mvn -o -B -ntp test -Dtest=GenerateToDownloadE2ePostgresTest -Dsurefire.failIfNoSpecifiedTests=false -DargLine=-Duser.home=<SCRATCH-THIS>\s015\run-mutant-generate\home -Djava.io.tmpdir=<SCRATCH-THIS>\s015\run-mutant-generate\tmp
+mutation (scratch copy only)=sed -i '48s/.*@PreAuthorize("hasAuthority(.DOCUMENT_GENERATE.)")/        \/\/ MUTANT: generate authority removed/' src/main/java/com/almanara/edms/document/engine/controller/DocumentGenerationController.java && sed -n 47,49p src/main/java/com/almanara/edms/document/engine/controller/DocumentGenerationController.java
+exit=1
+finished=2026-10-29T15:57:20+03:00
+
+# derived from mvn.log (63957 bytes, SHA-256 85a0647b6a4737091d3429ce33f94fe9d1eb38c488fa16e7a3b1b9a60010711f, not retained)
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 69.18 s <<< FAILURE! -- in com.almanara.edms.document.generated.GenerateToDownloadE2ePostgresTest
+java.lang.AssertionError: expected HTTP 403 but got 202: {"document":{"id":"e5c6e6d2-3027-4443-b136-00ab1ac6a060","documentNumber":"E2ESEC-00002","documentTypeId":"4c7e5b86-0ba8-4d72-b89d-726dcd0a04cf","documentTypeCode":"E2ESEC","documentTypeName":"E2ESEC generate-to-download","templateVersionId":"eb288ebd-6b04-43a0-aa09-241506787290","shipmentId":null,"shipmentNumber":null,"status":"DRAFT","file
+[ERROR]   GenerateToDownloadE2ePostgresTest.generateAndDownloadRefuseMissingAuthenticationAndMissingAuthority:213 expected HTTP 403 but got 202: {"document":{"id":"e5c6e6d2-3027-4443-b136-00ab1ac6a060","documentNumber":"E2ESEC-00002","documentTypeId":"4c7e5b86-0ba8-4d72-b89d-726dcd0a04cf","documentTypeCode":"E2ESEC","documentTypeName":"E2ESEC generate-to-download","templateVersionId":"eb288ebd-6b0
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE

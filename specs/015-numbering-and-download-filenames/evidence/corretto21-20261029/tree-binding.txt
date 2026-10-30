@@ -1,0 +1,7 @@
+captured=2026-10-29T15:57:40+03:00
+HEAD=d472d05b15f8fbc93d04c1e873d9f538926c6943 branch=main
+status entries (-uall)=118; staged=0
+repo   ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 *src/test/java/com/almanara/edms/document/generated/GenerateToDownloadE2ePostgresTest.java
+copy   ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 *src/test/java/com/almanara/edms/document/generated/GenerateToDownloadE2ePostgresTest.java
+src tree digest (repo) 2b05c45e5cd78145f53d9585b69be7ac91b542d2fe07159f29716a57ff729520
+src tree digest (copy) 2b05c45e5cd78145f53d9585b69be7ac91b542d2fe07159f29716a57ff729520

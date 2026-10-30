@@ -14,6 +14,11 @@ material). `main` and GitHub `main` are at `66a923b` (VERIFIED 2026-10-25: local
 Sections 1-7 describe the baseline as proposed, except section 5 (updated); sections 8-10 are updated. Current
 register: roadmap section 14.
 
+**Update 2026-10-30:** Spec 015 (numbering formats, manual numbers, derived download file names, V34) and the test
+harness changes (loopback-bound Testcontainers; `*IT` classes on disposable containers) are committed on top of
+`d472d05` together with their records (roadmap 14.6; `git log` for the hashes). Sections 2, 3, 6, 7 and 8 carry
+2026-10-30 notes. Java 21 gate: Spec 015 D15-17 is OPEN for the committed tree (no eligible runtime; section 7).
+
 ## 1. Proposed baseline
 - Starting point: `main` at `eefc550` (local HEAD and the local `origin/main` ref on 2026-10-25; GitHub not re-checked).
 - Proposed additions (Spec 011 §31 BC-D7): removal of the Flyway target pin with updated `FlywayTargetGuardTest` and
@@ -25,7 +30,8 @@ register: roadmap section 14.
 ## 2. Database migrations: read this first
 - **Flyway has no target pin.** When Flyway is enabled (it is, in all three properties files) and application startup
   reaches the migration step, Flyway discovers migrations at `classpath:db/migration` (source:
-  `src/main/resources/db/migration`) and may apply pending ones to the connected database; today the chain is V1-V32.
+  `src/main/resources/db/migration`) and may apply pending ones to the connected database; today the chain is V1-V32
+  and V34 (Spec 015; version 33 unused, D15-09). Updated 2026-10-30.
   **Starting the application against a non-disposable database can therefore change that database.**
 - Validation runs before migration (`validate-on-migrate=true`). A validation error that is not ignored, or a failed
   migration, is expected to make startup fail. Because `ignore-migration-patterns=*:future`, applied migrations newer
@@ -44,8 +50,9 @@ register: roadmap section 14.
   discovered; in that case `mvn clean` removes the stale build output. `FlywayTargetGuardTest` checks that the migration
   file paths on the test classpath match the source folder (names only, not contents). Neither replaces checking the
   runtime classpath and the database's `flyway_schema_history`.
-- With your first new migration, update `FlywayTargetPostgresTest` (expected versions 1..32), and
-  `V1ChainPostgres.TARGET` (`"32"`), used by 12 Testcontainers tests that otherwise do not apply the new migration.
+- With your next new migration (number it above 34), update `FlywayTargetPostgresTest` (expected versions 1..32 and
+  34) and `V1ChainPostgres.TARGET` (`"34"`), used by Testcontainers tests that otherwise do not apply the new migration.
+  The parked Ledger V33 cannot be restored as version 33 once V34 is applied (Spec 015 plan §5).
 - Flyway configuration policy and the tested Compose constraints (three permitted Compose Flyway entries; what is
   test-enforced and what is operational policy): `docs/operations/admin-operations-guide.md` §5.1.
 
@@ -54,9 +61,12 @@ register: roadmap section 14.
   `FlywayTargetPostgresTest` bind them to a random loopback port and assert they are not connected to
   `almanara_edms_dev`. For the whole test tree, a static search on 2026-10-25 found no fixed host port and no reference
   to `localhost:5432` or the DEV database; the isolation of every Testcontainers test was not reviewed individually.
-- The full-stack ITs (`EdmsApiIntegrationTest` subclasses) run only when `EDMS_TEST_JDBC_URL` is set. They use that
-  database with `spring.flyway.clean-disabled=false`, so Flyway may clean it; the base class says never to point it at
-  a database you care about. Use a dedicated, disposable PostgreSQL 16 only.
+- The full-stack ITs (`EdmsApiIntegrationTest` subclasses) run on disposable, loopback-bound PostgreSQL 16, RabbitMQ
+  and Redis Testcontainers (changed 2026-10-29; previously an external database named by `EDMS_TEST_JDBC_URL`). They
+  skip without Docker and read no database settings from the environment. No RabbitMQ listener runs in them
+  (`IntegrationHarnessIT` checks it). Every test container publishes its ports on `127.0.0.1` only
+  (`LoopbackContainers`, enforced by `TestContainerLoopbackGuardTest`); set `TESTCONTAINERS_RYUK_DISABLED=true` to
+  keep Ryuk's port off other interfaces. Run instructions: `README.md` "Running the tests".
 
 ## 4. Database status
 - `almanara_edms_dev` (local Docker container `edms-postgres`): at the authorized read-only check on 2026-10-25,
@@ -81,12 +91,21 @@ register: roadmap section 14.
   verified for this baseline.
 - Not verified: Docker image builds, deployment, external services (R2, Microsoft Graph), and the configuration
   sources of any real deployment.
+- **2026-10-30, current tree (the committed Spec 015 + harness tree):** full `mvn test` in an isolated copy, 294
+  classes, 2,823 tests, 0 failures, 0 errors, 0 skipped, no zero-test class, all 12 `*IT` classes executed, all
+  container ports on loopback (VERIFIED; evidence kept outside the repository). Runtime: Amazon Corretto 21.0.13.0.11,
+  which is **not eligible** for the Java 21 gate (section 7), so this is non-qualifying evidence. The earlier HTTP/API
+  gap above is narrowed by these `*IT` runs and the Spec 015 E2E; deployment items stay not verified.
 
 ## 7. Known risks and gaps
 - **Java patch level (not fixed):** tests ran on Oracle JDK 21.0.10; the existing dev image declares Temurin
   `jdk-21.0.7+6`; Docker Hub reported no update of `Dockerfile.dev`'s base tag since 2025-06-03. Oracle and OpenJDK
   published Java SE 21 security advisories in October 2026; what they cover, and what is unknown (notably any Temurin
   build's status), is in EV-BC-12. Decide the JDK and images before any deployment.
+  Owner instruction (2026-10-30): keep the Java 21 configuration unchanged, do not install Oracle JDK, change no
+  Java or Docker configuration, and wait for a free Java 21 distribution or build that officially fixes
+  CVE-2026-91403 and CVE-2026-114820. None is available on this workstation (Corretto 21.0.13.0.11 is dated
+  2026-10-20, before both fixes); Spec 015 D15-17 stays OPEN until the suite passes on such a build.
 - Docker images use floating tags.
 - Not deployment-ready: no deployment target exists; Spec 011 `release-readiness.md` §4 checks remain unverified.
   Release and deployment each require separate explicit owner approval.
@@ -99,6 +118,9 @@ historical Spec 004/006/009/010 files, the Spec 011 pre-rebuild archive). A loca
 repository (roadmap 8.4, 8.5; not off-machine). `EDMS-BUG-AUDIT.md` and
 `.claude/settings.json` are never-commit paths (roadmap 7.1); RECOMMENDATION, not an owner decision: do not share or
 quote them without an owner decision (roadmap 7.3). Ask the owner if you need them.
+2026-10-30: also local-only and unpublished (roadmap 14.6): `.claude/agents/haiku-lookup.md` (same class as the two
+never-commit agent files), the raw DEV audit `specs/015-…/evidence/opdb015-DEV-20261027T1442Z.txt` (its summary is
+committed), the git-ignored `.specify/feature.json` (F8) and `generate_master_data.py`.
 
 ## 9. Open decisions
 Spec 011 §31 BC-D2 (O-02) and BC-D9; roadmap §2, §8.3 and §13 (Phase 4 stays BLOCKED); Spec 012 gate 1.2; Spec 013

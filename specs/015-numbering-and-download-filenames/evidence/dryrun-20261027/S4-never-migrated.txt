@@ -1,0 +1,39 @@
+Pager usage is off.
+Null display is "(null)".
+OPDB-015 environment: 'S4-never-migrated'  operator: 'dry run'  proposed codes: 'CI'
+ default_transaction_read_only 
+-------------------------------
+ on
+(1 row)
+
+ server_version 
+----------------
+ 16.15
+(1 row)
+
+BEGIN
+ transaction_read_only 
+-----------------------
+ on
+(1 row)
+
+          db          |  role  | standby |          checked_at           
+----------------------+--------+---------+-------------------------------
+ opdb015_dryrun_empty | dryrun | f       | 2026-10-27 14:33:42.598109+00
+(1 row)
+
+S0 has_history: f  has_numbering: f
+F: no edms.flyway_schema_history: STOP. The database was never migrated; return this output.
+O1 V34 objects (expected all false): number_format f  check f  index f
+--- O2 V33 objects, bulk_generation_* tables (expected: 0 rows)
+ table_name 
+------------
+(0 rows)
+
+--- O3 unique constraints of generated_documents (expected: generated_documents_document_number_key UNIQUE (document_number))
+ conname | definition 
+---------+------------
+(0 rows)
+
+ROLLBACK
+OPDB-015 finished: read-only transaction, rolled back, no other command run

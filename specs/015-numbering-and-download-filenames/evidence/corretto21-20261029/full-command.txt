@@ -1,0 +1,8 @@
+label=full
+started=2026-10-29T15:57:36+03:00
+copy=<SCRATCH-THIS>\s015\run-full\copy (src, pom.xml, 3 compose files, 2 Dockerfiles; no .env, no target)
+JAVA_HOME=<SCRATCH-PREV>\spec015-j21-592f19b99d9c\jdk\extracted\jdk21.0.13_0 (process-local)
+env removed (values never read): JWT_SECRET MAIL_USERNAME MAIL_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD CLAUDE_CODE_MESSAGING_TOKEN
+command=mvn -o -B -ntp test -DargLine=-Duser.home=<SCRATCH-THIS>\s015\run-full\home -Djava.io.tmpdir=<SCRATCH-THIS>\s015\run-full\tmp
+exit=0
+finished=2026-10-29T16:15:41+03:00

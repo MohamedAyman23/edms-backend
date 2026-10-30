@@ -1,0 +1,49 @@
+Pager usage is off.
+Null display is "(null)".
+OPDB-015 environment: 'S6-injected-error'  operator: 'dry run'  proposed codes: 'CI'
+ default_transaction_read_only 
+-------------------------------
+ on
+(1 row)
+
+ server_version 
+----------------
+ 16.15
+(1 row)
+
+BEGIN
+ transaction_read_only 
+-----------------------
+ on
+(1 row)
+
+       db       |  role  | standby |          checked_at           
+----------------+--------+---------+-------------------------------
+ opdb015_dryrun | dryrun | f       | 2026-10-27 14:33:45.417318+00
+(1 row)
+
+S0 has_history: t  has_numbering: t
+--- F1 history rows for versions >= 29 (V29-V32 checksums: compare with Spec 011 operator-handoff-db-status.md)
+ installed_rank | version |                description                | type |                       script                       |  checksum   | success |        installed_on        
+----------------+---------+-------------------------------------------+------+----------------------------------------------------+-------------+---------+----------------------------
+             29 | 29      | add shipment default to document types    | SQL  | V29__add_shipment_default_to_document_types.sql    |   281951637 | t       | 2026-10-27 17:32:48.256513
+             30 | 30      | create shipment document selections       | SQL  | V30__create_shipment_document_selections.sql       |   880418493 | t       | 2026-10-27 17:32:48.280116
+             31 | 31      | add custom values to shipments            | SQL  | V31__add_custom_values_to_shipments.sql            |  -936161935 | t       | 2026-10-27 17:32:48.331306
+             32 | 32      | add bulk generated to generated documents | SQL  | V32__add_bulk_generated_to_generated_documents.sql | -1832639599 | t       | 2026-10-27 17:32:48.354442
+(4 rows)
+
+--- F2 highest successful numeric version (expected {32})
+ max_success_version 
+---------------------
+ {32}
+(1 row)
+
+--- F3 rows for version 33 or above, any state (expected: 0 rows)
+ installed_rank | version | script | checksum | success | installed_on 
+----------------+---------+--------+----------+---------+--------------
+(0 rows)
+
+--- F4 failed rows (expected 0)
+psql:<stdin>:42: ERROR:  relation "edms.no_such_table" does not exist
+LINE 1: SELECT count(*) AS failed_rows FROM edms.no_such_table WHERE...
+                                            ^

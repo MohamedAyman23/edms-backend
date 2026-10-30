@@ -1,0 +1,6 @@
+# The extracted Amazon Corretto 21.0.13.0.11 JDK used for every run, checked file by file on 2026-10-29 against
+# the manifest recorded when an earlier session downloaded, SHA-256-checked and GPG-verified it
+# (<SCRATCH-PREV>\spec015-j21-592f19b99d9c\evidence\03-corretto-checksums.txt, 04-corretto-gpg.txt,
+# 13-jdk-extracted-manifest.txt; RECORDED there, not copied). Used through a process-local JAVA_HOME only.
+files OK: 490
+files not OK: 0

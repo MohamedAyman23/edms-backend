@@ -1,0 +1,5 @@
+# Distinct JVM properties across the 290 Surefire XML reports of the full run (derived)
+ 290  java.runtime.version=21.0.13+11-LTS
+ 290  java.vendor=Amazon.com Inc.
+ 290  java.version=21.0.13
+ 290  java.vm.name=OpenJDK 64-Bit Server VM

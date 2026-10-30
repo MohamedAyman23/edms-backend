@@ -1,0 +1,30 @@
+# Binding of the non-src files and of the targeted runs to the repository working tree (captured 2026-10-29T16:22:09+03:00).
+# Each line: label, file, repository SHA-256 | copy SHA-256 | match. Copies: <SCRATCH-THIS>\s015\run-<label>\copy.
+full  pom.xml  2f036e867ea15345e18275977f23b1b15886b3027c989f64252759debbbaf6c5 | 2f036e867ea15345e18275977f23b1b15886b3027c989f64252759debbbaf6c5 | MATCH
+full  docker-compose.yml  7e9f61cd1c0c7a351162b4fd91beb1cdfa4c2f51de648f9f14e1fc4e7235ce97 | 7e9f61cd1c0c7a351162b4fd91beb1cdfa4c2f51de648f9f14e1fc4e7235ce97 | MATCH
+full  docker-compose.dev.yml  df3100b429a4798488f47fdf5e5be4a074e8d459dd55054f1a6e2dbb093c8a96 | df3100b429a4798488f47fdf5e5be4a074e8d459dd55054f1a6e2dbb093c8a96 | MATCH
+full  docker-compose.prod.yml  57f34ad1449c7edc5e0bdcb583d6a9679db701abc4d44be216e856dcf19295e2 | 57f34ad1449c7edc5e0bdcb583d6a9679db701abc4d44be216e856dcf19295e2 | MATCH
+full  Dockerfile.dev  17e0be6bc60f403e7c6a35de055218dc396f021898ce59a8a31a5c189c4a4ade | 17e0be6bc60f403e7c6a35de055218dc396f021898ce59a8a31a5c189c4a4ade | MATCH
+full  Dockerfile.prod  c1b091c2b64ef7e870d7d59c524501ecd21309ad6d6f4d92ea6487b7d6232c3c | c1b091c2b64ef7e870d7d59c524501ecd21309ad6d6f4d92ea6487b7d6232c3c | MATCH
+full  GenerateToDownloadE2ePostgresTest.java  ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 | ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 | MATCH
+e2e-final  GenerateToDownloadE2ePostgresTest.java  ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 | ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 | MATCH
+mutant-download  GenerateToDownloadE2ePostgresTest.java  ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 | 3101c45f7ee1d955c673a6a812727b566e59d03aad46d680de2ca01dc891ea4f | DIFF
+mutant-generate  GenerateToDownloadE2ePostgresTest.java  ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 | ca1dc1e0f4f47799731be21635c26a5595c8d718967156b239c07139a9c11cd5 | MATCH
+repo  src tree digest: 2b05c45e5cd78145f53d9585b69be7ac91b542d2fe07159f29716a57ff729520
+e2e-final  src tree digest: 2b05c45e5cd78145f53d9585b69be7ac91b542d2fe07159f29716a57ff729520
+mutant-download  src tree digest: aa636cd06e2dc9c41fbfda44cbb221fcb22920ca90f9e845d0b03433bbbd9bb0
+mutant-generate  src tree digest: fefeb468f516aaecd4b1e9553ee77b5e6341cbbc03d6b9a7b08d4568ccbf3bd6
+# mutant-download ran at 15:47 on the earlier version of the test (before the reviewer's minor fixes: timeouts,
+#   fixture reset, assertAtV34, UTF-8, imports); its assertions on 401/403/200 were the same. mutant-generate ran on
+#   the final test file. Besides the test file, each mutant copy differs from the repository only in the mutated
+#   controller line (sed also rewrote that file's CRLF line endings as LF). Line-ending-insensitive diffs:
+mutant-download: src/main/java/com/almanara/edms/document/generated/GeneratedDocumentController.java
+  98c98
+  <     @PreAuthorize("hasAuthority('DOCUMENT_DOWNLOAD')")
+  ---
+  >     // MUTANT: download authority removed
+mutant-generate: src/main/java/com/almanara/edms/document/engine/controller/DocumentGenerationController.java
+  48c48
+  <         @PreAuthorize("hasAuthority('DOCUMENT_GENERATE')")
+  ---
+  >         // MUTANT: generate authority removed

@@ -1,0 +1,139 @@
+Pager usage is off.
+Null display is "(null)".
+OPDB-015 environment: 'S2-v32-seeded'  operator: 'dry run'  proposed codes: 'PI,CI,PL,COO,SI,ci,TOOLONGCODE1'
+ default_transaction_read_only 
+-------------------------------
+ on
+(1 row)
+
+ server_version 
+----------------
+ 16.15
+(1 row)
+
+BEGIN
+ transaction_read_only 
+-----------------------
+ on
+(1 row)
+
+          db           |  role  | standby |          checked_at           
+-----------------------+--------+---------+-------------------------------
+ opdb015_dryrun_seeded | dryrun | f       | 2026-10-27 14:33:39.888306+00
+(1 row)
+
+S0 has_history: t  has_numbering: t
+--- F1 history rows for versions >= 29 (V29-V32 checksums: compare with Spec 011 operator-handoff-db-status.md)
+ installed_rank | version |                description                | type |                       script                       |  checksum   | success |        installed_on        
+----------------+---------+-------------------------------------------+------+----------------------------------------------------+-------------+---------+----------------------------
+             29 | 29      | add shipment default to document types    | SQL  | V29__add_shipment_default_to_document_types.sql    |   281951637 | t       | 2026-10-27 17:32:56.293647
+             30 | 30      | create shipment document selections       | SQL  | V30__create_shipment_document_selections.sql       |   880418493 | t       | 2026-10-27 17:32:56.317412
+             31 | 31      | add custom values to shipments            | SQL  | V31__add_custom_values_to_shipments.sql            |  -936161935 | t       | 2026-10-27 17:32:56.361776
+             32 | 32      | add bulk generated to generated documents | SQL  | V32__add_bulk_generated_to_generated_documents.sql | -1832639599 | t       | 2026-10-27 17:32:56.384717
+(4 rows)
+
+--- F2 highest successful numeric version (expected {32})
+ max_success_version 
+---------------------
+ {32}
+(1 row)
+
+--- F3 rows for version 33 or above, any state (expected: 0 rows)
+ installed_rank | version | script | checksum | success | installed_on 
+----------------+---------+--------+----------+---------+--------------
+(0 rows)
+
+--- F4 failed rows (expected 0)
+ failed_rows 
+-------------
+           0
+(1 row)
+
+--- F5 rows without a numeric version: repeatable or baseline markers (expected: 0 rows)
+ installed_rank | version | type | script | success 
+----------------+---------+------+--------+---------
+(0 rows)
+
+O1 V34 objects (expected all false): number_format f  check f  index f
+--- O2 V33 objects, bulk_generation_* tables (expected: 0 rows)
+ table_name 
+------------
+(0 rows)
+
+--- O3 unique constraints of generated_documents (expected: generated_documents_document_number_key UNIQUE (document_number))
+                 conname                 |        definition        
+-----------------------------------------+--------------------------
+ generated_documents_document_number_key | UNIQUE (document_number)
+(1 row)
+
+--- N1 every numbering configuration, active and deactivated (U1: issued series)
+ type_code  | type_active | config_active |   prefix   | suffix | padding | reset_policy | sequence_start | current_sequence | current_period | issued | documents | compact_max_length 
+------------+-------------+---------------+------------+--------+---------+--------------+----------------+------------------+----------------+--------+-----------+--------------------
+ DRY_AB0    | t           | t             | ABX0       | (null) |       6 | NEVER        |              1 |                0 | (null)         | f      |         0 |                 16
+ DRY_ABX1   | t           | t             | AB         | X      |       6 | NEVER        |              1 |                0 | (null)         | f      |         0 |                 15
+ DRY_ABX2   | t           | t             | abx        | (null) |       6 | NEVER        |              1 |                0 | (null)         | f      |         0 |                 15
+ DRY_CI     | t           | t             | CI         | (null) |       6 | MONTHLY      |              1 |                5 | 2026-10        | t      |         5 |                 14
+ DRY_CIDASH | t           | t             | CI-        | (null) |       6 | NEVER        |              1 |                0 | (null)         | f      |         0 |                 15
+ DRY_CIX    | t           | t             | CI-202610- | (null) |       5 | NEVER        |              1 |                0 | (null)         | f      |         0 |                 21
+ DRY_PL     | t           | t             |  PL        | (null) |       6 | NEVER        |              1 |                3 | (null)         | t      |         0 |                 15
+(7 rows)
+
+--- N2 configurations sharing a stem, case-insensitive (U2; expected: 0 rows)
+ stem_upper | configurations |     type_codes     
+------------+----------------+--------------------
+ ABX        |              2 | DRY_ABX1, DRY_ABX2
+(1 row)
+
+--- N3 prefix or suffix with surrounding blanks (expected: 0 rows; Spec 015 trims input, so re-sending these values reads as a scheme change)
+ type_code | prefix | suffix | issued 
+-----------+--------+--------+--------
+ DRY_PL    | [ PL]  | []     | t
+(1 row)
+
+--- N4 COMPACT stems that can produce each other's numbers (decisions section 4, out of scope; informational)
+ type_code | stem | other_type_code | other_stem 
+-----------+------+-----------------+------------
+ DRY_ABX1  | ABX  | DRY_AB0         | ABX0
+ DRY_ABX2  | ABX  | DRY_AB0         | ABX0
+(2 rows)
+
+--- N5 proposed DASHED codes against every existing configuration (U11; FR-N05 code rule, FR-N10 overlap rule)
+     code     | valid_code | type_code  |   prefix   | suffix | is_active | issued |                            relation                            | refused_if_never | refused_if_yearly | refused_if_monthly 
+--------------+------------+------------+------------+--------+-----------+--------+----------------------------------------------------------------+------------------+-------------------+--------------------
+ CI           | t          | DRY_CI     | CI         | (null) | t         | t      | same text as an existing COMPACT stem: allowed, cannot collide | f                | f                 | f
+ CI           | t          | DRY_CIDASH | CI-        | (null) | t         | f      | COMPACT stem CI- starts with CI-                               | t                | f                 | f
+ CI           | t          | DRY_CIX    | CI-202610- | (null) | t         | f      | COMPACT stem CI-202610- starts with CI-                        | f                | f                 | t
+ COO          | t          | (null)     | (null)     | (null) | (null)    | (null) | no existing configuration relates to this code                 | f                | f                 | f
+ PI           | t          | (null)     | (null)     | (null) | (null)    | (null) | no existing configuration relates to this code                 | f                | f                 | f
+ PL           | t          | (null)     | (null)     | (null) | (null)    | (null) | no existing configuration relates to this code                 | f                | f                 | f
+ SI           | t          | (null)     | (null)     | (null) | (null)    | (null) | no existing configuration relates to this code                 | f                | f                 | f
+ TOOLONGCODE1 | f          | (null)     | (null)     | (null) | (null)    | (null) | no existing configuration relates to this code                 | f                | f                 | f
+ ci           | f          | DRY_CI     | CI         | (null) | t         | t      | same text as an existing COMPACT stem: allowed, cannot collide | f                | f                 | f
+ ci           | f          | DRY_CIDASH | CI-        | (null) | t         | f      | COMPACT stem CI- starts with CI-                               | t                | f                 | f
+ ci           | f          | DRY_CIX    | CI-202610- | (null) | t         | f      | COMPACT stem CI-202610- starts with CI-                        | f                | f                 | t
+(11 rows)
+
+--- R1 registered numbers already in a proposed DASHED shape (allocation would skip them; informational)
+ code | registered |      first      |      last       
+------+------------+-----------------+-----------------
+ CI   |          1 | CI-202610-00001 | CI-202610-00001
+ COO  |          0 | (null)          | (null)
+ PI   |          1 | PI-00007        | PI-00007
+ PL   |          0 | (null)          | (null)
+ SI   |          0 | (null)          | (null)
+(5 rows)
+
+--- R2 registered numbers outside the new manual-number rule (U3 indicator; Spec 015 would refuse such input with 400)
+ total | outside_manual_rule 
+-------+---------------------
+     5 |                   2
+(1 row)
+
+ document_number 
+-----------------
+ BAD NUMBER 1
+ x#1
+(2 rows)
+
+ROLLBACK
+OPDB-015 finished: read-only transaction, rolled back, no other command run

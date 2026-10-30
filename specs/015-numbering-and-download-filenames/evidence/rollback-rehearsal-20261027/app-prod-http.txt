@@ -1,0 +1,7 @@
+profile=prod db=s015rb_prod pid=1986 app=127.0.0.1:18915 pg=58429 redis=58430 rabbit=58431
+app answering after 11s (probe login {} -> 400)
+register: HTTP 201 {"id":"327682ef-53fc-44c6-b446-941181769843","username":"rbadmin","email":"rbadmin@example.invalid","fullName":"Rehearsal Admin"}
+login: HTTP 200 {"id":"327682ef-53fc-44c6-b446-941181769843","username":"rbadmin","email":"rbadmin@example.invalid","fullName":"Rehearsal Admin","roles":["ADMINISTRATOR"],"permissions":["PAYMENT_READ","SHIPPING_LINE_DELETE","UNIT_OF_MEASURE_DELETE","UNIT_OF_MEASURE_CREATE","SHIPPING_MARK_PURGE","SETTINGS_UPDATE","S
+create-type: HTTP 201 {"id":"4155f5cb-64e1-4535-afd4-ba81a269f6e4","code":"RBTEST","name":"Rehearsal test type","description":null,"numberingPrefix":"RBT","numberingSuffix":null,"numberingPadding":6,"numberingSequenceStart":1,"resetPolicy":"MONTHLY","defaultTemplateId":null,"defaultTemplateName":null,"active":true,"creat
+allocate: HTTP 200 {"documentNumber":"RBT2610000001"}
+app stopped (pid 1986); exit status 143

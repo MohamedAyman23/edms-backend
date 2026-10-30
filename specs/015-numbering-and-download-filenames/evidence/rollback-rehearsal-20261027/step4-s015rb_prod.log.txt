@@ -1,0 +1,24 @@
+CONFIG mode=head target=<< Latest Version >> ignorePatterns=[*:future] validateOnMigrate=true outOfOrder=false
+19:45:54.575 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+INFO-BEFORE current=34
+19:45:54.852 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+INFO-BEFORE   30 SUCCESS
+INFO-BEFORE   31 SUCCESS
+INFO-BEFORE   32 SUCCESS
+INFO-BEFORE   34 FUTURE_SUCCESS
+19:45:55.038 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+19:45:55.122 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 34 migrations (execution time 00:00.047s)
+VALIDATE validationSuccessful=true errors=0
+19:45:55.194 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+19:45:55.272 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 34 migrations (execution time 00:00.038s)
+19:45:55.334 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema "edms": 34
+19:45:55.335 [main] WARN org.flywaydb.core.internal.command.DbMigrate -- Schema "edms" has a version (34) that is newer than the latest available migration (32) !
+19:45:55.343 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Schema "edms" is up to date. No migration necessary.
+MIGRATE success=true executed=0 initialSchemaVersion=34 targetSchemaVersion=null warnings=[]
+19:45:55.393 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+INFO-AFTER current=34
+19:45:55.561 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:postgresql://127.0.0.1:58429/s015rb_prod (PostgreSQL 16.15)
+INFO-AFTER   30 SUCCESS
+INFO-AFTER   31 SUCCESS
+INFO-AFTER   32 SUCCESS
+INFO-AFTER   34 FUTURE_SUCCESS

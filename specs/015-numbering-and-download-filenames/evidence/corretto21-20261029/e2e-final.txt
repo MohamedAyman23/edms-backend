@@ -1,0 +1,13 @@
+label=e2e-final
+started=2026-10-29T15:52:55+03:00
+copy=<SCRATCH-THIS>\s015\run-e2e-final\copy (src, pom.xml, 3 compose files, 2 Dockerfiles; no .env, no target)
+JAVA_HOME=<SCRATCH-PREV>\spec015-j21-592f19b99d9c\jdk\extracted\jdk21.0.13_0 (process-local)
+env removed (values never read): JWT_SECRET MAIL_USERNAME MAIL_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD CLAUDE_CODE_MESSAGING_TOKEN
+command=mvn -o -B -ntp test -Dtest=GenerateToDownloadE2ePostgresTest -Dsurefire.failIfNoSpecifiedTests=false -DargLine=-Duser.home=<SCRATCH-THIS>\s015\run-e2e-final\home -Djava.io.tmpdir=<SCRATCH-THIS>\s015\run-e2e-final\tmp
+exit=0
+finished=2026-10-29T15:55:05+03:00
+
+# derived from mvn.log (60935 bytes, SHA-256 3cb5c90cbbea0fef434a3579178f8852ec8dcb04601c22b9a0f83d3c45ca3a9f, not retained)
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 70.27 s -- in com.almanara.edms.document.generated.GenerateToDownloadE2ePostgresTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS

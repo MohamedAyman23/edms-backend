@@ -1,0 +1,5 @@
+Apache Maven 3.9.10 (5f519b97e944483d878815739f519b2eade0a91d)
+Maven home: C:\Program Files\apache-maven-3.9.10
+Java version: 21.0.13, vendor: Amazon.com Inc., runtime: <SCRATCH-PREV>\spec015-j21-592f19b99d9c\jdk\extracted\jdk21.0.13_0
+Default locale: en_US, platform encoding: UTF-8
+OS name: "windows 10", version: "10.0", arch: "amd64", family: "windows"

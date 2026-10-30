@@ -34,42 +34,26 @@ All project documentation (architecture, API reference, deployment guides, user 
 
 ## Running the tests
 
-`mvn test` runs the unit tests and the Testcontainers tests (`*PostgresTest`, which need Docker and skip themselves
-without it). The full-stack integration tests (`*IT`: `CrudAuditIT`, `DocumentTypeIT`, `ShipmentDocumentIT`,
-`ShipmentDocumentLinkIT`, `TemplateUploadIT`, `NumberingDeactivatedIT`, `ShipmentDefaultsRepositoryIT`,
-`ShipmentDocumentSelectionRepositoryIT`, `ShipmentBulkGenerationIT`, `ShipmentBulkAuthorizationIT`, `E2eFindingsRegressionIT`) are **skipped unless
-`EDMS_TEST_JDBC_URL` is set**, so a plain
-`mvn test` is green without having run them.
+`mvn test` runs every test class (`*Test` and `*IT`). Tests that need infrastructure use disposable Testcontainers
+(PostgreSQL 16, RabbitMQ, Redis) and skip themselves without Docker. The full-stack integration tests (`*IT`:
+`CrudAuditIT`, `DocumentTypeIT`, `ShipmentDocumentIT`, `ShipmentDocumentLinkIT`, `TemplateUploadIT`,
+`NumberingDeactivatedIT`, `ShipmentDefaultsRepositoryIT`, `ShipmentDocumentSelectionRepositoryIT`,
+`ShipmentBulkGenerationIT`, `ShipmentBulkAuthorizationIT`, `E2eFindingsRegressionIT`, `IntegrationHarnessIT`) share one
+set of containers and one Spring context (`EdmsApiIntegrationTest`); they need no environment variables and never use the
+dev database. No RabbitMQ listener runs in them (the tests play the consumer's part); `IntegrationHarnessIT` checks it.
 
-**Use a throwaway database only.** The harness migrates from scratch and may run Flyway `clean`; never point it at a
-database you care about (for example the dev database).
-
-```bash
-docker run -d --name edms-it-postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=edms_it   -p 127.0.0.1:55432:5432 postgres:16-alpine
-docker run -d --name edms-it-redis -p 127.0.0.1:56379:6379 -v "$PWD/secrets/redis-auth.conf:/usr/local/etc/redis/redis-auth.conf:ro" redis:7-alpine redis-server /usr/local/etc/redis/redis-auth.conf
-
-EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it' EDMS_TEST_JDBC_USER=postgres EDMS_TEST_JDBC_PASSWORD=postgres REDIS_HOST=localhost REDIS_PORT=56379 REDIS_PASSWORD="$REDIS_PASSWORD" RABBITMQ_HOST=localhost RABBITMQ_PORT=55672 RABBITMQ_USER=it-unused RABBITMQ_PASSWORD=it-unused   mvn test "-Dtest=*IT"
-
-docker rm -f edms-it-postgres edms-it-redis
-```
-
-PowerShell (same values; set the variables, then run `mvn test "-Dtest=*IT"`):
-`$env:EDMS_TEST_JDBC_URL='jdbc:postgresql://localhost:55432/edms_it'; $env:REDIS_HOST='localhost';
-$env:REDIS_PORT='56379'; $env:RABBITMQ_HOST='localhost'; $env:RABBITMQ_PORT='55672'`, plus `REDIS_PASSWORD`,
-`RABBITMQ_USER` and `RABBITMQ_PASSWORD`. Make sure `DB_*` and `SPRING_*` variables are not set in that shell: the
-harness runs with the `dev` profile, which requires the Redis and RabbitMQ credentials (no defaults; the harness sets
-the datasource itself). `REDIS_PASSWORD` must match `secrets/redis-auth.conf` (see
-`docs/deployment/environment-variables.md`); the RabbitMQ values only need to be non-empty, since the harness points
-RabbitMQ at a closed port and starts no listener.
+Every test container publishes its ports on `127.0.0.1` only (`LoopbackContainers`, enforced by
+`TestContainerLoopbackGuardTest`). Testcontainers' Ryuk sidecar publishes its own port on all interfaces; to avoid it,
+run with `TESTCONTAINERS_RYUK_DISABLED=true` (containers are then removed when the test JVM exits normally).
 `LibreOfficeExternalImageContainerTest` skips unless `EDMS_LO_TEST_IMAGE` names a local image with LibreOffice
 (default `almanara-edms-master-data-app:latest`); set it explicitly for a run that must have no skipped class.
 
-`RABBITMQ_PORT` deliberately points at a closed port so no local RabbitMQ is contacted (the listeners are disabled in
-the harness). `EDMS_TEST_JDBC_USER` and `EDMS_TEST_JDBC_PASSWORD` default to `postgres`.
+Do not let the shell leak configuration into a test run: unset `SPRING_*`, `DB_*`, `RABBITMQ_*`, `REDIS_*`, `R2_*`,
+`GRAPH_*` and `JWT_SECRET` (the tests set what they need).
 
-**Recognizing skipped integration tests.** A skipped `*IT` class is not reported as skipped: Maven prints
-`Tests run: 0, Failures: 0, Errors: 0, Skipped: 0` for it, and its `target/surefire-reports/TEST-*IT.xml` has
-`tests="0"`. After an integration run, check that each `*IT` class shows a non-zero `tests` count.
+**Recognizing skipped tests.** A Testcontainers class skipped for lack of Docker is not always reported as skipped: Maven
+may print `Tests run: 0, Failures: 0, Errors: 0, Skipped: 0` for it, and its `target/surefire-reports/TEST-*.xml` has
+`tests="0"`. After a run, check that each container-backed class shows a non-zero `tests` count.
 
 **CI.** This repository contains no CI configuration, and whether an external CI runs the `*IT` classes has not been
 verified. Do not assume they are covered by an automated build.

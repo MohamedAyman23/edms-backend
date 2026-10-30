@@ -101,7 +101,7 @@ Each requirement: ID, statement, evidence, status. "Endpoint" paths are relative
 | ID | Requirement | Evidence | Status |
 |---|---|---|---|
 | FR-DOC-01 | Document types (code ≤ 20, name, description, default template, numbering columns) | DocumentTypeIT | VT |
-| FR-DOC-02 | Numbering configuration per type: prefix ≤ 10 (required), suffix, padding ≥ 1, start ≥ 1, reset NEVER/YEARLY/MONTHLY; the counter is per period in `app.numbering.zone` (Africa/Cairo) and taken under a row lock | NumberingService, NumberingCounterRacePostgresTest | VT |
+| FR-DOC-02 | Numbering configuration per type: prefix ≤ 10 (required), suffix, padding ≥ 1, start ≥ 1, reset NEVER/YEARLY/MONTHLY, number format COMPACT (default) or DASHED (`CI-202610-00001`; code 2-10 upper-case letters/digits, no suffix); the counter is per period in `app.numbering.zone` (Africa/Cairo), taken under a row lock, never moves to an earlier period, and skips numbers already held by a document; an issued series cannot change its scheme and overlapping schemes are refused (409); manual numbers must match the type's scheme (400) and be unused (409) (Spec 015) | NumberingService, NumberingCounterRacePostgresTest, NumberingSchemeRulesTest, DocumentNumberReservationPostgresTest | VT |
 | FR-DOC-03 | A type whose numbering is inactive cannot create documents (refused before any number is taken) | NumberingDeactivatedIT, BR-012 | VT |
 | FR-DOC-04 | Templates belong to a document type and a format; versions are DRAFT or PUBLISHED; source types DESIGNER, UPLOADED_EXCEL, UPLOADED_WORD, UPLOADED_PDF; publishing a version makes it the one used | `TemplateVersionService`, TemplateCreationFormatRulesTest | VT |
 | FR-DOC-05 | Template mapper: `upload-and-analyze` stores the uploaded Excel/Word file in a temporary area and returns the tokens/cells found; `create-from-mapping` builds the template and version from the mapping (field, block, collection, runtime mappings, signature location) | `TemplateMappingService`, TemplateMappingTempFileTest, spec 002 | VT |
@@ -119,7 +119,7 @@ Each requirement: ID, statement, evidence, status. "Endpoint" paths are relative
 | FR-GEN-05 | `POST documents/{id}/requeue` queues a DRAFT or FAILED document again (no new document) | GeneratedDocumentRequeueTest, DocumentGenerationControllerRequeueTest | VT |
 | FR-GEN-06 | External resources in templates (remote images, links) are stripped before conversion; POI resource limits apply | ExternalResourceStripperTest, PoiResourceLimitsTest, LibreOfficeExternalImageContainerTest | VT |
 | FR-GEN-07 | Status `PATCH documents/{id}/status`: see section 6.2; PROCESSING, COMPLETED and FAILED are set only by the system; PENDING_APPROVAL, APPROVED and ISSUED need a generated file | GeneratedDocumentLifecycleTest | VT |
-| FR-GEN-08 | `GET documents/{id}/download` streams the file (`no-store`); `GET documents/{id}/presigned-url?expirySeconds=` (1..3600, default 300) returns a time-limited URL; both need `DOCUMENT_DOWNLOAD`, the document's data read access, and a generated file | GeneratedDocumentStorageProtectionTest | VT |
+| FR-GEN-08 | `GET documents/{id}/download` streams the file (`no-store`) as `{documentNumber}.{extension}` with the extension's content type; `GET documents/{id}/presigned-url?expirySeconds=` (1..3600, default 300) returns a time-limited URL that requests the same name and type; both need `DOCUMENT_DOWNLOAD`, the document's data read access, and a generated file; document responses carry the same name as `downloadFileName` (Spec 015) | GeneratedDocumentStorageProtectionTest, GeneratedDocumentFileNamesTest, PresignedDownloadUrlTest | VT |
 | FR-GEN-09 | `POST documents/{id}/regenerate` replaces the file by an uploaded one (PDF, XLSX, XLSM, XLS, DOCX validated by extension, type and content) for DRAFT, COMPLETED or FAILED documents; the document's minor version is incremented and the change audited | GeneratedDocumentRegenerateTest | VT |
 | FR-GEN-10 | `PUT documents/{id}/runtime-values` replaces the runtime values (free key/value map) | GeneratedDocumentMapperRuntimeValuesTest | VT |
 | FR-GEN-11 | Synced documents read live master data; `PATCH documents/{id}/unsync?confirm=true` freezes a snapshot (irreversible); `GET data` returns live or snapshot data, `GET/PUT snapshot` reads/edits the snapshot of an unsynced editable document | GeneratedDocumentSyncTest | VT |
@@ -258,7 +258,7 @@ exception text, BR-008; GlobalExceptionHandlerLeakTest).
 | Not authenticated / invalid token | 401 |
 | Missing permission or data access | 403 |
 | Not found (`ResourceNotFoundException`, `DocumentNotFoundException`) | 404 |
-| Duplicate, conflict, `IllegalStateException`, `PermanentFailureException`, partner-email unique-index violation | 409 |
+| Duplicate, conflict, `IllegalStateException`, `PermanentFailureException`, partner-email, document-number or DASHED numbering-code unique-index violation | 409 |
 | Any other data-integrity violation ("Data integrity constraint violated") | 400 |
 | Upload too large | 413 |
 | Template validation failure | 422 |
