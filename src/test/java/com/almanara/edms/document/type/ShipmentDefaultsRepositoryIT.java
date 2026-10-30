@@ -17,8 +17,8 @@ import com.almanara.edms.support.EdmsApiIntegrationTest;
 
 /**
  * Spec 011 DEF (T003-T007 gap): the two repository queries added for the shipment defaults, run against a real
- * PostgreSQL with the real migrations. Asserts the rows returned, not only that the application starts. Runs only
- * against the throwaway database named by {@code EDMS_TEST_JDBC_URL} (see the README).
+ * PostgreSQL with the real migrations. Asserts the rows returned, not only that the application starts. Runs on the
+ * disposable PostgreSQL container of {@link com.almanara.edms.support.EdmsApiIntegrationTest}.
  */
 class ShipmentDefaultsRepositoryIT extends EdmsApiIntegrationTest {
 

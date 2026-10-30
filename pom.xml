@@ -249,7 +249,7 @@
             <plugin>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <!-- *IT classes are full-stack tests; they skip themselves unless EDMS_TEST_JDBC_URL is set. -->
+                    <!-- *IT classes are full-stack tests on disposable Testcontainers; they skip themselves without Docker. -->
                     <includes>
                         <include>**/*Test.java</include>
                         <include>**/*IT.java</include>

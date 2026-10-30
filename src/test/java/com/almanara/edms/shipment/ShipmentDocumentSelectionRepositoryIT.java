@@ -23,8 +23,8 @@ import com.almanara.edms.support.EdmsApiIntegrationTest;
 /**
  * Spec 011 SEL (T012): the {@link ShipmentDocumentSelection} entity against the real V30 table. The harness runs
  * with schema validation off, so this save-and-read round trip is what shows the mapping and the migration agree
- * (column names, types, nullability, defaults). Runs only against the throwaway database named by {@code
- * EDMS_TEST_JDBC_URL} (see the README).
+ * (column names, types, nullability, defaults). Runs on the disposable PostgreSQL container of
+ * {@link com.almanara.edms.support.EdmsApiIntegrationTest}.
  */
 class ShipmentDocumentSelectionRepositoryIT extends EdmsApiIntegrationTest {
 

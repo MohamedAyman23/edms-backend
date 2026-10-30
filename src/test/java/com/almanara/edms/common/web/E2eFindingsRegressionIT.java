@@ -156,7 +156,7 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
             assertThat(res.body()).doesNotContain("jvm_");
         }
         assertThat(raw("GET", "/actuator/prometheus", null, Map.of(), null).statusCode()).isEqualTo(401);
-        // public; 503 here only because the harness points RabbitMQ at a closed port
+        // public; may be 503 when a health component is down
         assertThat(raw("GET", "/actuator/health", null, Map.of(), null).statusCode()).isNotIn(401, 403);
     }
 

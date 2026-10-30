@@ -1,11 +1,10 @@
 package com.almanara.edms.support;
 
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -13,9 +12,12 @@ import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.amqp.rabbit.config.RabbitListenerConfigUtils;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -24,9 +26,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.lifecycle.Startables;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -34,29 +40,35 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * Full-stack test against a real PostgreSQL: real Flyway migrations, real HTTP, real JWT login.
  *
- * <p>Runs only when {@code EDMS_TEST_JDBC_URL} points at a <b>throwaway</b> database (the same
- * variables the numbering PostgreSQL tests use); otherwise every subclass is skipped. The schema
- * is created and migrated from scratch on first use, so never point this at a database you care
- * about. Redis and RabbitMQ are not exercised, and RabbitMQ listeners are disabled.
+ * <p>Infrastructure is disposable and owned by the run: PostgreSQL 16 ({@link V1ChainPostgres}: datasource and Flyway
+ * pinned to the container, which refuses the dev database), Redis and RabbitMQ, every port published on loopback only.
+ * The containers start once per JVM and are shared by all subclasses, like the Spring context they back; Testcontainers
+ * removes them when the JVM exits. RabbitMQ listener containers do not start ({@link ClockConfiguration}): the outbox
+ * publishes to the broker, nothing consumes. Files go to a run-owned temporary directory deleted at JVM exit
+ * ({@link RunOwnedTempDirectory}). Skipped (not passed) without Docker.
  */
+@Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.rabbitmq.listener.simple.auto-startup=false",
-        "spring.rabbitmq.listener.direct.auto-startup=false",
-        "spring.flyway.clean-disabled=false",
         "logging.level.org.hibernate.SQL=WARN",
         "logging.level.org.hibernate.type.descriptor.sql.BasicBinder=WARN",
         "spring.jpa.show-sql=false",
-        "app.numbering.time-zone=UTC",
         "app.file-storage.provider=local",
-        "app.file-storage.local-root=target/it-storage",
-        "GRAPH_TENANT_ID=", "GRAPH_CLIENT_ID=", "GRAPH_CLIENT_SECRET=", "GRAPH_SENDER_EMAIL=",
+        "microsoft.graph.tenant-id=00000000-0000-0000-0000-000000000000",
+        "microsoft.graph.client-id=00000000-0000-0000-0000-000000000000",
+        "microsoft.graph.client-secret=it-not-a-secret",
+        "microsoft.graph.sender-email=it@example.invalid",
         "app.jwt.secret=integration-test-secret-integration-test-secret-integration-test-secret-0123456789"
 })
-@ActiveProfiles("dev")
 @Import(EdmsApiIntegrationTest.ClockConfiguration.class)
 public abstract class EdmsApiIntegrationTest {
 
-    private static final String URL = System.getenv("EDMS_TEST_JDBC_URL");
+    private static final String RABBIT_USER = "it";
+    private static final String RABBIT_PASSWORD = "it-rabbit-password";
+
+    private static volatile PostgreSQLContainer<?> postgres;
+    private static volatile GenericContainer<?> rabbit;
+    private static volatile GenericContainer<?> redis;
+    private static volatile Path storageRoot;
 
     protected static final String ADMIN_USER = "it_admin";
     protected static final String ADMIN_PASSWORD = "It-Admin-Passw0rd!";
@@ -72,25 +84,76 @@ public abstract class EdmsApiIntegrationTest {
         Clock testNumberingClock() {
             return CLOCK;
         }
+
+        /**
+         * No RabbitMQ consumer runs: the tests play the consumer's part themselves. Neither
+         * {@code spring.rabbitmq.listener.*.auto-startup} (RabbitMQConfig builds every container factory by hand) nor a
+         * factory's {@code autoStartup=false} is enough: when the test framework restarts this cached context after
+         * another context ran, the registry starts every container regardless. So the registry never starts any.
+         */
+        @Bean
+        static BeanFactoryPostProcessor rabbitListenersNeverStart() {
+            return beanFactory -> ((AbstractBeanDefinition) beanFactory.getBeanDefinition(
+                    RabbitListenerConfigUtils.RABBIT_LISTENER_ENDPOINT_REGISTRY_BEAN_NAME))
+                    .setBeanClass(NonStartingListenerRegistry.class);
+        }
+    }
+
+    /** Registers the application's listener containers (so they can be inspected) but never starts them. */
+    public static class NonStartingListenerRegistry extends RabbitListenerEndpointRegistry {
+        @Override
+        public void start() {
+            // intentionally empty: see ClockConfiguration#rabbitListenersNeverStart
+        }
     }
 
     @DynamicPropertySource
-    static void database(DynamicPropertyRegistry registry) {
-        if (URL == null || URL.isBlank()) {
-            return;
+    static void infrastructure(DynamicPropertyRegistry registry) {
+        startInfrastructure();
+        // V1ChainPostgres also sets ddl-auto=none (the pre-existing entity/schema drift the dev stack shares). Its Flyway
+        // target pin is dropped: the full-stack tests run on the newest migration chain, as the application does.
+        for (String property : V1ChainPostgres.properties(postgres)) {
+            int eq = property.indexOf('=');
+            String name = property.substring(0, eq);
+            if (!name.equals("spring.flyway.target")) {
+                registry.add(name, () -> property.substring(eq + 1));
+            }
         }
-        registry.add("spring.datasource.url", () -> URL.contains("?") ? URL : URL + "?currentSchema=edms");
-        registry.add("spring.datasource.username", () -> System.getenv().getOrDefault("EDMS_TEST_JDBC_USER", "postgres"));
-        registry.add("spring.datasource.password",
-                () -> System.getenv().getOrDefault("EDMS_TEST_JDBC_PASSWORD", "postgres"));
-        // The dev stack runs with ddl-auto=none too: a fresh migration fails Hibernate validation
-        // (password_reset_tokens has no created_by column), a pre-existing entity/schema drift.
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "none");
+        registry.add("spring.data.redis.host", () -> "127.0.0.1");
+        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        registry.add("spring.rabbitmq.host", () -> "127.0.0.1");
+        registry.add("spring.rabbitmq.port", () -> rabbit.getMappedPort(5672));
+        registry.add("spring.rabbitmq.username", () -> RABBIT_USER);
+        registry.add("spring.rabbitmq.password", () -> RABBIT_PASSWORD);
+        registry.add("app.file-storage.local-root", storageRoot::toString);
     }
 
-    @BeforeAll
-    static void requireDatabase() {
-        assumeTrue(URL != null && !URL.isBlank(), "Set EDMS_TEST_JDBC_URL to run API integration tests");
+    /** Starts the shared containers once per JVM (only reached when Docker is available). */
+    private static synchronized void startInfrastructure() {
+        if (postgres != null) {
+            return;
+        }
+        PostgreSQLContainer<?> db = V1ChainPostgres.container();
+        GenericContainer<?> broker = LoopbackContainers.bind(new GenericContainer<>("rabbitmq:3.13-alpine"))
+                .withEnv("RABBITMQ_DEFAULT_USER", RABBIT_USER)
+                .withEnv("RABBITMQ_DEFAULT_PASS", RABBIT_PASSWORD)
+                .withExposedPorts(5672)
+                .waitingFor(Wait.forLogMessage(".*Server startup complete.*", 1));
+        GenericContainer<?> cache = LoopbackContainers.bind(new GenericContainer<>("redis:7-alpine")).withExposedPorts(6379);
+        try {
+            Startables.deepStart(db, broker, cache).join();
+            // a fresh directory owned by this run, deleted at JVM exit whether the tests pass or fail
+            storageRoot = RunOwnedTempDirectory.create("edms-it-storage").deleteOnExit().path();
+        } catch (RuntimeException e) {
+            // do not leave a half-started set running until the JVM exits
+            db.stop();
+            broker.stop();
+            cache.stop();
+            throw e;
+        }
+        rabbit = broker;
+        redis = cache;
+        postgres = db;
     }
 
     @LocalServerPort int port;

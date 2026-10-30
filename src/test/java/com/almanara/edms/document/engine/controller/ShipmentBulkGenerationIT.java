@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
  * ({@code ShipmentBulkAuthorizationIT}).
  *
  * <p>
- * RabbitMQ is not running, so no consumer runs. A generation failure is recorded through the consumer's own
+ * RabbitMQ listeners are disabled, so no consumer runs. A generation failure is recorded through the consumer's own
  * transition, {@link GeneratedDocumentService#markGenerationFailed}, called on the attempt being processed; everything
  * after it (retry, retry-all, reconciliation GET) is the real request path.
  */

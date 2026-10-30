@@ -110,9 +110,10 @@ class DocumentTypeIT extends EdmsApiIntegrationTest {
         CLOCK.set(Instant.parse("2027-12-31T23:59:59Z"));
         assertThat(newDocument(typeId)).isEqualTo(code + "270003");    // same year: keeps counting
 
-        // time going backwards must not reuse numbers
+        // time going backwards must not reuse numbers: the stored period never moves back, the sequence continues in it
+        // (spec 015 FR-N14, D15-12)
         CLOCK.set(Instant.parse("2026-06-01T00:00:00Z"));
-        post("/documents", Map.of("documentTypeId", typeId, "format", "EXCEL")).expect(409);
+        assertThat(newDocument(typeId)).isEqualTo(code + "270004");
     }
 
     @Test

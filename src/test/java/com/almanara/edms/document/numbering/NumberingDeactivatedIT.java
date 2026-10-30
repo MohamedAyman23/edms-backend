@@ -82,14 +82,18 @@ class NumberingDeactivatedIT extends EdmsApiIntegrationTest {
     }
 
     @Test
-    void anExplicitDocumentNumberStillWorksWithoutANumberingConfiguration() throws Exception {
+    void anExplicitNumberIsValidatedAgainstTheDeactivatedConfiguration() throws Exception {
         String code = unique("DEC");
         String typeId = createTypeWithNumbering(code);
         publishTemplate(typeId);
         deactivateConfiguration(code);
 
-        post("/documents", Map.of("documentTypeId", typeId, "format", "EXCEL", "documentNumber", "MANUAL-" + code))
-                .expect(201);
+        // spec 015 FR-N11: a deactivated configuration still decides which numbers are valid for its type
+        assertThat(post("/documents", Map.of("documentTypeId", typeId, "format", "EXCEL", "documentNumber",
+                "MANUAL-" + code)).expect(400).body().get("message").asString())
+                .contains("does not match the numbering format");
+        assertThat(post("/documents", Map.of("documentTypeId", typeId, "format", "EXCEL", "documentNumber",
+                code + "0001")).expect(201).body().get("documentNumber").asString()).isEqualTo(code + "0001");
     }
 
     @Test
