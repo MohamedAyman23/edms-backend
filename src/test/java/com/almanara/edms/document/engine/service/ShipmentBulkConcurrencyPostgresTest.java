@@ -245,7 +245,7 @@ class ShipmentBulkConcurrencyPostgresTest {
                 TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
-        V1ChainPostgres.assertAtV32(ctx.getBean(DataSource.class));
+        V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
     }
 
     @AfterAll
@@ -622,7 +622,7 @@ class ShipmentBulkConcurrencyPostgresTest {
             Fx fx = seedType();
             // the scheme is unchanged, so the update is valid before and after the first number is issued
             NumberingConfigurationRequest request = new NumberingConfigurationRequest(fx.type, fx.code.substring(0, 10),
-                    null, 1L, 6, "NEVER");
+                    null, 1L, 6, "NEVER", null);
             CountDownLatch go = new CountDownLatch(1);
             Future<ShipmentBulkGenerationResponse> bulk = async(() -> {
                 go.await();

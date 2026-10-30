@@ -8,6 +8,7 @@ import org.mapstruct.MappingTarget;
 import org.mapstruct.Named;
 
 import com.almanara.edms.common.dto.EntityMapper;
+import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.document.numbering.dto.NumberingConfigurationRequest;
 import com.almanara.edms.document.numbering.dto.NumberingConfigurationResponse;
 import com.almanara.edms.document.numbering.entity.NumberingConfiguration;
@@ -38,6 +39,7 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     // which returns a proper managed proxy.
     @Mapping(target = "documentType", ignore = true)
     @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy")
+    @Mapping(target = "numberFormat", source = "numberFormat", qualifiedByName = "toNumberFormat")
     @Mapping(target = "userStatus", ignore = true)
     NumberingConfiguration toEntity(NumberingConfigurationRequest request);
 
@@ -57,6 +59,10 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
     // An omitted (null or blank) policy keeps the stored one; NEVER is only the default of a new configuration
     // (toEntity).
     @Mapping(target = "resetPolicy", source = "resetPolicy", qualifiedByName = "toResetPolicy",
+            conditionQualifiedByName = "resetPolicyProvided",
+            nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    // Spec 015 FR-N13: like the reset policy, an omitted (null or blank) format keeps the stored one (NOT NULL column).
+    @Mapping(target = "numberFormat", source = "numberFormat", qualifiedByName = "toNumberFormat",
             conditionQualifiedByName = "resetPolicyProvided",
             nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "userStatus", ignore = true)
@@ -84,6 +90,19 @@ public interface NumberingConfigurationMapper extends EntityMapper<NumberingConf
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(
                     "Invalid reset policy: " + value + ". Must be one of NEVER, YEARLY, MONTHLY.");
+        }
+    }
+
+    /** Unset means COMPACT for a new configuration (D15-01: DASHED is opt-in); an unknown value is a 400. */
+    @Named("toNumberFormat")
+    default NumberingConfiguration.NumberFormat toNumberFormat(String value) {
+        if (value == null || value.isBlank()) {
+            return NumberingConfiguration.DEFAULT_NUMBER_FORMAT;
+        }
+        try {
+            return NumberingConfiguration.NumberFormat.valueOf(value.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Invalid number format: " + value + ". Must be one of COMPACT, DASHED.");
         }
     }
 }

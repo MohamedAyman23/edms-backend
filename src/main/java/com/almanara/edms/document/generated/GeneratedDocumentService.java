@@ -206,6 +206,10 @@ public class GeneratedDocumentService
         if (documentNumber == null || documentNumber.isBlank()) {
             documentNumber = numberingService.generateNextNumber(documentType.getCode());
             log.debug("Auto-generated document number: {}", documentNumber);
+        } else {
+            // Spec 015 FR-N11: checked under the locks of every configuration it could collide with. The document
+            // inserted below registers (reserves) it, and allocation skips it from then on (FR-N17).
+            documentNumber = numberingService.checkManualNumber(documentType.getId(), documentNumber);
         }
 
         if (repository.existsByDocumentNumber(documentNumber)) {
@@ -223,7 +227,7 @@ public class GeneratedDocumentService
 
         // File metadata is server-owned: never taken from the request.
         String extension = format.equals("PDF") ? ".pdf" : ".xlsx";
-        doc.setFileName(documentNumber + extension);
+        doc.setFileName(GeneratedDocumentFileNames.of(documentNumber, extension.substring(1)));
         doc.setStorageKey("documents/pending/" + documentNumber + extension);
 
         // Save and force immediate flush to persist the foreign key
@@ -402,13 +406,9 @@ public class GeneratedDocumentService
         return true;
     }
 
-    /** Keeps only [A-Za-z0-9_-], replacing everything else with '_' and bounding the length. */
+    /** Keeps only [A-Za-z0-9_-], replacing everything else with '_' and bounding the length (shared, spec 015). */
     private static String sanitizeComponent(String value, String fallback, int maxLength) {
-        if (value == null || value.isBlank()) {
-            return fallback;
-        }
-        String cleaned = value.replaceAll("[^A-Za-z0-9_-]", "_");
-        return cleaned.length() > maxLength ? cleaned.substring(0, maxLength) : cleaned;
+        return GeneratedDocumentFileNames.sanitizeComponent(value, fallback, maxLength);
     }
 
     @Transactional
@@ -429,7 +429,7 @@ public class GeneratedDocumentService
         String previousKey = doc.getStorageKey();
 
         // The stored name and folder are built server-side: nothing from the client filename reaches them.
-        String serverFileName = sanitizeComponent(doc.getDocumentNumber(), "document", 100) + "." + format.extension;
+        String serverFileName = GeneratedDocumentFileNames.of(doc.getDocumentNumber(), format.extension);
         String pathPrefix = "generated/" + format.folder + "/"
                 + sanitizeComponent(doc.getDocumentType().getCode().toLowerCase(), "doc", 50);
 

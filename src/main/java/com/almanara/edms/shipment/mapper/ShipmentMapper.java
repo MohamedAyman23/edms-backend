@@ -1,6 +1,7 @@
 package com.almanara.edms.shipment.mapper;
 
 import com.almanara.edms.common.dto.EntityMapper;
+import com.almanara.edms.document.generated.GeneratedDocumentFileNames;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
 import com.almanara.edms.shipment.dto.GovernmentFileResponse;
@@ -137,7 +138,8 @@ public interface ShipmentMapper extends EntityMapper<Shipment, ShipmentResponse,
                         doc.getCreatedAt(),
                         doc.getUpdatedAt(),
                         doc.getCreatedBy(),
-                        doc.getUpdatedBy()))
+                        doc.getUpdatedBy(),
+                        GeneratedDocumentFileNames.of(doc)))
                 .toList();
     }
 

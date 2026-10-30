@@ -214,6 +214,13 @@ public class GlobalExceptionHandler {
         if (UniqueIndexViolations.violatesAnyOf(ex, UniqueIndexViolations.PARTNER_EMAIL_INDEXES)) {
             return build(HttpStatus.CONFLICT, "Email already exists", req);
         }
+        // Spec 015: the same lost race for a document number or a DASHED numbering code
+        if (UniqueIndexViolations.violatesAnyOf(ex, UniqueIndexViolations.DOCUMENT_NUMBER_INDEXES)) {
+            return build(HttpStatus.CONFLICT, "Document number already exists", req);
+        }
+        if (UniqueIndexViolations.violatesAnyOf(ex, UniqueIndexViolations.NUMBERING_CODE_INDEXES)) {
+            return build(HttpStatus.CONFLICT, "Another DASHED numbering configuration already uses this code", req);
+        }
         return build(HttpStatus.BAD_REQUEST, "Data integrity constraint violated", req);
     }
 

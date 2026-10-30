@@ -24,5 +24,7 @@ public record GeneratedDocumentResponse(
                 Instant createdAt,
                 Instant updatedAt,
                 String createdBy,
-                String updatedBy) {
+                String updatedBy,
+                // Spec 015 FR-F07 (D15-11): the user-facing file name, {documentNumber}.{extension}; read-only.
+                String downloadFileName) {
 }

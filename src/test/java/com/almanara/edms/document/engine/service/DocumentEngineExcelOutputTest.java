@@ -77,7 +77,7 @@ class DocumentEngineExcelOutputTest {
 
         engine.generateDocument(docId, "EXCEL", null, "alice");
 
-        verify(storage).uploadFile(any(byte[].class), eq("Invoice_N1.xlsx"), eq(XLSX_MIME), eq("generated/excel"));
+        verify(storage).uploadFile(any(byte[].class), eq("N1.xlsx"), eq(XLSX_MIME), eq("generated/excel"));
         verify(tx).persistGeneratedFile(any(), anyInt(), any(), eq(XLSX_MIME));
     }
 

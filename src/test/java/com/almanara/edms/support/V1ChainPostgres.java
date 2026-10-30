@@ -16,12 +16,13 @@ import com.github.dockerjava.api.model.Ports;
 /**
  * Spec 011 S-00 (decisions S00-D3): the v1 migration chain for new PostgreSQL tests. The database is a disposable
  * Testcontainers instance reachable on the loopback interface only; Flyway applies {@code classpath:db/migration} up to
- * target 32, so the parked V33 (DEC-10) is never applied, and {@link #assertAtV32} proves it. Test code only: no
- * production configuration or migration is involved. Existing tests are not retrofitted (S00-D4).
+ * target 34 (spec 015 V34). Version 33 is not on the classpath (the parked ledger, DEC-10), so it is never applied, and
+ * {@link #assertAtV34} proves it. Test code only: no production configuration or migration is involved. Existing tests
+ * are not retrofitted (S00-D4).
  */
 public final class V1ChainPostgres {
 
-    public static final String TARGET = "32";
+    public static final String TARGET = "34";
     public static final String DEV_DATABASE = "almanara_edms_dev";
 
     private V1ChainPostgres() {
@@ -43,7 +44,7 @@ public final class V1ChainPostgres {
         return url + (url.contains("?") ? "&" : "?") + "currentSchema=edms";
     }
 
-    /** Datasource, Flyway (target 32) and JPA properties for a Spring context on the container. */
+    /** Datasource, Flyway (target 34) and JPA properties for a Spring context on the container. */
     public static List<String> properties(PostgreSQLContainer<?> container) {
         String url = jdbcUrl(container);
         return List.of(
@@ -62,15 +63,18 @@ public final class V1ChainPostgres {
                 "spring.jpa.properties.hibernate.default_schema=edms");
     }
 
-    /** The database is the disposable one at exactly V32: every version 1..32 applied, no V33, no ledger tables. */
-    public static void assertAtV32(DataSource dataSource) {
+    /**
+     * The database is the disposable one at exactly V34: every version 1..32 and 34 applied (33 is the parked ledger,
+     * never on the classpath), no V33 row, no ledger tables.
+     */
+    public static void assertAtV34(DataSource dataSource) {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         assertThat(jdbc.queryForObject("select current_database()", String.class)).as("database")
                 .isNotEqualTo(DEV_DATABASE);
         assertThat(jdbc.queryForObject("select max(version::int) from edms.flyway_schema_history"
-                + " where success and version is not null", Integer.class)).as("max applied version").isEqualTo(32);
+                + " where success and version is not null", Integer.class)).as("max applied version").isEqualTo(34);
         assertThat(jdbc.queryForObject("select count(distinct version) from edms.flyway_schema_history"
-                + " where success and version is not null", Integer.class)).as("applied versions").isEqualTo(32);
+                + " where success and version is not null", Integer.class)).as("applied versions").isEqualTo(33);
         assertThat(jdbc.queryForObject("select count(*) from edms.flyway_schema_history where version = '33'",
                 Integer.class)).as("V33 rows").isZero();
         assertThat(jdbc.queryForObject("select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace"

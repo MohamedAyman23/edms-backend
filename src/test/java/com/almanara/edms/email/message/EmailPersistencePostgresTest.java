@@ -322,7 +322,7 @@ class EmailPersistencePostgresTest {
                     .isEqualTo("null/null/QUEUED");
             assertThat(scalar("SELECT coalesce(document_id::text, 'null') || '/' || document_version || '/'"
                     + " || storage_key || '/' || file_name FROM edms.email_attachments WHERE email_id = '" + emailId
-                    + "'")).isEqualTo("null/V1.1/" + STORAGE_KEY + "/Invoice_INV-1.pdf"); // the snapshot is kept
+                    + "'")).isEqualTo("null/V1.1/" + STORAGE_KEY + "/INV-1.pdf"); // snapshot kept
         });
     }
 
@@ -337,7 +337,7 @@ class EmailPersistencePostgresTest {
 
             assertThat(status(emailId)).isEqualTo("FAILED");
             assertThat(scalar("SELECT last_error FROM edms.email_messages WHERE id = '" + emailId + "'"))
-                    .isEqualTo("Attached document Invoice_INV-1.pdf no longer exists");
+                    .isEqualTo("Attached document INV-1.pdf no longer exists");
             verify(sender, never()).send(any());
             verifyNoInteractions(storage);
         });

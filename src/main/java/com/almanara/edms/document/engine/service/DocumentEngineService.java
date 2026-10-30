@@ -13,6 +13,7 @@ import com.almanara.edms.document.engine.dto.RenderedDocument;
 import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.engine.renderer.ExcelTemplateRenderer;
 import com.almanara.edms.document.engine.renderer.WordFileTemplateRenderer;
+import com.almanara.edms.document.generated.GeneratedDocumentFileNames;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.dto.GeneratedDocumentResponse;
@@ -200,10 +201,9 @@ public class DocumentEngineService {
                         formatFolder = "word";
                 }
 
-                // ----- Build meaningful file name -----
-                String docTypeName = sanitizeFileName(rendered.context().documentTypeName());
-                String docNumber = rendered.context().documentNumber();
-                String finalFileName = docTypeName + "_" + docNumber + fileExtension;
+                // ----- File name: spec 015 FR-F06, {documentNumber}.{extension}, the same as every download surface -----
+                String finalFileName = GeneratedDocumentFileNames.of(rendered.context().documentNumber(),
+                                fileExtension.substring(1));
 
                 // Every attempt uploads under its own unique key (the storage service appends a random UUID), so an
                 // attempt can never overwrite the file of another. Still, one the document has moved on from is
@@ -373,21 +373,6 @@ public class DocumentEngineService {
                         case ".docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
                         default -> "application/octet-stream";
                 };
-        }
-
-        /**
-         * Sanitizes a string for use as a file name: replaces spaces and special
-         * characters with underscores, removes anything not alphanumeric, underscore,
-         * or dot.
-         */
-        private String sanitizeFileName(String input) {
-                if (input == null || input.isBlank()) {
-                        return "document";
-                }
-                return input.trim()
-                                .replaceAll("[^a-zA-Z0-9_]", "_") // replace any non-alphanumeric/underscore with '_'
-                                .replaceAll("_+", "_") // collapse multiple underscores
-                                .replaceAll("^_|_$", ""); // trim leading/trailing underscores
         }
 
         // ---------- Async & Validation ----------

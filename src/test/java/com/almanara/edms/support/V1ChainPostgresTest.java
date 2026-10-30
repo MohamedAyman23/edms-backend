@@ -19,8 +19,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Spec 011 S-00: the helper's properties migrate a disposable database to exactly V32, and its assertion fails on a
- * database that is not at V32. Skipped (not passed) without Docker.
+ * Spec 011 S-00: the helper's properties migrate a disposable database to exactly V34, and its assertion fails on a
+ * database that is not at V34. Skipped (not passed) without Docker.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class V1ChainPostgresTest {
@@ -36,17 +36,17 @@ class V1ChainPostgresTest {
     }
 
     @Test
-    void theChainStopsAtV32AndTheAssertionHolds() {
+    void theChainStopsAtV34AndTheAssertionHolds() {
         runner().run(ctx -> {
             assertThat(ctx).hasNotFailed();
             assertThat(ctx.getBean(Flyway.class).getConfiguration().getTarget())
                     .isEqualTo(MigrationVersion.fromVersion(V1ChainPostgres.TARGET));
-            V1ChainPostgres.assertAtV32(ctx.getBean(DataSource.class));
+            V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
         });
     }
 
     @Test
-    void theAssertionFailsWhenTheChainIsNotAtV32() {
+    void theAssertionFailsWhenTheChainIsNotAtV34() {
         runner().run(ctx -> {
             DataSource dataSource = ctx.getBean(DataSource.class);
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -59,7 +59,7 @@ class V1ChainPostgresTest {
                     "delete from edms.flyway_schema_history where version = '33'", "[V33 rows]");
             assertRejected(dataSource, jdbc, "create table edms.bulk_generation_probe (id int)",
                     "drop table edms.bulk_generation_probe", "[bulk_generation_* relations]");
-            V1ChainPostgres.assertAtV32(dataSource);
+            V1ChainPostgres.assertAtV34(dataSource);
         });
     }
 
@@ -73,7 +73,7 @@ class V1ChainPostgresTest {
             String check) {
         jdbc.execute(fault);
         try {
-            assertThatThrownBy(() -> V1ChainPostgres.assertAtV32(dataSource)).isInstanceOf(AssertionError.class)
+            assertThatThrownBy(() -> V1ChainPostgres.assertAtV34(dataSource)).isInstanceOf(AssertionError.class)
                     .hasMessageContaining(check);
         } finally {
             jdbc.execute(undo);

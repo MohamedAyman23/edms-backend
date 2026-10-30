@@ -19,7 +19,7 @@ public interface GeneratedDocumentMapper
     @Mapping(target = "templateVersionId", source = "templateVersion.id")
     @Mapping(target = "shipmentId", source = "shipment.id")
     @Mapping(target = "shipmentNumber", source = "shipment.shipmentNumber")
-
+    @Mapping(target = "downloadFileName", expression = "java(GeneratedDocumentFileNames.of(entity))")
     GeneratedDocumentResponse toResponse(GeneratedDocument entity);
 
     @Override

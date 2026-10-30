@@ -150,7 +150,7 @@ class NumberingCounterRacePostgresTest {
             String prefix = "U" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
             UUID configId = newConfiguration(prefix, 0);
             NumberingConfigurationRequest change =
-                    new NumberingConfigurationRequest(typeIdOf(configId), prefix, "-B", 1L, 6, "NEVER");
+                    new NumberingConfigurationRequest(typeIdOf(configId), prefix, "-B", 1L, 6, "NEVER", null);
 
             assertChangeWaitsForAllocationAndIsRefused(context, prefix,
                     () -> numbering(context).updateConfiguration(configId, change));
@@ -170,7 +170,7 @@ class NumberingCounterRacePostgresTest {
                     .orElseThrow();
 
             assertChangeWaitsForAllocationAndIsRefused(context, prefix,
-                    () -> numbering(context).applyDocumentTypeNumbering(type, null, "-B", null, null, null));
+                    () -> numbering(context).applyDocumentTypeNumbering(type, null, "-B", null, null, null, null));
 
             assertThat(suffix(configId)).isNull();
             assertThat(counter(configId)).isEqualTo(1);
@@ -296,7 +296,7 @@ class NumberingCounterRacePostgresTest {
             numbering(context).generateNextNumber(prefix);
 
             assertThatThrownBy(() -> numbering(context).updateConfiguration(configId,
-                    new NumberingConfigurationRequest(otherType, prefix, null, 1L, 6, "NEVER")))
+                    new NumberingConfigurationRequest(otherType, prefix, null, 1L, 6, "NEVER", null)))
                     .isInstanceOf(IllegalStateException.class);
 
             assertThat(typeIdOf(configId)).isEqualTo(ownType);
@@ -314,7 +314,7 @@ class NumberingCounterRacePostgresTest {
             UUID otherType = newType(uniqueCode("W"));
 
             numbering(context).updateConfiguration(configId,
-                    new NumberingConfigurationRequest(otherType, prefix, null, 1L, 6, "NEVER"));
+                    new NumberingConfigurationRequest(otherType, prefix, null, 1L, 6, "NEVER", null));
 
             assertThat(typeIdOf(configId)).isEqualTo(otherType);
         });

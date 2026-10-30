@@ -48,23 +48,109 @@ class NumberingServiceTest {
 
     private final UUID configId = UUID.randomUUID();
 
-    // D10 + D11: the period comes from the business zone, and the sequence
-    // returned by the atomic UPDATE is formatted unchanged
+    // D10 + D11: the requested period comes from the business zone (both shapes are sent; the row's own reset policy
+    // picks one), and the sequence and period returned by the atomic UPDATE are formatted unchanged (spec 015 FR-N15)
     @ParameterizedTest
     @CsvSource(nullValues = "null", value = {
             "NEVER,   null,    PRE000007",
             "YEARLY,  2027,    PRE27000007",
             "MONTHLY, 2027-01, PRE2701000007" })
-    void issuesNumberForBusinessZonePeriod(ResetPolicy policy, String expectedPeriod, String expectedNumber) {
+    void issuesNumberForBusinessZonePeriod(ResetPolicy policy, String period, String expectedNumber) {
         givenConfig(policy);
-        when(query.getSingleResult()).thenReturn(7L);
+        when(query.getSingleResult()).thenReturn(row(7, period, "PRE", null, 6, policy, "COMPACT", period));
 
         String number = service.generateNextNumber("INV");
 
         assertThat(number).isEqualTo(expectedNumber);
-        verify(entityManager).createNativeQuery(NumberingService.NEXT_SEQUENCE_SQL, Long.class);
-        verify(query).setParameter("period", expectedPeriod);
+        verify(entityManager).createNativeQuery(NumberingService.NEXT_SEQUENCE_SQL);
+        verify(query).setParameter("year", "2027");
+        verify(query).setParameter("month", "2027-01");
         verify(query).setParameter("id", configId);
+    }
+
+    // Spec 015 AC-1: the Cairo month boundary of 2026-10-31T22:00:00Z decides the requested period (injected Clock).
+    // The May/June rows fall in Egyptian summer time (UTC+3, reinstated in 2023): they fail on outdated tzdata.
+    @ParameterizedTest
+    @CsvSource({ "2026-10-31T21:59:59Z, 2026-10", "2026-10-31T22:00:00Z, 2026-11",
+            "2026-05-31T20:59:59Z, 2026-05", "2026-05-31T21:00:00Z, 2026-06" })
+    void theRequestedMonthFollowsTheCairoBoundary(String instant, String month) {
+        NumberingService atBoundary = new NumberingService(repository, mapper, mock(AuditLogService.class),
+                documentTypes, entityManager, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), "Africa/Cairo");
+        givenConfig(ResetPolicy.MONTHLY);
+        when(query.getSingleResult()).thenReturn(row(1, month, "CI", null, 5, ResetPolicy.MONTHLY, "DASHED", month));
+
+        String number = atBoundary.generateNextNumber("INV");
+
+        verify(query).setParameter("month", month);
+        assertThat(number).isEqualTo("CI-" + month.replace("-", "") + "-00001");
+    }
+
+    // Spec 015 FR-N15 (B4): the number uses the scheme the locked statement returned, not the unlocked pre-read
+    @Test
+    void theNumberIsFormattedFromTheLockedRowNotThePreRead() {
+        givenConfig(ResetPolicy.NEVER);
+        when(query.getSingleResult()).thenReturn(row(1, "2027-01", "CI", null, 5, ResetPolicy.MONTHLY, "DASHED",
+                "2027-01"));
+
+        assertThat(service.generateNextNumber("INV")).isEqualTo("CI-202701-00001");
+    }
+
+    // Spec 015 FR-N14 / D15-12 option A: a stored period later than the requested one is kept, never moved back
+    @Test
+    void aStoredPeriodLaterThanTheRequestedOneIsKept() {
+        givenConfig(ResetPolicy.MONTHLY);
+        when(query.getSingleResult()).thenReturn(row(2, "2027-02", "PRE", null, 6, ResetPolicy.MONTHLY, "COMPACT",
+                "2027-01"));
+
+        assertThat(service.generateNextNumber("INV")).isEqualTo("PRE2702000002");
+    }
+
+    // Spec 015 FR-N17: a number already registered (manual, or another series) is skipped under the same row lock
+    @Test
+    void allocationSkipsRegisteredNumbers() {
+        givenConfig(ResetPolicy.NEVER);
+        when(query.getSingleResult()).thenReturn(row(41, null, "PRE", null, 6, ResetPolicy.NEVER, "COMPACT", null),
+                row(42, null, "PRE", null, 6, ResetPolicy.NEVER, "COMPACT", null),
+                row(43, null, "PRE", null, 6, ResetPolicy.NEVER, "COMPACT", null));
+        when(repository.isDocumentNumberRegistered("PRE000041")).thenReturn(true);
+        when(repository.isDocumentNumberRegistered("PRE000042")).thenReturn(true);
+
+        assertThat(service.generateNextNumber("INV")).isEqualTo("PRE000043");
+        verify(query, org.mockito.Mockito.times(3)).getSingleResult();
+    }
+
+    // FR-N17/FR-N21: skipping is driven only by the existence check; any database failure propagates unchanged
+    @Test
+    void aDatabaseFailureDuringTheSkipCheckPropagatesWithoutSkipping() {
+        givenConfig(ResetPolicy.NEVER);
+        when(query.getSingleResult()).thenReturn(row(1, null, "PRE", null, 6, ResetPolicy.NEVER, "COMPACT", null));
+        org.springframework.dao.DataAccessResourceFailureException down =
+                new org.springframework.dao.DataAccessResourceFailureException("connection lost");
+        when(repository.isDocumentNumberRegistered("PRE000001")).thenThrow(down);
+
+        assertThatThrownBy(() -> service.generateNextNumber("INV")).isSameAs(down);
+        verify(query, org.mockito.Mockito.times(1)).getSingleResult();
+    }
+
+    @Test
+    void aDatabaseFailureOfTheCounterStatementPropagates() {
+        givenConfig(ResetPolicy.NEVER);
+        jakarta.persistence.PersistenceException failure = new jakarta.persistence.PersistenceException("boom");
+        when(query.getSingleResult()).thenThrow(failure);
+
+        assertThatThrownBy(() -> service.generateNextNumber("INV")).isSameAs(failure);
+        verify(repository, never()).isDocumentNumberRegistered(anyString());
+    }
+
+    @Test
+    void aNumberLongerThanTheColumnIsRefusedNotTruncated() {
+        givenConfig(ResetPolicy.NEVER);
+        when(query.getSingleResult()).thenReturn(
+                row(1, null, "P".repeat(10), "S".repeat(10), 31, ResetPolicy.NEVER, "COMPACT", null));
+
+        assertThatThrownBy(() -> service.generateNextNumber("INV"))
+                .isInstanceOf(com.almanara.edms.common.exception.ConflictException.class)
+                .hasMessageContaining("no number left");
     }
 
     @Test
@@ -103,7 +189,7 @@ class NumberingServiceTest {
         when(documentTypes.getReferenceById(type.getId())).thenReturn(type);
 
         assertThatThrownBy(() -> service.createConfiguration(
-                new NumberingConfigurationRequest(type.getId(), "PREFIX1234", "SUFFIX1234", 1L, 40, "NEVER")))
+                new NumberingConfigurationRequest(type.getId(), "PREFIX1234", "SUFFIX1234", 1L, 40, "NEVER", null)))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(repository, never()).save(any());
     }
@@ -177,7 +263,7 @@ class NumberingServiceTest {
                 .isExactlyInstanceOf(NumberingInactiveException.class)
                 .isInstanceOf(com.almanara.edms.common.exception.ConflictException.class)
                 .hasMessage("Numbering is deactivated for document type: INV");
-        verify(entityManager, never()).createNativeQuery(anyString(), eq(Long.class));
+        verify(entityManager, never()).createNativeQuery(anyString());
     }
 
     @Test
@@ -198,8 +284,147 @@ class NumberingServiceTest {
         config.setResetPolicy(policy);
         when(documentTypes.existsByCode("INV")).thenReturn(true);
         when(repository.findByDocumentTypeCode("INV")).thenReturn(Optional.of(config));
-        when(entityManager.createNativeQuery(anyString(), eq(Long.class))).thenReturn(query);
+        when(entityManager.createNativeQuery(anyString())).thenReturn(query);
         when(query.setParameter(anyString(), any())).thenReturn(query);
+    }
+
+    /** A row of NEXT_SEQUENCE_SQL's RETURNING clause. */
+    private static Object[] row(long sequence, String period, String prefix, String suffix, int padding,
+            ResetPolicy policy, String format, String requestedPeriod) {
+        return new Object[] { sequence, period, prefix, suffix, padding, policy.name(), format, requestedPeriod };
+    }
+
+    /** A row of NumberingConfigurationRepository.SCHEME_COLUMNS. */
+    private static Object[] scheme(UUID id, UUID typeId, String prefix, String suffix, int padding, ResetPolicy policy,
+            String format) {
+        return new Object[] { id, typeId, prefix, suffix, padding, policy.name(), format, 1L, true };
+    }
+
+    // ==================== Spec 015: scheme rules on every scheme write ====================
+
+    @Test
+    void everySchemeWriteTakesTheSchemeLockFirst() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.NEVER);
+
+        service.updateConfiguration(configId, request(existing, "NEVER"));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(repository);
+        order.verify(repository).lockNumberingScheme(NumberingService.NUMBERING_SCHEME_LOCK_KEY);
+        order.verify(repository).findByIdForUpdate(configId);
+    }
+
+    @Test
+    void aDashedCodeOutsideTheRuleIsRefused() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.MONTHLY);
+        doAnswer(inv -> {
+            NumberingConfiguration target = inv.getArgument(1);
+            target.setPrefix("ci");
+            target.setNumberFormat(NumberingConfiguration.NumberFormat.DASHED);
+            return null;
+        }).when(mapper).updateEntityFromRequest(any(), any());
+
+        assertThatThrownBy(() -> service.updateConfiguration(configId, request(existing, "MONTHLY")))
+                .isInstanceOf(com.almanara.edms.common.exception.BadRequestException.class)
+                .hasMessageContaining("upper-case");
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void aDashedConfigurationWithASuffixIsRefused() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.MONTHLY);
+        doAnswer(inv -> {
+            NumberingConfiguration target = inv.getArgument(1);
+            target.setPrefix("CI");
+            target.setSuffix("-X");
+            target.setNumberFormat(NumberingConfiguration.NumberFormat.DASHED);
+            return null;
+        }).when(mapper).updateEntityFromRequest(any(), any());
+
+        assertThatThrownBy(() -> service.updateConfiguration(configId, request(existing, "MONTHLY")))
+                .isInstanceOf(com.almanara.edms.common.exception.BadRequestException.class)
+                .hasMessageContaining("no suffix");
+    }
+
+    // FR-N10: a COMPACT stem that can produce DASHED CI's numbers is refused, also when it is deactivated
+    @Test
+    void anOverlappingSchemeIsRefused() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.MONTHLY);
+        doAnswer(inv -> {
+            NumberingConfiguration target = inv.getArgument(1);
+            target.setPrefix("CI");
+            target.setNumberFormat(NumberingConfiguration.NumberFormat.DASHED);
+            return null;
+        }).when(mapper).updateEntityFromRequest(any(), any());
+        Object[] compact = scheme(UUID.randomUUID(), UUID.randomUUID(), "CI-2026", "10-", 5, ResetPolicy.NEVER,
+                "COMPACT");
+        compact[8] = false;
+        when(repository.findAllSchemes()).thenReturn(java.util.List.<Object[]>of(compact));
+
+        assertThatThrownBy(() -> service.updateConfiguration(configId, request(existing, "MONTHLY")))
+                .isInstanceOf(com.almanara.edms.common.exception.ConflictException.class)
+                .hasMessageContaining("overlaps");
+        verify(repository, never()).save(any());
+    }
+
+    // FR-N06: a stored period alone marks a series issued (the hasIssuedNumbers rule), so its format is fixed
+    @Test
+    void aSeriesIssuedOnlyByItsPeriodRefusesAFormatChange() {
+        NumberingConfiguration existing = existingConfig(ResetPolicy.MONTHLY);
+        existing.setPrefix("PRE");
+        when(repository.hasIssuedNumbers(configId)).thenReturn(true);
+        doAnswer(inv -> {
+            inv.<NumberingConfiguration>getArgument(1).setNumberFormat(NumberingConfiguration.NumberFormat.DASHED);
+            return null;
+        }).when(mapper).updateEntityFromRequest(any(), any());
+
+        assertThatThrownBy(() -> service.updateConfiguration(configId, request(existing, "MONTHLY")))
+                .isInstanceOf(com.almanara.edms.common.exception.ConflictException.class)
+                .hasMessageContaining("issued");
+    }
+
+    // ==================== Spec 015: manual numbers ====================
+
+    @ParameterizedTest
+    @CsvSource({ "' '", "-CI-1", "CI 1", "CI#1", "Ç1" })
+    void aManualNumberWithInvalidCharactersIsRefused(String number) {
+        assertThatThrownBy(() -> service.checkManualNumber(UUID.randomUUID(), number))
+                .isInstanceOf(com.almanara.edms.common.exception.BadRequestException.class);
+        verify(repository, never()).lockSchemesInIdOrder(any());
+    }
+
+    @Test
+    void aManualNumberOfATypeWithoutConfigurationIsTrimmedAndAccepted() {
+        assertThat(service.checkManualNumber(UUID.randomUUID(), "  FREE/2026.1 ")).isEqualTo("FREE/2026.1");
+        verify(repository, never()).lockSchemesInIdOrder(any());
+    }
+
+    @Test
+    void aManualNumberMustMatchItsOwnConfigurationAndLocksEveryMatchingOne() {
+        UUID type = UUID.randomUUID();
+        UUID own = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        UUID unrelated = UUID.randomUUID();
+        Object[] ownRow = scheme(own, type, "CI", null, 5, ResetPolicy.MONTHLY, "DASHED");
+        Object[] otherRow = scheme(other, UUID.randomUUID(), "CI-202610-", null, 5, ResetPolicy.NEVER, "COMPACT");
+        when(repository.findAllSchemes()).thenReturn(java.util.List.of(ownRow, otherRow,
+                scheme(unrelated, UUID.randomUUID(), "PX1-", null, 6, ResetPolicy.NEVER, "COMPACT")));
+        when(repository.lockSchemesInIdOrder(any())).thenReturn(java.util.List.of(ownRow, otherRow));
+
+        assertThat(service.checkManualNumber(type, "CI-202610-00045")).isEqualTo("CI-202610-00045");
+        verify(repository).lockSchemesInIdOrder(java.util.List.of(own, other));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "CI-202613-00045", "CI-2026-00045", "CI-202610-0045", "CI-202610-045678", "ci-202610-00045" })
+    void aManualNumberNotProducibleByItsConfigurationIsRefused(String number) {
+        UUID type = UUID.randomUUID();
+        Object[] ownRow = scheme(UUID.randomUUID(), type, "CI", null, 5, ResetPolicy.MONTHLY, "DASHED");
+        when(repository.findAllSchemes()).thenReturn(java.util.List.<Object[]>of(ownRow));
+        when(repository.lockSchemesInIdOrder(any())).thenReturn(java.util.List.<Object[]>of(ownRow));
+
+        assertThatThrownBy(() -> service.checkManualNumber(type, number))
+                .isInstanceOf(com.almanara.edms.common.exception.BadRequestException.class)
+                .hasMessageContaining("for example CI-202701-00001");
     }
 
     private NumberingConfiguration existingConfig(ResetPolicy policy) {
@@ -217,6 +442,6 @@ class NumberingServiceTest {
     }
 
     private static NumberingConfigurationRequest request(NumberingConfiguration existing, String policy) {
-        return new NumberingConfigurationRequest(existing.getDocumentType().getId(), "PRE", null, 1L, 6, policy);
+        return new NumberingConfigurationRequest(existing.getDocumentType().getId(), "PRE", null, 1L, 6, policy, null);
     }
 }

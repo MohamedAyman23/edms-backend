@@ -195,7 +195,7 @@ class GeneratedDocumentSyncAuthorizationTest {
         verify(service).getSnapshot(id);
         verify(service).unsync(id);
         verify(service).regenerate(any(), any(), any(), any());
-        verify(storage).generatePresignedUrl(anyString(), any(Duration.class));
+        verify(storage).generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString());
     }
 
     private void givenGeneratedFile() {
@@ -203,7 +203,8 @@ class GeneratedDocumentSyncAuthorizationTest {
         when(response.storageKey()).thenReturn("generated/pdf/Invoice_INV-1.pdf");
         when(response.fileSize()).thenReturn(10L);
         when(service.findById(id)).thenReturn(response);
-        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+        when(storage.generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString()))
+                .thenReturn("https://signed");
     }
 
     private void givenLinkedTo(UUID shipmentId) {

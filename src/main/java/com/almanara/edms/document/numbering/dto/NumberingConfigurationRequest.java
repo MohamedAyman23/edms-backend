@@ -13,5 +13,6 @@ public record NumberingConfigurationRequest(
     @Size(max = 10) String suffix,
     @Min(1) Long sequenceStart,
     @Min(1) Integer padding,
-    String resetPolicy  // NEVER, YEARLY, MONTHLY
+    String resetPolicy,  // NEVER, YEARLY, MONTHLY
+    String numberFormat  // COMPACT (default of a new configuration) or DASHED; omitted or blank keeps the stored one
 ) {}

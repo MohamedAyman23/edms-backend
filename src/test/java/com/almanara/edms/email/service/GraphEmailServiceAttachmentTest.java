@@ -103,6 +103,28 @@ class GraphEmailServiceAttachmentTest {
         assertThat(((FileAttachment) attachments.get(0)).getContentBytes()).isEqualTo(raw);
     }
 
+    /**
+     * Spec 015 FR-F04/FR-F07: name and type come from the file, never from the request's format: a Word document asked
+     * for as "PDF" is still attached as a .docx with the Word type.
+     */
+    @Test
+    void theAttachmentNameAndTypeComeFromTheFile() {
+        givenDocumentWithKey("generated/word/INV-1_0f3c.docx");
+        documents.findById(docId).orElseThrow().setDocumentNumber("INV-1");
+        when(storage.downloadFile(any())).thenReturn(new FileDownloadResponse(new byte[] { 1 }, "x",
+                "application/octet-stream", 1L));
+
+        service.sendEmailFromTemplate(request()); // format "PDF"
+
+        ArgumentCaptor<SendMailPostRequestBody> sent = ArgumentCaptor.forClass(SendMailPostRequestBody.class);
+        verify(graph.users().byUserId("sender@example.com").sendMail()).post(sent.capture());
+        FileAttachment attachment = (FileAttachment) sent.getValue().getMessage().getAttachments().get(0);
+        assertThat(attachment.getName()).isEqualTo("INV-1.docx");
+        assertThat(org.springframework.http.MediaType.parseMediaType(attachment.getContentType())).isEqualTo(
+                org.springframework.http.MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+    }
+
     /** DE-02: a queued email whose document lost its file (selections changed) never attaches the stale object. */
     @Test
     void doesNotAttachADocumentWhoseFileWasInvalidated() {

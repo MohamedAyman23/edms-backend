@@ -210,7 +210,7 @@ class ShipmentBulkQueryCountPostgresTest {
                 TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
-        V1ChainPostgres.assertAtV32(ctx.getBean(DataSource.class));
+        V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
         // the warm-up (1) and the measured sizes (1, 5, 10, 50), each on types no earlier run used
         for (int i = 0; i < 1 + 1 + 5 + 10 + 50; i++) {
             TYPES.add(seedReadyType());

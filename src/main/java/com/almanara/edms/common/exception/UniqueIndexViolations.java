@@ -19,6 +19,15 @@ public final class UniqueIndexViolations {
             "uk_suppliers_email_active",
             "uk_freight_forwarders_email_active");
 
+    /**
+     * Spec 015: the unique {@code generated_documents.document_number} (V1, PostgreSQL's default constraint name). A
+     * violation is a lost race for one number, e.g. two requests registering the same manual number.
+     */
+    public static final Set<String> DOCUMENT_NUMBER_INDEXES = Set.of("generated_documents_document_number_key");
+
+    /** Spec 015 FR-N10c: two DASHED numbering configurations never share a code (V34). */
+    public static final Set<String> NUMBERING_CODE_INDEXES = Set.of("uk_numbering_dashed_code");
+
     /** PostgreSQL SQLSTATE for unique_violation. */
     private static final String UNIQUE_VIOLATION = "23505";
 

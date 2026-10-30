@@ -64,7 +64,7 @@ class DocumentTypeServiceNumberingTest {
         when(configurations.save(any(NumberingConfiguration.class))).thenAnswer(inv -> inv.getArgument(0));
         when(configurations.saveAndFlush(any(NumberingConfiguration.class))).thenAnswer(inv -> inv.getArgument(0));
         when(mapper.toResponse(any(DocumentType.class))).thenReturn(new DocumentTypeResponse(typeId, "INV", "Invoice",
-                null, null, null, null, null, null, null, null, true, null, null, null, null));
+                null, null, null, null, null, null, null, null, null, true, null, null, null, null));
     }
 
     private NumberingConfiguration storedConfiguration(long issued) {

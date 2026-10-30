@@ -100,8 +100,8 @@ class DocumentEngineUniqueKeyTest {
         String first = persisted.get(0).storageKey();
         String second = persisted.get(1).storageKey();
         assertThat(first).isNotEqualTo(second);
-        assertThat(persisted.get(0).fileName()).isEqualTo("Invoice_N1.xlsx"); // the readable name is unchanged
-        assertThat(persisted.get(1).fileName()).isEqualTo("Invoice_N1.xlsx");
+        assertThat(persisted.get(0).fileName()).isEqualTo("N1.xlsx"); // spec 015 FR-F06
+        assertThat(persisted.get(1).fileName()).isEqualTo("N1.xlsx");
         assertThat(Files.readAllBytes(root.resolve(second))).containsExactly(2);
     }
 
@@ -225,7 +225,7 @@ class DocumentEngineUniqueKeyTest {
 
         String key = persisted.get(0).storageKey();
         assertThat(GeneratedDocumentStorageKeys.isGenerated(key)).isTrue();
-        assertThat(key).startsWith("generated/excel/Invoice_").endsWith(".xlsx").hasSizeLessThanOrEqualTo(500);
+        assertThat(key).startsWith("generated/excel/NNNN").endsWith(".xlsx").hasSizeLessThanOrEqualTo(500);
     }
 
     /** Local storage that can run a hook right before an upload (either API), once. */

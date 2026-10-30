@@ -36,8 +36,9 @@ import com.github.dockerjava.api.model.Ports;
 
 /**
  * Spec 011 AUD-01 / D-A (FX-01): with the real application properties (default, dev and prod profiles), which set no
- * Flyway target, an empty database is migrated through every migration in db/migration: today V1-V32, with no
- * V33 and no ledger tables (the parked C-7 ledger is retired to specs/012-bulk-generation-ledger/parked-c7/). A new
+ * Flyway target, an empty database is migrated through every migration in db/migration: today V1-V32 and V34
+ * (spec 015), with no V33 and no ledger tables (the parked C-7 ledger is retired to
+ * specs/012-bulk-generation-ledger/parked-c7/; version 33 stays unused). A new
  * migration must update the expected versions below in the same change. Each case migrates its own freshly created
  * database in a disposable container bound to the loopback interface only; the migration strategy checks the database
  * identity (never almanara_edms_dev) before Flyway runs. Skipped (not passed) without Docker.
@@ -195,9 +196,10 @@ class FlywayTargetPostgresTest {
 
         try (Connection c = connect(POSTGRES, database)) {
             assertThat(scalarLong(c, "select max(version::int) from edms.flyway_schema_history"
-                    + " where success and version is not null")).as("max applied version").isEqualTo(32);
+                    + " where success and version is not null")).as("max applied version").isEqualTo(34);
             assertThat(successfulVersions(c)).as("applied versions, each once")
-                    .containsExactlyElementsOf(IntStream.rangeClosed(1, 32).boxed().toList());
+                    .containsExactlyElementsOf(java.util.stream.Stream.concat(IntStream.rangeClosed(1, 32).boxed(),
+                            java.util.stream.Stream.of(34)).toList());
             assertThat(scalarLong(c, "select count(*) from edms.flyway_schema_history where version = '33'"))
                     .as("V33 rows").isZero();
             assertThat(bulkGenerationRelations(c)).as("bulk_generation_* relations in edms").isZero();

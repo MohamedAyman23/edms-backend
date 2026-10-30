@@ -22,6 +22,7 @@ public interface DocumentTypeMapper
         @Mapping(target = "numberingPadding", ignore = true)
         @Mapping(target = "numberingSequenceStart", ignore = true)
         @Mapping(target = "resetPolicy", ignore = true)
+        @Mapping(target = "numberingFormat", ignore = true)
         DocumentTypeResponse toResponse(DocumentType entity);
 
         @Override

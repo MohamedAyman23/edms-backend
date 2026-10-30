@@ -1,5 +1,6 @@
 package com.almanara.edms.email.service;
 
+import com.almanara.edms.document.generated.GeneratedDocumentFileNames;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
@@ -107,19 +108,17 @@ public class GraphEmailService {
 
                     FileDownloadResponse file = fileStorageService.downloadFile(GeneratedDocumentStorageKeys.require(doc.getStorageKey()));
 
-                    String mimeType = (request.format() != null && "EXCEL".equalsIgnoreCase(request.format()))
-                            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                            : "application/pdf";
-
-                    // Build attachment
+                    // Spec 015 FR-F04/FR-F07: name and type both come from the file itself, as for the download (the
+                    // request's format no longer guesses the type, so a .docx is never sent as application/pdf).
                     FileAttachment fileAttachment = new FileAttachment();
-                    fileAttachment.setName(doc.getFileName());
-                    fileAttachment.setContentType(mimeType);
+                    fileAttachment.setName(GeneratedDocumentFileNames.of(doc));
+                    fileAttachment.setContentType(GeneratedDocumentFileNames
+                            .contentType(doc.getStorageKey(), doc.getMimeType(), file.contentType()).toString());
                     fileAttachment.setContentBytes(file.content());
                     fileAttachment.setOdataType("#microsoft.graph.fileAttachment");
 
                     message.setAttachments(Collections.singletonList(fileAttachment));
-                    log.debug("Attached document: {}", doc.getFileName());
+                    log.debug("Attached document: {}", fileAttachment.getName());
                 } catch (Exception e) {
                     log.warn("Failed to attach document {}: {}", request.documentId(), e.getMessage());
                     // Continue without attachment – don't fail the entire email

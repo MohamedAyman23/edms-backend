@@ -13,6 +13,7 @@ public record DocumentTypeResponse(
     Integer numberingPadding,
     Long numberingSequenceStart,
     String resetPolicy,
+    String numberingFormat,
     UUID defaultTemplateId,
     String defaultTemplateName,
     boolean active,

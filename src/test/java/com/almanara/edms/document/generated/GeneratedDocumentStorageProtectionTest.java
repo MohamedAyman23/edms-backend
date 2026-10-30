@@ -53,8 +53,9 @@ class GeneratedDocumentStorageProtectionTest {
     private final FileStorageService storage = mock(FileStorageService.class);
     private final DocumentTypeRepository types = mock(DocumentTypeRepository.class);
     private final TemplateVersionRepository templates = mock(TemplateVersionRepository.class);
+    private final NumberingService numbering = mock(NumberingService.class);
     private final GeneratedDocumentService service = new GeneratedDocumentService(repository, mapper, storage,
-            mock(AuditLogService.class), mock(NumberingService.class), types, templates,
+            mock(AuditLogService.class), numbering, types, templates,
             mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class),
             mock(com.almanara.edms.shipment.repository.ShipmentRepository.class));
 
@@ -114,6 +115,8 @@ class GeneratedDocumentStorageProtectionTest {
             d.setTemplateVersion(template);
             return Optional.of(d);
         });
+        // spec 015: the manual number is checked by the numbering service, which returns it trimmed
+        when(numbering.checkManualNumber(any(UUID.class), anyString())).thenAnswer(inv -> inv.getArgument(1));
 
         GeneratedDocumentResponse response = service.create(hostileRequest());
 
@@ -156,7 +159,8 @@ class GeneratedDocumentStorageProtectionTest {
         GeneratedDocumentController controller = controllerFor(key);
         when(storage.downloadFile(key)).thenReturn(new FileDownloadResponse(new byte[] { 1, 2, 3 }, "a.pdf",
                 "application/pdf", 3L));
-        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+        when(storage.generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString()))
+                .thenReturn("https://signed");
 
         assertThat(controller.download(UUID.randomUUID()).getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(controller.getPresignedUrl(UUID.randomUUID(), 300).getBody()).isEqualTo("https://signed");
@@ -168,11 +172,59 @@ class GeneratedDocumentStorageProtectionTest {
         assertThat(GeneratedDocumentStorageKeys.isGenerated("generated/excel/inv/file_1234.xlsx")).isTrue();
     }
 
+    // ------------------------------------------------------------ Spec 015 FR-F01-F04: the download's name and type
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "generated/excel/Invoice_N1_0f3c2a1e-9b7d-4e2a-8c1f-2b6d7e9a1c3d.xlsx, application/pdf, DOC-1.xlsx, "
+                    + "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "generated/excel/inv/N1_0f3c2a1e.XLSM, application/pdf, DOC-1.xlsm, "
+                    + "application/vnd.ms-excel.sheet.macroEnabled.12",
+            "generated/word/N1_0f3c2a1e.docx, not a type, DOC-1.docx, "
+                    + "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "generated/pdf/N1_0f3c2a1e.pdf, application/*, DOC-1.pdf, application/pdf",
+            "generated/excel/inv/N1_0f3c2a1e.xls, , DOC-1.xls, application/vnd.ms-excel",
+            "generated/pdf/N1_0f3c2a1e.bin, application/pdf, DOC-1.pdf, application/pdf",
+            "generated/pdf/N1_0f3c2a1e.bin, not a type, DOC-1, text/plain" })
+    void downloadSendsTheDocumentNumberAndTheMatchingType(String key, String storedMime, String expectedName,
+            String expectedType) {
+        GeneratedDocumentController controller = controllerFor(key, storedMime);
+        when(storage.downloadFile(key)).thenReturn(new FileDownloadResponse(new byte[] { 1 },
+                key.substring(key.lastIndexOf('/') + 1), "text/plain", 1L));
+
+        var response = controller.download(UUID.randomUUID());
+
+        assertThat(response.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION))
+                .isEqualTo("attachment; filename=\"" + expectedName + "\"")
+                .doesNotContain("0f3c2a1e");
+        // media types compare case-insensitively (Spring lower-cases the subtype)
+        assertThat(response.getHeaders().getContentType())
+                .isEqualTo(org.springframework.http.MediaType.parseMediaType(expectedType));
+        assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
+    }
+
+    @Test
+    void presignedUrlsAskForTheSameNameAndType() {
+        String key = "generated/excel/N1_0f3c2a1e.xlsx";
+        GeneratedDocumentController controller = controllerFor(key, null);
+        when(storage.generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString()))
+                .thenReturn("https://signed");
+
+        controller.getPresignedUrl(UUID.randomUUID(), 60);
+
+        verify(storage).generatePresignedDownloadUrl(key, Duration.ofSeconds(60), "DOC-1.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    }
+
     private GeneratedDocumentController controllerFor(String key) {
+        return controllerFor(key, "application/pdf");
+    }
+
+    private GeneratedDocumentController controllerFor(String key, String mimeType) {
         GeneratedDocumentService docs = mock(GeneratedDocumentService.class);
         when(docs.findById(any(UUID.class))).thenReturn(new GeneratedDocumentResponse(UUID.randomUUID(), "DOC-1",
                 typeId, "INV", "Invoice", UUID.randomUUID(), null, null, "COMPLETED", "a.pdf", key, 10L,
-                "application/pdf", "V1.0", true, null, true, null, null, null, null));
+                mimeType, "V1.0", true, null, true, null, null, null, null, null));
         lastDocs = docs;
         return new GeneratedDocumentController(docs, storage, new DocumentDataAccess(new DataFetcherService(), selections, org.mockito.Mockito.mock(com.almanara.edms.document.generated.GeneratedDocumentRepository.class), org.mockito.Mockito.mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class)));
     }
@@ -211,7 +263,8 @@ class GeneratedDocumentStorageProtectionTest {
         loginWith("DOCUMENT_DOWNLOAD", "DOCUMENT_GENERATE", "EMPLOYEE_READ");
         when(storage.downloadFile(key)).thenReturn(new FileDownloadResponse(new byte[] { 1 }, "a.pdf",
                 "application/pdf", 1L));
-        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+        when(storage.generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString()))
+                .thenReturn("https://signed");
 
         assertThat(controller.download(id).getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(controller.getPresignedUrl(id, 300).getBody()).isEqualTo("https://signed");
@@ -276,24 +329,28 @@ class GeneratedDocumentStorageProtectionTest {
     @org.junit.jupiter.params.provider.ValueSource(longs = { 1, 300, 3600 })
     void anExpiryWithinTheRangeIsPresignedForExactlyThatLong(long expirySeconds) {
         GeneratedDocumentController controller = controllerFor(KEY);
-        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+        when(storage.generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString()))
+                .thenReturn("https://signed");
 
         assertThat(controller.getPresignedUrl(UUID.randomUUID(), expirySeconds).getBody()).isEqualTo("https://signed");
 
-        verify(storage).generatePresignedUrl(KEY, Duration.ofSeconds(expirySeconds));
+        verify(storage).generatePresignedDownloadUrl(KEY, Duration.ofSeconds(expirySeconds), "DOC-1.pdf",
+                "application/pdf");
     }
 
     @Test
     void theMaximumIsConfigurable() {
         GeneratedDocumentController controller = controllerFor(KEY);
         org.springframework.test.util.ReflectionTestUtils.setField(controller, "maxPresignedUrlSeconds", 600L);
-        when(storage.generatePresignedUrl(anyString(), any(Duration.class))).thenReturn("https://signed");
+        when(storage.generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString()))
+                .thenReturn("https://signed");
 
         assertThat(controller.getPresignedUrl(UUID.randomUUID(), 600).getBody()).isEqualTo("https://signed");
         assertThatThrownBy(() -> controller.getPresignedUrl(UUID.randomUUID(), 601))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("expirySeconds must be between 1 and 600");
 
-        verify(storage).generatePresignedUrl(KEY, Duration.ofSeconds(600)); // only the valid request was presigned
+        // only the valid request was presigned
+        verify(storage).generatePresignedDownloadUrl(KEY, Duration.ofSeconds(600), "DOC-1.pdf", "application/pdf");
     }
 }

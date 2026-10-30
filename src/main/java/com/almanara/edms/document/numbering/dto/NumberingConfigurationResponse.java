@@ -13,6 +13,7 @@ public record NumberingConfigurationResponse(
     Long currentSequence,
     Integer padding,
     String resetPolicy,
+    String numberFormat,
     boolean active,
     Instant createdAt,
     Instant updatedAt,

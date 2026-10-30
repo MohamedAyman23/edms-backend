@@ -233,7 +233,7 @@ class ShipmentBulkRetryAtomicityPostgresTest {
                 TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
-        V1ChainPostgres.assertAtV32(ctx.getBean(DataSource.class));
+        V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
         installTriggers();
     }
 

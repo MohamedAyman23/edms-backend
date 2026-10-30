@@ -17,8 +17,8 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -102,10 +102,16 @@ public class GeneratedDocumentController
         requireFileGenerated(docResponse);
         FileDownloadResponse file = fileStorageService.downloadFile(GeneratedDocumentStorageKeys.require(docResponse.storageKey()));
         ByteArrayResource resource = new ByteArrayResource(file.content());
+        // Spec 015 FR-F01-F04: {documentNumber}.{extension} from the record, never the storage key's UUID basename;
+        // the name is ASCII after sanitizing, so no charset is needed.
+        String fileName = GeneratedDocumentFileNames.of(docResponse.documentNumber(), docResponse.storageKey(),
+                docResponse.mimeType());
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + file.fileName() + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(fileName).build()
+                        .toString())
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")// prevent caching of sensitive documents
-                .contentType(MediaType.parseMediaType(file.contentType()))
+                .contentType(GeneratedDocumentFileNames.contentType(docResponse.storageKey(), docResponse.mimeType(),
+                        file.contentType()))
                 .contentLength(file.size())
                 .body(resource);
     }
@@ -120,8 +126,13 @@ public class GeneratedDocumentController
         GeneratedDocumentResponse docResponse = service().findById(id);
         dataAccess.requireDocumentDataReadable(id);
         requireFileGenerated(docResponse);
-        String url = fileStorageService.generatePresignedUrl(GeneratedDocumentStorageKeys.require(docResponse.storageKey()),
-                Duration.ofSeconds(expirySeconds));
+        // Spec 015 FR-F08 (D15-06): the signed URL asks the store to answer with the same name and type as the download.
+        String url = fileStorageService.generatePresignedDownloadUrl(
+                GeneratedDocumentStorageKeys.require(docResponse.storageKey()), Duration.ofSeconds(expirySeconds),
+                GeneratedDocumentFileNames.of(docResponse.documentNumber(), docResponse.storageKey(),
+                        docResponse.mimeType()),
+                GeneratedDocumentFileNames.contentType(docResponse.storageKey(), docResponse.mimeType(), null)
+                        .toString());
         return ResponseEntity.ok(url);
     }
 

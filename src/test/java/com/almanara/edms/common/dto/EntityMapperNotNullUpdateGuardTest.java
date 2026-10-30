@@ -126,7 +126,7 @@ class EntityMapperNotNullUpdateGuardTest {
         NumberingConfiguration config = new NumberingConfiguration();
         config.setResetPolicy(NumberingConfiguration.ResetPolicy.MONTHLY);
         Mappers.getMapper(NumberingConfigurationMapper.class).updateEntityFromRequest(
-                new NumberingConfigurationRequest(UUID.randomUUID(), "P", null, null, null, omitted), config);
+                new NumberingConfigurationRequest(UUID.randomUUID(), "P", null, null, null, omitted, null), config);
         assertThat(config.getResetPolicy()).isEqualTo(NumberingConfiguration.ResetPolicy.MONTHLY);
     }
 
@@ -139,7 +139,7 @@ class EntityMapperNotNullUpdateGuardTest {
 
         NumberingConfiguration config = new NumberingConfiguration();
         Mappers.getMapper(NumberingConfigurationMapper.class).updateEntityFromRequest(
-                new NumberingConfigurationRequest(UUID.randomUUID(), "P", null, 7L, 3, "yearly"), config);
+                new NumberingConfigurationRequest(UUID.randomUUID(), "P", null, 7L, 3, "yearly", null), config);
         assertThat(config.getSequenceStart()).isEqualTo(7L);
         assertThat(config.getPadding()).isEqualTo(3);
         assertThat(config.getResetPolicy()).isEqualTo(NumberingConfiguration.ResetPolicy.YEARLY);

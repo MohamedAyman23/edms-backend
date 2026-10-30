@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.ContentDisposition;
 import org.springframework.stereotype.Service;
 import org.springframework.util.unit.DataSize;
 import org.springframework.web.multipart.MultipartFile;
@@ -166,12 +167,27 @@ public class R2FileStorageService implements FileStorageService {
 
     @Override
     public String generatePresignedUrl(String storageKey, Duration expiry) {
-        try {
-            GetObjectRequest getObjectRequest = GetObjectRequest.builder()
-                    .bucket(properties.getBucketName())
-                    .key(storageKey)
-                    .build();
+        return presign(GetObjectRequest.builder()
+                .bucket(properties.getBucketName())
+                .key(storageKey)
+                .build(), storageKey, expiry);
+    }
 
+    /** S3 response overrides ({@code response-content-disposition}, {@code response-content-type}) on the GET. */
+    @Override
+    public String generatePresignedDownloadUrl(String storageKey, Duration expiry, String downloadFileName,
+            String contentType) {
+        return presign(GetObjectRequest.builder()
+                .bucket(properties.getBucketName())
+                .key(storageKey)
+                .responseContentDisposition(ContentDisposition.attachment().filename(downloadFileName).build()
+                        .toString())
+                .responseContentType(contentType)
+                .build(), storageKey, expiry);
+    }
+
+    private String presign(GetObjectRequest getObjectRequest, String storageKey, Duration expiry) {
+        try {
             GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
                     .signatureDuration(expiry)
                     .getObjectRequest(getObjectRequest)

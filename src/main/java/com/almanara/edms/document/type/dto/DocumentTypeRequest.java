@@ -21,5 +21,14 @@ public record DocumentTypeRequest(
     @Min(1) @Max(20) Integer numberingPadding,
     @Min(1) Long numberingSequenceStart,
     String resetPolicy,  // NEVER, YEARLY, MONTHLY
-    UUID defaultTemplateId
-) {}
+    UUID defaultTemplateId,
+    String numberingFormat  // COMPACT or DASHED (spec 015 FR-N13); omitted or blank keeps the stored one
+) {
+    /** The request as before spec 015, without a number format (it keeps the stored one). */
+    public DocumentTypeRequest(String code, String name, String description, String numberingPrefix,
+            String numberingSuffix, Integer numberingPadding, Long numberingSequenceStart, String resetPolicy,
+            UUID defaultTemplateId) {
+        this(code, name, description, numberingPrefix, numberingSuffix, numberingPadding, numberingSequenceStart,
+                resetPolicy, defaultTemplateId, null);
+    }
+}

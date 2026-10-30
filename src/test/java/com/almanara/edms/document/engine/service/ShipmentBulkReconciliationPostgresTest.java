@@ -106,7 +106,7 @@ class ShipmentBulkReconciliationPostgresTest {
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
         DataSource dataSource = ctx.getBean(DataSource.class);
-        V1ChainPostgres.assertAtV32(dataSource);
+        V1ChainPostgres.assertAtV34(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         statistics = ctx.getBean(EntityManagerFactory.class).unwrap(SessionFactory.class).getStatistics();
         assertThat(statistics.isStatisticsEnabled()).as("hibernate statistics").isTrue();
@@ -315,7 +315,7 @@ class ShipmentBulkReconciliationPostgresTest {
 
     private static GeneratedDocumentResponse staleDocument(UUID id, UUID type, UUID shipment, String status) {
         return new GeneratedDocumentResponse(id, "STALE", type, null, null, null, shipment, null, status, null, null,
-                null, null, null, false, null, true, null, null, null, null);
+                null, null, null, false, null, true, null, null, null, null, null);
     }
 
     private static ShipmentResponse staleShipment(UUID id, List<GeneratedDocumentResponse> documents) {

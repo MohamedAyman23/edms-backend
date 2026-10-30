@@ -72,7 +72,7 @@ class DocumentGenerationControllerSignatureTest {
         when(signatures.resolveForStamping(signatureId, "alice")).thenReturn(new Signature());
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
                 UUID.randomUUID(), "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, true, null, null, null, null));
+                "V1.0", true, null, true, null, null, null, null, null));
 
         assertThat(controller.generateUnified(request(signatureId)).getStatusCode().value()).isEqualTo(202);
         verify(outbox).saveOutboxMessage(any(), any(), any());
@@ -82,7 +82,7 @@ class DocumentGenerationControllerSignatureTest {
     void noSignatureNeedsNoOwnershipCheck() {
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
                 UUID.randomUUID(), "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, true, null, null, null, null));
+                "V1.0", true, null, true, null, null, null, null, null));
 
         assertThat(controller.generateUnified(request(null)).getStatusCode().value()).isEqualTo(202);
         verifyNoInteractions(signatures);
@@ -94,7 +94,7 @@ class DocumentGenerationControllerSignatureTest {
         UUID docId = UUID.randomUUID();
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
                 docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, true, null, null, null, null));
+                "V1.0", true, null, true, null, null, null, null, null));
 
         controller.generateUnified(request(null));
 
@@ -112,7 +112,7 @@ class DocumentGenerationControllerSignatureTest {
         UUID docId = UUID.randomUUID();
         when(documents.create(any(GeneratedDocumentRequest.class))).thenReturn(new GeneratedDocumentResponse(
                 docId, "N1", UUID.randomUUID(), "INV", "Invoice", null, null, null, "DRAFT", "a", "k", null, null,
-                "V1.0", true, null, true, null, null, null, null));
+                "V1.0", true, null, true, null, null, null, null, null));
         when(documents.markGenerationQueued(docId)).thenReturn(1);
 
         controller.generateUnified(request(null));

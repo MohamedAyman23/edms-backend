@@ -13,6 +13,7 @@ import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
+import com.almanara.edms.document.generated.GeneratedDocumentFileNames;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
 import com.almanara.edms.document.generated.GeneratedDocumentStorageKeys;
 import com.almanara.edms.document.generated.entity.GeneratedDocument;
@@ -101,8 +102,11 @@ public class EmailService {
         attachment.setDocumentId(document.getId());
         attachment.setDocumentVersion(document.getDocumentVersion());
         attachment.setStorageKey(GeneratedDocumentStorageKeys.require(document.getStorageKey()));
-        attachment.setFileName(document.getFileName());
-        attachment.setMimeType(document.getMimeType());
+        // Spec 015 FR-F07 (D15-11): newly queued attachments carry the derived name; queued ones keep their snapshot.
+        attachment.setFileName(GeneratedDocumentFileNames.of(document));
+        // the same type as the download: from the file's extension, else a usable stored type (never a malformed one)
+        attachment.setMimeType(GeneratedDocumentFileNames
+                .contentType(document.getStorageKey(), document.getMimeType(), null).toString());
         attachment.setSizeBytes(document.getFileSize());
         return attachment;
     }

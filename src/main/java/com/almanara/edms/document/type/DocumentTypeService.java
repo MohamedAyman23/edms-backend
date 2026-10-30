@@ -135,7 +135,8 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
      */
     private void applyNumberingAndTemplate(DocumentType type, DocumentTypeRequest request) {
         numberingService.applyDocumentTypeNumbering(type, request.numberingPrefix(), request.numberingSuffix(),
-                request.numberingPadding(), request.numberingSequenceStart(), parseResetPolicy(request.resetPolicy()));
+                request.numberingPadding(), request.numberingSequenceStart(), parseResetPolicy(request.resetPolicy()),
+                parseNumberFormat(request.numberingFormat()));
 
         if (request.defaultTemplateId() == null) {
             type.setDefaultTemplate(null);
@@ -158,6 +159,17 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
             return ResetPolicy.valueOf(value.trim().toUpperCase());
         } catch (IllegalArgumentException e) {
             throw new BadRequestException("Invalid reset policy: " + value + ". Must be one of NEVER, YEARLY, MONTHLY.");
+        }
+    }
+
+    private static NumberingConfiguration.NumberFormat parseNumberFormat(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return NumberingConfiguration.NumberFormat.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Invalid numbering format: " + value + ". Must be one of COMPACT, DASHED.");
         }
     }
 
@@ -185,6 +197,7 @@ public class DocumentTypeService extends AbstractCrudService<DocumentType, UUID,
                 c == null ? NumberingConfiguration.DEFAULT_PADDING : c.getPadding(),
                 c == null ? NumberingConfiguration.DEFAULT_SEQUENCE_START : c.getSequenceStart(),
                 (c == null ? NumberingConfiguration.DEFAULT_RESET_POLICY : c.getResetPolicy()).name(),
+                (c == null ? NumberingConfiguration.DEFAULT_NUMBER_FORMAT : c.getNumberFormat()).name(),
                 r.defaultTemplateId(), r.defaultTemplateName(), r.active(),
                 r.createdAt(), r.updatedAt(), r.createdBy(), r.updatedBy());
     }

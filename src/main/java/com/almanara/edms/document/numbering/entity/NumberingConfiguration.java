@@ -5,6 +5,8 @@ import com.almanara.edms.document.type.entity.DocumentType;
 import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
+import java.util.regex.Pattern;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -47,10 +49,23 @@ public class NumberingConfiguration extends BaseEntity {
         MONTHLY
     }
 
+    // Spec 015 FR-N01: COMPACT is the format every configuration issued before V34; DASHED is opt-in (D15-01).
+    @Column(name = "number_format", nullable = false, length = 20)
+    @Enumerated(EnumType.STRING)
+    private NumberFormat numberFormat = NumberFormat.COMPACT;
+
+    public enum NumberFormat {
+        /** prefix + suffix + period marker ({@code yy} / {@code yyMM}) + padded sequence, no separators. */
+        COMPACT,
+        /** {@code {code}-{yyyyMM|yyyy}-{sequence}}, or {@code {code}-{sequence}} for NEVER; no suffix. */
+        DASHED
+    }
+
     /** What a new configuration starts with; a document type without an active configuration reports these. */
     public static final int DEFAULT_PADDING = 6;
     public static final long DEFAULT_SEQUENCE_START = 1L;
     public static final ResetPolicy DEFAULT_RESET_POLICY = ResetPolicy.NEVER;
+    public static final NumberFormat DEFAULT_NUMBER_FORMAT = NumberFormat.COMPACT;
 
     /**
      * Formats an already-issued sequence value. Each reset period carries its
@@ -58,17 +73,65 @@ public class NumberingConfiguration extends BaseEntity {
      * YEARLY appends {@code yy}, MONTHLY appends {@code yyMM}.
      */
     public String formatNumber(long sequence, LocalDate issueDate) {
-        String result = prefix;
-        if (suffix != null && !suffix.isBlank()) {
-            result += suffix;
+        return formatNumber(sequence, periodOf(issueDate));
+    }
+
+    /**
+     * Formats an issued sequence value for a stored counter period ({@code yyyy}, {@code yyyy-MM}, or null for NEVER),
+     * so the number always carries the period the counter was actually taken in (spec 015 FR-N14, FR-N15).
+     * COMPACT: prefix + suffix + {@code yy} / {@code yyMM} + padded sequence. DASHED: code + {@code -yyyy-} /
+     * {@code -yyyyMM-} + padded sequence ({@code code-sequence} for NEVER).
+     */
+    public String formatNumber(long sequence, String period) {
+        String digits = String.format("%0" + padding + "d", sequence);
+        if (resetPolicy != ResetPolicy.NEVER) {
+            Objects.requireNonNull(period, "a " + resetPolicy + " number needs its period");
         }
-        switch (resetPolicy) {
-            case YEARLY -> result += issueDate.format(YEAR_MARKER);
-            case MONTHLY -> result += issueDate.format(MONTH_MARKER);
-            case NEVER -> {
-            }
+        if (numberFormat == NumberFormat.DASHED) {
+            return switch (resetPolicy) {
+                case NEVER -> prefix + "-" + digits;
+                case YEARLY -> prefix + "-" + period.substring(0, 4) + "-" + digits;
+                case MONTHLY -> prefix + "-" + period.substring(0, 4) + period.substring(5, 7) + "-" + digits;
+            };
         }
-        return result + String.format("%0" + padding + "d", sequence);
+        return switch (resetPolicy) {
+            case NEVER -> stem() + digits;
+            case YEARLY -> stem() + period.substring(2, 4) + digits;
+            case MONTHLY -> stem() + period.substring(2, 4) + period.substring(5, 7) + digits;
+        };
+    }
+
+    /** The fixed text a COMPACT number starts with: the prefix, then the suffix when it is not blank. */
+    public String stem() {
+        return suffix != null && !suffix.isBlank() ? prefix + suffix : prefix;
+    }
+
+    /**
+     * True when {@code number} is a number this scheme can produce, for any period: the exact stem or code, a valid
+     * period marker for the reset policy, and a sequence of exactly {@code padding} digits or a longer one without a
+     * leading zero (spec 015 FR-N11). Case-sensitive, like the formatter and the unique document number.
+     */
+    public boolean matchesNumber(String number) {
+        return number != null && numberPattern().matcher(number).matches();
+    }
+
+    private Pattern numberPattern() {
+        String sequence = "(?:\\d{" + padding + "}|[1-9]\\d{" + padding + ",})";
+        String month = "(?:0[1-9]|1[0-2])";
+        if (numberFormat == NumberFormat.DASHED) {
+            String period = switch (resetPolicy) {
+                case NEVER -> "";
+                case YEARLY -> "\\d{4}-";
+                case MONTHLY -> "\\d{4}" + month + "-";
+            };
+            return Pattern.compile(Pattern.quote(prefix + "-") + period + sequence);
+        }
+        String marker = switch (resetPolicy) {
+            case NEVER -> "";
+            case YEARLY -> "\\d{2}";
+            case MONTHLY -> "\\d{2}" + month;
+        };
+        return Pattern.compile(Pattern.quote(stem()) + marker + sequence);
     }
 
     /**

@@ -44,7 +44,8 @@ class NumberingSequencePostgresTest {
     @Container
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
-    private static final Pattern NAMED_PARAM = Pattern.compile(":(period|id)\\b");
+    // :year and :month both get the requested period; the row's own reset policy picks the one it uses
+    private static final Pattern NAMED_PARAM = Pattern.compile(":(year|month|id)\\b");
 
     private static UUID legacyYearly;
     private static UUID legacyNever;
@@ -170,6 +171,103 @@ class NumberingSequencePostgresTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    // ---------- Spec 015 ----------
+
+    // FR-N14 (B3): a stored period later than the requested one is never moved back; the series continues in it
+    @Test
+    void anOlderRequestedPeriodNeverMovesTheStoredPeriodBack() throws SQLException {
+        try (Connection c = connect()) {
+            UUID id = insertConfig(c, "MONTHLY", 1, 0);
+            assertThat(next(c, id, "2026-11")).isEqualTo(1);
+            assertThat(next(c, id, "2026-10")).as("late October request").isEqualTo(2);
+            assertThat(period(c, id)).isEqualTo("2026-11");
+            assertThat(next(c, id, "2026-11")).isEqualTo(3);
+        }
+    }
+
+    // B3 concurrency: an allocation that computed October waits behind one that commits November, then stays in it
+    @Test
+    void aWaitingOctoberAllocationDoesNotRegressAfterNovemberCommits() throws Exception {
+        UUID id;
+        try (Connection c = connect()) {
+            id = insertConfig(c, "MONTHLY", 1, 0);
+        }
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try (Connection november = connect()) {
+            november.setAutoCommit(false);
+            assertThat(next(november, id, "2026-11")).isEqualTo(1);
+            Future<Long> october = pool.submit(() -> {
+                try (Connection c = connect()) {
+                    return next(c, id, "2026-10");
+                }
+            });
+            Thread.sleep(500);
+            assertThat(october.isDone()).as("waits for the row lock").isFalse();
+            november.commit();
+            assertThat(october.get(30, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(2);
+        } finally {
+            pool.shutdownNow();
+        }
+        try (Connection c = connect()) {
+            assertThat(period(c, id)).isEqualTo("2026-11");
+        }
+    }
+
+    // FR-N04 / V34: rows that existed before V34 are COMPACT; the CHECK and the DASHED code index exist
+    @Test
+    void v34MakesExistingConfigurationsCompactAndAddsItsConstraints() throws SQLException {
+        try (Connection c = connect()) {
+            for (UUID legacy : List.of(legacyYearly, legacyNever, legacyMonthly)) {
+                assertThat(single(c, "SELECT number_format FROM numbering_configurations WHERE id = ?", legacy))
+                        .isEqualTo("COMPACT");
+            }
+            assertThat(scalar(c, "SELECT count(*) FROM pg_constraint WHERE conname = 'chk_numbering_number_format' "
+                    + "AND conrelid = 'numbering_configurations'::regclass")).isEqualTo("1");
+            assertThat(scalar(c, "SELECT count(*) FROM pg_indexes WHERE indexname = 'uk_numbering_dashed_code'"))
+                    .isEqualTo("1");
+        }
+    }
+
+    @Test
+    void v34RefusesAnUnknownFormatAndASecondDashedConfigurationWithTheSameCode() throws SQLException {
+        try (Connection c = connect()) {
+            UUID id = insertConfig(c, "MONTHLY", 1, 0);
+            assertThatSql(c, "UPDATE numbering_configurations SET number_format = 'OTHER' WHERE id = '" + id + "'")
+                    .contains("chk_numbering_number_format");
+            execute(c, "UPDATE numbering_configurations SET number_format = 'DASHED', prefix = 'DUPC' WHERE id = '"
+                    + id + "'");
+            UUID other = insertConfig(c, "NEVER", 1, 0);
+            assertThatSql(c, "UPDATE numbering_configurations SET number_format = 'DASHED', prefix = 'dupc' WHERE id = '"
+                    + other + "'").contains("uk_numbering_dashed_code");
+        }
+    }
+
+    // The names the exception handler maps to 409, and the isolation the lock-then-read paths rely on
+    @Test
+    void theDocumentNumberConstraintNameAndTheDefaultIsolationAreAsTheCodeAssumes() throws SQLException {
+        try (Connection c = connect()) {
+            assertThat(scalar(c, "SELECT count(*) FROM pg_constraint WHERE conname = "
+                    + "'generated_documents_document_number_key' AND contype = 'u'")).isEqualTo("1");
+            assertThat(scalar(c, "SELECT current_setting('transaction_isolation')")).isEqualTo("read committed");
+        }
+    }
+
+    private static String scalar(Connection c, String sql) throws SQLException {
+        try (var st = c.createStatement(); ResultSet rs = st.executeQuery(sql)) {
+            rs.next();
+            return rs.getString(1);
+        }
+    }
+
+    private static org.assertj.core.api.AbstractStringAssert<?> assertThatSql(Connection c, String sql) {
+        try {
+            execute(c, sql);
+        } catch (SQLException e) {
+            return assertThat(e.getMessage());
+        }
+        throw new AssertionError("expected a constraint violation: " + sql);
     }
 
     // ---------- helpers ----------
