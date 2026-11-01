@@ -142,9 +142,8 @@ class OutboxFailurePersistencePostgresTest {
             OutboxMessagePublisher publisher = new OutboxMessagePublisher(repository, rabbit, JSON,
                     mock(GeneratedDocumentService.class), context.getBean(PlatformTransactionManager.class), 5000);
 
-            // as the scheduled @Transactional publishPendingMessages runs: one transaction for the batch
-            new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
-                    .executeWithoutResult(status -> publisher.publishPendingMessages());
+            // as the scheduled publishPendingMessages runs: no outer transaction, one per row
+            publisher.publishPendingMessages();
 
             assertThat(column(confirmed, "status")).isEqualTo("SENT");
             assertThat(column(rejected, "status")).isEqualTo("FAILED");

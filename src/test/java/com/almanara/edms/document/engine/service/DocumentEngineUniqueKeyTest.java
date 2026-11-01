@@ -84,7 +84,7 @@ class DocumentEngineUniqueKeyTest {
         when(tx.loadAndRender(any(), any(DocumentFormat.class))).thenReturn(rendered);
         // every render yields different bytes, so an overwrite would be visible
         when(excelRenderer.render(anyString(), any()))
-                .thenAnswer(inv -> new byte[] { (byte) renders.incrementAndGet() });
+                .thenAnswer(inv -> xlsx(renders.incrementAndGet())); // uploads are sniffed: a real ZIP (xlsx) header
         when(tx.persistGeneratedFile(any(), anyInt(), any(), anyString())).thenAnswer(inv -> {
             persisted.add(inv.getArgument(2));
             return mock(GeneratedDocumentResponse.class);
@@ -102,7 +102,7 @@ class DocumentEngineUniqueKeyTest {
         assertThat(first).isNotEqualTo(second);
         assertThat(persisted.get(0).fileName()).isEqualTo("N1.xlsx"); // spec 015 FR-F06
         assertThat(persisted.get(1).fileName()).isEqualTo("N1.xlsx");
-        assertThat(Files.readAllBytes(root.resolve(second))).containsExactly(2);
+        assertThat(Files.readAllBytes(root.resolve(second))).isEqualTo(xlsx(2));
     }
 
     /** The old shared key: attempt A passes the check, newer attempt B uploads and persists, then A uploads over B. */
@@ -127,7 +127,7 @@ class DocumentEngineUniqueKeyTest {
                 .isInstanceOf(GenerationSupersededException.class);
 
         String bKey = persisted.get(0).storageKey();
-        assertThat(Files.readAllBytes(root.resolve(bKey))).containsExactly(2); // B's bytes, not A's
+        assertThat(Files.readAllBytes(root.resolve(bKey))).isEqualTo(xlsx(2)); // B's bytes, not A's
         try (var files = Files.walk(root.resolve("generated/excel"))) {
             assertThat(files.filter(Files::isRegularFile)).hasSize(1); // A's own upload was discarded
         }
@@ -160,7 +160,7 @@ class DocumentEngineUniqueKeyTest {
 
         assertThat(persisted).hasSize(1);
         // B rendered second (bytes {2}); A's stale bytes {1} must not have replaced them
-        assertThat(Files.readAllBytes(root.resolve(persisted.get(0).storageKey()))).containsExactly(2);
+        assertThat(Files.readAllBytes(root.resolve(persisted.get(0).storageKey()))).isEqualTo(xlsx(2));
         try (var files = Files.walk(root.resolve("generated/excel"))) {
             assertThat(files.filter(Files::isRegularFile)).hasSize(1); // A's own upload was discarded
         }
@@ -253,5 +253,10 @@ class DocumentEngineUniqueKeyTest {
                 hook.run();
             }
         }
+    }
+
+    /** The bytes of render n: a ZIP (xlsx) header, as UploadValidation sniffs content, then the attempt number. */
+    private static byte[] xlsx(int n) {
+        return new byte[] { 0x50, 0x4B, 0x03, 0x04, (byte) n };
     }
 }

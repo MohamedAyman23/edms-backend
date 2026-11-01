@@ -4,10 +4,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.BadRequestException;
@@ -33,6 +36,7 @@ import com.almanara.edms.shipment.repository.ShipmentRepository;
 import com.almanara.edms.document.type.entity.DocumentType;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.file.service.StorageTransactionCleanup;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +56,14 @@ public class GeneratedDocumentService
     private final TemplateVersionRepository templateVersionRepository;
     private final DocumentDataResolver documentDataResolver;
     private final ShipmentRepository shipmentRepository;
+
+    /** For the short transactions around a storage call; null (work runs as is) when built without a container. */
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
 
     @Override
     protected BaseRepository<GeneratedDocument, UUID> repository() {
@@ -411,42 +423,74 @@ public class GeneratedDocumentService
         return GeneratedDocumentFileNames.sanitizeComponent(value, fallback, maxLength);
     }
 
-    @Transactional
+    /**
+     * Replaces the file of a document. Not one big transaction: the checks run in a short read transaction, the
+     * upload runs with no database connection held, and a second short transaction saves the row. If that one
+     * fails, the object just uploaded is deleted (best-effort).
+     */
     public GeneratedDocumentResponse regenerate(UUID id, byte[] newFileContent, String newFileName, String mimeType) {
         log.debug("Regenerating document: {}", id);
-        GeneratedDocument doc = getOrThrow(id);
 
-        // Only DRAFT / COMPLETED / FAILED documents can have their file replaced; checked before any upload.
+        RegenerationPlan plan = StorageTransactionCleanup.inTransaction(transactionTemplate, () -> {
+            GeneratedDocument doc = getOrThrow(id);
+
+            // Only DRAFT / COMPLETED / FAILED documents can have their file replaced; checked before any upload.
+            if (!REGENERATABLE_STATUSES.contains(doc.getStatus())) {
+                throw new ConflictException("Cannot regenerate document with status: " + doc.getStatus());
+            }
+
+            // Validate the upload locally (extension, claimed content type and real content) before any storage call.
+            RegenerationFormat format = validateRegenerationFile(newFileContent, newFileName, mimeType);
+
+            // The stored name and folder are built server-side: nothing from the client filename reaches them.
+            String serverFileName = GeneratedDocumentFileNames.of(doc.getDocumentNumber(), format.extension);
+            String pathPrefix = "generated/" + format.folder + "/"
+                    + sanitizeComponent(doc.getDocumentType().getCode().toLowerCase(), "doc", 50);
+            return new RegenerationPlan(format, serverFileName, pathPrefix);
+        });
+
+        FileUploadResponse uploadResponse = fileStorageService.uploadFile(
+                newFileContent,
+                plan.serverFileName(),
+                plan.format().mimeType,
+                plan.pathPrefix());
+
+        boolean[] cleanupRegistered = { false };
+        try {
+            return StorageTransactionCleanup.inTransaction(transactionTemplate,
+                    () -> saveRegeneration(id, plan, uploadResponse, cleanupRegistered));
+        } catch (RuntimeException e) {
+            // Failed before the outcome-based cleanup was registered (e.g. the document changed meanwhile, or the
+            // transaction could not start): nothing else will remove the object.
+            if (!cleanupRegistered[0]) {
+                deleteQuietly(id, uploadResponse.storageKey(), "uploaded but not kept");
+            }
+            throw e;
+        }
+    }
+
+    private record RegenerationPlan(RegenerationFormat format, String serverFileName, String pathPrefix) {
+    }
+
+    /** The short write transaction of {@link #regenerate}: re-reads the document, so a concurrent change is seen. */
+    private GeneratedDocumentResponse saveRegeneration(UUID id, RegenerationPlan plan,
+            FileUploadResponse uploadResponse, boolean[] cleanupRegistered) {
+        GeneratedDocument doc = getOrThrow(id);
         if (!REGENERATABLE_STATUSES.contains(doc.getStatus())) {
             throw new ConflictException("Cannot regenerate document with status: " + doc.getStatus());
         }
-
-        // Validate the upload locally (extension, claimed content type and real content) before any storage call.
-        RegenerationFormat format = validateRegenerationFile(newFileContent, newFileName, mimeType);
 
         String oldVersion = doc.getDocumentVersion();
         String oldFileName = doc.getFileName();
         String previousKey = doc.getStorageKey();
 
-        // The stored name and folder are built server-side: nothing from the client filename reaches them.
-        String serverFileName = GeneratedDocumentFileNames.of(doc.getDocumentNumber(), format.extension);
-        String pathPrefix = "generated/" + format.folder + "/"
-                + sanitizeComponent(doc.getDocumentType().getCode().toLowerCase(), "doc", 50);
-
-        FileUploadResponse uploadResponse = fileStorageService.uploadFile(
-                newFileContent,
-                serverFileName,
-                format.mimeType,
-                pathPrefix);
-
-        doc.setFileName(serverFileName);
+        doc.setFileName(plan.serverFileName());
         doc.setStorageKey(uploadResponse.storageKey());
         doc.setFileSize(uploadResponse.size());
-        doc.setMimeType(format.mimeType);
+        doc.setMimeType(plan.format().mimeType);
         doc.bumpMinorVersion();
 
         GeneratedDocument saved = repository.save(doc);
-        cleanUpReplacedFileAfterCompletion(id, previousKey, uploadResponse.storageKey());
 
         auditLogService.logAction("GeneratedDocument", id.toString(), "REGENERATE",
                 "Version: " + oldVersion + ", File: " + oldFileName,
@@ -454,7 +498,12 @@ public class GeneratedDocumentService
 
         log.info("Document regenerated: {} ({} → {})",
                 saved.getDocumentNumber(), oldVersion, saved.getDocumentVersion());
-        return mapper.toResponse(saved);
+        GeneratedDocumentResponse response = mapper.toResponse(saved);
+
+        // Last: from here on a rollback deletes the new object and a commit deletes the replaced one.
+        cleanUpReplacedFileAfterCompletion(id, previousKey, uploadResponse.storageKey());
+        cleanupRegistered[0] = true;
+        return response;
     }
 
     /**

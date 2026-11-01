@@ -11,7 +11,6 @@ import java.util.Arrays;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,7 +29,7 @@ class DocumentGenerationControllerRoutingTest {
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents,
             mock(DocumentSelectionService.class), mock(OutboxMessagePublisher.class),
-            mock(ApplicationEventPublisher.class), engine, mock(SignatureService.class),
+            engine, mock(SignatureService.class),
             mock(DocumentDataAccess.class));
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
 

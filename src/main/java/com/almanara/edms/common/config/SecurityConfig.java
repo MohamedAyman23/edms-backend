@@ -55,7 +55,11 @@ public class SecurityConfig {
     private static final IpAddressMatcher LOOPBACK_V4 = new IpAddressMatcher("127.0.0.0/8");
     private static final IpAddressMatcher LOOPBACK_V6 = new IpAddressMatcher("::1");
 
-    /** The TCP peer is the loopback interface (forwarded headers are never trusted, so it cannot be spoofed). */
+    /**
+     * The request comes from the loopback interface. Outside prod forwarded headers are never trusted; in prod they are
+     * trusted only from the Caddy proxy's fixed address, and Caddy replaces any client-supplied X-Forwarded-For, so the
+     * resolved address is the real client and cannot be spoofed to loopback.
+     */
     private static final AuthorizationManager<RequestAuthorizationContext> LOOPBACK_ONLY = (authentication,
             context) -> {
         String peer = context.getRequest().getRemoteAddr();

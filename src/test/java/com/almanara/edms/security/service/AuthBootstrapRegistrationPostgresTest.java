@@ -117,6 +117,7 @@ class AuthBootstrapRegistrationPostgresTest {
                         HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class))
                 .withUserConfiguration(TestConfig.class)
                 .withPropertyValues(
+                        "app.security.registration.enabled=true",
                         "spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "spring.datasource.username=" + POSTGRES.getUsername(),
                         "spring.datasource.password=" + POSTGRES.getPassword(),

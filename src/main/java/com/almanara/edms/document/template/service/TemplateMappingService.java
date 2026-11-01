@@ -31,11 +31,14 @@ import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.document.engine.parser.ExcelTemplateAnalyzer;
@@ -92,6 +95,14 @@ public class TemplateMappingService {
     private final ExcelWorkbookService workbookService;
     private final ExcelTemplateMetadataService metadataService;
 
+    /** For the short transaction around the storage calls; null (work runs as is) when built without a container. */
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
+
     private static final String TEMP_ANALYSIS_FOLDER = "templates/_tmp-analysis";
     /** The only extensions a temp analysis file may have; also decides the original/working file extension. */
     private static final Set<String> TEMP_EXTENSIONS = Set.of(".xlsx", ".xlsm", ".xltx", ".xltm", ".docx");
@@ -146,8 +157,11 @@ public class TemplateMappingService {
 
     /**
      * Creates a new template from a mapping request. Supports EXCEL and WORD only.
+     * <p>
+     * Not one big transaction: the files are uploaded with no database connection held, then a short transaction
+     * saves the template rows. If anything fails after the first upload, the objects uploaded so far are deleted
+     * (best-effort); once the short transaction runs, a rollback deletes them.
      */
-    @Transactional(rollbackFor = IOException.class)
     public CreateFromMappingResponse createFromMapping(TemplateMappingRequest request) throws IOException {
         if (request == null) {
             throw new IllegalArgumentException("Mapping request cannot be null");
@@ -192,8 +206,10 @@ public class TemplateMappingService {
         String originalFileName = UUID.randomUUID() + "_original" + originalExtension;
         FileUploadResponse originalUpload = fileStorageService.uploadFile(
                 fileBytes, originalFileName, getMimeType(originalExtension), originalFolder);
-        StorageTransactionCleanup.deleteOnRollback(fileStorageService, originalUpload.storageKey(),
-                "template original archive");
+        List<String> uploadedKeys = new ArrayList<>();
+        uploadedKeys.add(originalUpload.storageKey());
+        boolean[] cleanupRegistered = { false };
+        try {
 
         // ============================================================
         // Detect the anchor.
@@ -230,8 +246,7 @@ public class TemplateMappingService {
         String workingFileName = request.name() + originalExtension;
         FileUploadResponse workingUpload = fileStorageService.uploadFile(
                 modifiedBytes, workingFileName, getMimeType(originalExtension), workingFolder);
-        StorageTransactionCleanup.deleteOnRollback(fileStorageService, workingUpload.storageKey(),
-                "template working copy");
+        uploadedKeys.add(workingUpload.storageKey());
 
         // ---- 4. Validate modified file ----
         TemplateValidationResult validation = validateModifiedFile(type, modifiedBytes);
@@ -239,7 +254,38 @@ public class TemplateMappingService {
             log.warn("Template mapping produced validation warnings: {}", validation.issues());
         }
 
-        // ---- 5. Create Template and Version ----
+        // ---- 5. Create Template and Version (the short transaction) ----
+        Signature pinnedSignature = resolvedSignature;
+        return StorageTransactionCleanup.inTransaction(transactionTemplate,
+                () -> saveMapping(request, format, type, originalUpload, workingUpload, pinnedSignature, tempKey,
+                        validation, cleanupRegistered));
+        } catch (IOException | RuntimeException e) {
+            // Failed before the rollback cleanup was registered: no transaction will delete the objects.
+            if (!cleanupRegistered[0]) {
+                for (String key : uploadedKeys) {
+                    try {
+                        fileStorageService.deleteFile(key);
+                    } catch (Exception cleanupFailure) {
+                        log.warn("Could not delete an uploaded template file after a failed create ({})",
+                                cleanupFailure.getClass().getSimpleName());
+                    }
+                }
+            }
+            throw e;
+        }
+    }
+
+    /** The short write transaction of {@link #createFromMapping}. */
+    private CreateFromMappingResponse saveMapping(TemplateMappingRequest request, String format, String type,
+            FileUploadResponse originalUpload, FileUploadResponse workingUpload, Signature resolvedSignature,
+            String tempKey, TemplateValidationResult validation, boolean[] cleanupRegistered) {
+        // First, so any failure below (including the commit) deletes both objects on rollback.
+        StorageTransactionCleanup.deleteOnRollback(fileStorageService, originalUpload.storageKey(),
+                "template original archive");
+        StorageTransactionCleanup.deleteOnRollback(fileStorageService, workingUpload.storageKey(),
+                "template working copy");
+        cleanupRegistered[0] = true;
+
         var documentType = documentTypeRepository.findById(request.documentTypeId())
                 .orElseThrow(() -> new RuntimeException("Document type not found"));
 

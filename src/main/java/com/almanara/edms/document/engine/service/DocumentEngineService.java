@@ -2,13 +2,10 @@ package com.almanara.edms.document.engine.service;
 
 import java.io.IOException;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
-import com.almanara.edms.common.web.StorageLogSafety;
 import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
 import com.almanara.edms.document.engine.exception.GenerationSupersededException;
@@ -375,29 +372,7 @@ public class DocumentEngineService {
                 };
         }
 
-        // ---------- Async & Validation ----------
-
-        /**
-         * Generates a document asynchronously.
-         */
-        @Async("documentGenerationExecutor")
-        public CompletableFuture<GeneratedDocumentResponse> generateDocumentAsync(UUID documentId, String format) {
-                try {
-                        GeneratedDocumentResponse result = generateDocument(documentId, format);
-                        return CompletableFuture.completedFuture(result);
-                } catch (Exception e) {
-                        if (StorageLogSafety.identifiesStorage(e)) {
-                                // the message or stack trace may name a storage key or path
-                                log.error("Async document generation failed for {}: {}", documentId,
-                                                StorageLogSafety.classChain(e));
-                        } else {
-                                log.error("Async document generation failed for {}: {}", documentId, e.getMessage(), e);
-                        }
-                        CompletableFuture<GeneratedDocumentResponse> future = new CompletableFuture<>();
-                        future.completeExceptionally(e);
-                        return future;
-                }
-        }
+        // ---------- Validation ----------
 
         /**
          * Validates the document and template before generation.

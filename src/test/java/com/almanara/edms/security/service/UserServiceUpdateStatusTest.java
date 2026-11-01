@@ -25,7 +25,8 @@ class UserServiceUpdateStatusTest {
 
     private final UserRepository repository = mock(UserRepository.class);
     private final UserService service = new UserService(repository, new UserMapperImpl(),
-            mock(RoleRepository.class), mock(PasswordEncoder.class), mock(SessionRevocationService.class));
+            mock(RoleRepository.class), mock(PasswordEncoder.class), mock(SessionRevocationService.class),
+            mock(com.almanara.edms.audit.service.AuditLogService.class));
 
     @Test
     void updateWithoutUserStatusKeepsTheStatus() {

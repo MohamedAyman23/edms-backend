@@ -59,7 +59,7 @@ class LastAdministratorWiringTest {
     private final RoleRepository roles = mock(RoleRepository.class);
     private final SessionRevocationService sessions = mock(SessionRevocationService.class);
     private final UserService userService = new UserService(users, new UserMapperImpl(), roles,
-            mock(PasswordEncoder.class), sessions);
+            mock(PasswordEncoder.class), sessions, mock(AuditLogService.class));
     private final UUID targetId = UUID.randomUUID();
     private Role systemRole;
     private Role clerkRole;
@@ -96,6 +96,8 @@ class LastAdministratorWiringTest {
         User caller = new User();
         caller.setId(UUID.randomUUID());
         caller.setUsername("admin-a");
+        caller.setRoles(Set.of(systemRole)); // modifying an administrator account requires being one
+        when(users.findById(caller.getId())).thenReturn(Optional.of(caller));
         AppUserPrincipal principal = AppUserPrincipal.from(caller);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(principal, null,
                 List.of()));

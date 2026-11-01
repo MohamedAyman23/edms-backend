@@ -125,7 +125,8 @@ class OutboxPublisherRabbitConfirmTest {
         row.setType("DOCUMENT_GENERATION");
         row.setPayload(JSON.writeValueAsString(new DocumentGenerationMessage(UUID.randomUUID(), row.getId(),
                 row.getAggregateId(), "EXCEL", "user", false, null, 0)));
-        when(repository.findAndLockPendingMessages(any())).thenReturn(List.of(row));
+        when(repository.findPendingIds(any())).thenReturn(List.of(row.getId()));
+        when(repository.findAndLockPendingById(row.getId())).thenReturn(java.util.Optional.of(row));
         return row;
     }
 }

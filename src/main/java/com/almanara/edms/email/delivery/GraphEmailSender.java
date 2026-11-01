@@ -17,6 +17,7 @@ import com.microsoft.graph.users.item.sendmail.SendMailPostRequestBody;
 import com.microsoft.kiota.ApiException;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Sends through Microsoft Graph {@code sendMail} from the email's sender mailbox. Attachments are passed as raw
@@ -25,6 +26,7 @@ import lombok.RequiredArgsConstructor;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class GraphEmailSender implements EmailSender {
 
     static final String PROVIDER = "GRAPH";
@@ -66,14 +68,16 @@ public class GraphEmailSender implements EmailSender {
         try {
             graphServiceClient.users().byUserId(email.senderMailbox()).sendMail().post(request);
         } catch (ApiException e) {
+            // OD-B6: the reason is stored with the email, so it carries the status only; the provider text is logged
             int status = e.getResponseStatusCode();
-            String reason = "Graph rejected email " + email.emailId() + " with HTTP " + status + ": " + e.getMessage();
+            log.warn("Graph rejected email {} with HTTP {}: {}", email.emailId(), status, e.getMessage());
+            String reason = "Graph rejected the email with HTTP " + status;
             throw status == 429 || status == 408 || status >= 500 || status == 0
                     ? EmailDeliveryException.retryable(reason, e)
                     : EmailDeliveryException.permanent(reason, e);
         } catch (RuntimeException e) {
-            throw EmailDeliveryException.retryable("Graph send failed for email " + email.emailId() + ": "
-                    + e.getMessage(), e);
+            log.warn("Graph send failed for email {}: {}", email.emailId(), e.toString());
+            throw EmailDeliveryException.retryable("Graph send failed: " + e.getClass().getSimpleName(), e);
         }
         return null; // sendMail returns 202 without a message id
     }

@@ -43,12 +43,34 @@ class AuthServiceRegisterTest {
         service = new AuthService(mock(AuthenticationManager.class), userRepository, roleRepository, passwordEncoder,
                 mock(JwtService.class), mock(TokenBlacklistService.class), mock(RefreshTokenService.class),
                 mock(CustomUserDetailsService.class), mock(SessionRevocationService.class),
-                mock(AuditLogService.class));
+                mock(AuditLogService.class), true);
         admin = new Role();
         admin.setName("ADMINISTRATOR");
         when(roleRepository.findBySystemKeyForUpdate("ADMINISTRATOR")).thenReturn(Optional.of(admin));
         when(passwordEncoder.encode(any())).thenReturn("hash");
         when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @Test
+    void disabledRegistrationIsForbiddenWithoutTouchingTheRepositories() {
+        AuthService disabled = new AuthService(mock(AuthenticationManager.class), userRepository, roleRepository,
+                passwordEncoder, mock(JwtService.class), mock(TokenBlacklistService.class),
+                mock(RefreshTokenService.class), mock(CustomUserDetailsService.class),
+                mock(SessionRevocationService.class), mock(AuditLogService.class), false);
+
+        assertThatThrownBy(() -> disabled.register(request()))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verifyNoInteractions(userRepository, roleRepository);
+    }
+
+    @Test
+    void registrationIsDisabledByDefault() {
+        java.lang.reflect.Parameter switchParam = AuthService.class.getConstructors()[0].getParameters()[10];
+
+        assertThat(switchParam.getAnnotation(org.springframework.beans.factory.annotation.Value.class).value())
+                .isEqualTo("${app.security.registration.enabled:false}");
     }
 
     @Test

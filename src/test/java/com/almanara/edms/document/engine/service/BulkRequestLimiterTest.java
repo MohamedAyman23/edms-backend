@@ -94,7 +94,7 @@ class BulkRequestLimiterTest {
     @Test
     void theExecutorRefusesItemTimeoutsBelowOneMillisecond() {
         ShipmentBulkItemExecutor executor = new ShipmentBulkItemExecutor(null, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null);
         ReflectionTestUtils.setField(executor, "itemLockTimeoutMs", 5000);
         ReflectionTestUtils.setField(executor, "itemStatementTimeoutMs", 15000);
         executor.checkTimeouts();
@@ -113,7 +113,7 @@ class BulkRequestLimiterTest {
     @Test
     void aDirectlyBuiltExecutorHasTheDefaultBounds() {
         ShipmentBulkItemExecutor executor = new ShipmentBulkItemExecutor(null, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null);
         assertThat(ReflectionTestUtils.getField(executor, "itemLockTimeoutMs")).isEqualTo(5000);
         assertThat(ReflectionTestUtils.getField(executor, "itemStatementTimeoutMs")).isEqualTo(15000);
         executor.checkTimeouts();

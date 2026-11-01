@@ -38,21 +38,39 @@ class DocumentGenerationFailureRecovererLogTest {
     }
 
     private Throwable failure() {
+        // a failure that identifies a storage object: its message names the key and must stay out of logs and storage
         return new ListenerExecutionFailedException("Listener threw exception",
-                new RuntimeException(SECRET_MESSAGE), new Message(new byte[0]));
+                new com.almanara.edms.file.exception.StorageObjectNotFoundException(
+                        "generated/secret-KEY-123/secret-name.xlsx", null),
+                new Message(new byte[0]));
     }
 
     @Test
-    void aMarkedFailureLogsTheClassChainAndStoresTheUnchangedReason() {
+    void aMarkedFailureLogsTheClassChainAndStoresASafeReason() {
         when(documents.markGenerationFailed(eq(docId), anyInt(), anyString())).thenReturn(true);
 
         try (CapturedLogs logs = new CapturedLogs(DocumentGenerationFailureRecoverer.class)) {
             recoverer.recover(message("{\"documentId\":\"" + docId + "\",\"attempt\":2}"), failure());
 
-            assertThat(logs.text()).contains(docId.toString()).contains("RuntimeException")
+            assertThat(logs.text()).contains(docId.toString()).contains("StorageObjectNotFoundException")
                     .doesNotContain("secret-KEY-123").doesNotContain("secret-name.xlsx");
         }
-        verify(documents).markGenerationFailed(docId, 2, "RuntimeException: " + SECRET_MESSAGE);
+        verify(documents).markGenerationFailed(docId, 2,
+                "StorageObjectNotFoundException: A required stored file was not found");
+    }
+
+    @Test
+    void aFailureThatDoesNotIdentifyStorageLogsItsFullMessageButStoresOnlyAFixedText() {
+        when(documents.markGenerationFailed(eq(docId), anyInt(), anyString())).thenReturn(true);
+        Throwable cause = new ListenerExecutionFailedException("Listener threw exception",
+                new IllegalStateException("render failed at S!A1"), new Message(new byte[0]));
+
+        try (CapturedLogs logs = new CapturedLogs(DocumentGenerationFailureRecoverer.class)) {
+            recoverer.recover(message("{\"documentId\":\"" + docId + "\"}"), cause);
+
+            assertThat(logs.text()).contains(docId.toString()).contains("render failed at S!A1");
+        }
+        verify(documents).markGenerationFailed(docId, 0, "IllegalStateException: Document generation failed");
     }
 
     @Test

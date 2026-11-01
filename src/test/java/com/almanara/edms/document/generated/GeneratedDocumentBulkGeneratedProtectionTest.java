@@ -25,7 +25,6 @@ import org.mapstruct.factory.Mappers;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -179,7 +178,7 @@ class GeneratedDocumentBulkGeneratedProtectionTest {
         doReturn(1).when(realService).markGenerationQueued(any());
         DocumentGenerationController controller = new DocumentGenerationController(realService,
                 mock(DocumentSelectionService.class), mock(OutboxMessagePublisher.class),
-                mock(ApplicationEventPublisher.class), mock(DocumentEngineService.class),
+                mock(DocumentEngineService.class),
                 mock(SignatureService.class),
                 new DocumentDataAccess(new DataFetcherService(), mock(DocumentSelectionRepository.class),
                         mock(GeneratedDocumentRepository.class), mock(DocumentDataResolver.class)));

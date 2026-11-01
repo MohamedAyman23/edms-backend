@@ -26,7 +26,6 @@ import com.almanara.edms.document.signature.entity.Signature;
 import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.template.entity.TemplateVersion;
 import com.almanara.edms.file.dto.FileUploadResponse;
-import com.almanara.edms.file.exception.StorageObjectNotFoundException;
 import com.almanara.edms.file.service.FileStorageService;
 
 /** F6: the generation logs name neither a storage key nor a message that may carry one. */
@@ -106,31 +105,6 @@ class DocumentEngineStorageLogTest {
             }
 
             assertThat(logs.text()).contains("RuntimeException").doesNotContain(SECRET);
-        }
-    }
-
-    @Test
-    void anAsyncFailureNamingAStorageKeyIsLoggedByClassChainOnly() {
-        when(documents.getEntityOrThrow(docId))
-                .thenThrow(new StorageObjectNotFoundException("generated/" + SECRET + "/doc.pdf", null));
-
-        try (CapturedLogs logs = new CapturedLogs(DocumentEngineService.class)) {
-            engine.generateDocumentAsync(docId, "EXCEL");
-
-            assertThat(logs.errorEvents()).hasSize(1);
-            assertThat(logs.errorEvents().get(0).getThrowableProxy()).isNull();
-            assertThat(logs.text()).contains("StorageObjectNotFoundException").doesNotContain(SECRET);
-        }
-    }
-
-    @Test
-    void anAsyncFailureWithoutStorageDetailKeepsItsStackTrace() {
-        when(documents.getEntityOrThrow(docId)).thenThrow(new IllegalStateException("render exploded"));
-
-        try (CapturedLogs logs = new CapturedLogs(DocumentEngineService.class)) {
-            engine.generateDocumentAsync(docId, "EXCEL");
-
-            assertThat(logs.text()).contains("render exploded").contains("DocumentEngineStorageLogTest");
         }
     }
 }

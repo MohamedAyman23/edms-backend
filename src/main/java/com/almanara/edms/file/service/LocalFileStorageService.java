@@ -5,7 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -57,7 +60,9 @@ public class LocalFileStorageService implements FileStorageService {
 
     @Override
     public FileUploadResponse uploadFile(byte[] content, String fileName, String contentType, String pathPrefix) {
-        return uploadFileWithKey(content, newStorageKey(pathPrefix, fileName), contentType,
+        // L3: the same checks as R2FileStorageService.uploadFile
+        String detectedType = UploadValidation.validate(content, fileName, contentType, maxFileSize);
+        return uploadFileWithKey(content, newStorageKey(pathPrefix, fileName), detectedType,
                 fileName == null ? "file" : fileName);
     }
 
@@ -86,8 +91,9 @@ public class LocalFileStorageService implements FileStorageService {
         } catch (IOException e) {
             throw new RuntimeException("Failed to read file: " + e.getMessage(), e);
         }
-        UploadValidation.validate(content, file.getOriginalFilename(), file.getContentType(), maxFileSize);
-        return uploadFileWithKey(content, storageKey, file.getContentType(), file.getOriginalFilename());
+        String detectedType = UploadValidation.validate(content, file.getOriginalFilename(), file.getContentType(),
+                maxFileSize);
+        return uploadFileWithKey(content, storageKey, detectedType, file.getOriginalFilename());
     }
 
     @Override
@@ -152,6 +158,28 @@ public class LocalFileStorageService implements FileStorageService {
     @Override
     public boolean fileExists(String storageKey) {
         return Files.exists(resolve(storageKey));
+    }
+
+    /** Walks the files under the root whose key starts with {@code prefix}; keys use '/' on every platform. */
+    @Override
+    public List<String> listKeys(String prefix, Instant olderThan) {
+        try (Stream<Path> files = Files.walk(root)) {
+            return files.filter(Files::isRegularFile)
+                    .filter(path -> {
+                        try {
+                            return Files.getLastModifiedTime(path).toInstant().isBefore(olderThan);
+                        } catch (IOException e) {
+                            return false;
+                        }
+                    })
+                    .map(path -> root.relativize(path).toString().replace('\\', '/'))
+                    .filter(key -> prefix == null || key.startsWith(prefix))
+                    .toList();
+        } catch (NoSuchFileException e) {
+            return List.of();
+        } catch (IOException e) {
+            throw new RuntimeException("File listing failed: " + e.getMessage(), e);
+        }
     }
 
     @Override

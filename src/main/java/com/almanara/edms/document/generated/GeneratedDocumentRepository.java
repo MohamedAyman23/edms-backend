@@ -61,6 +61,10 @@ public interface GeneratedDocumentRepository extends BaseRepository<GeneratedDoc
                         @Param("status") GeneratedDocument.DocumentStatus status,
                         @Param("cancelled") GeneratedDocument.DocumentStatus cancelled, Pageable pageable);
 
+        /** Every storage key a document row references, active or not (read by the storage orphan report). */
+        @Query("SELECT gd.storageKey FROM GeneratedDocument gd WHERE gd.storageKey IS NOT NULL")
+        List<String> findAllStorageKeys();
+
         // ========== EXISTENCE CHECK ==========
 
         boolean existsByDocumentNumber(String documentNumber);

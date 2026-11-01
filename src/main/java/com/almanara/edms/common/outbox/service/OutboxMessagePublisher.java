@@ -75,6 +75,9 @@ public class OutboxMessagePublisher {
     /** The pool this publisher owns and shuts down; null when the fast path runs on the committing thread. */
     private final ExecutorService ownedFastPath;
     private final AtomicLong droppedFastPublishes = new AtomicLong();
+    /** How long SENT rows are kept before the daily purge; field-injected so the constructors stay unchanged. */
+    @Value("${app.outbox.sent-retention-days:30}")
+    int sentRetentionDays = 30;
 
     /**
      * The application's constructor. The after-commit fast path is handed to a small bounded pool of its own (AUD-27):
@@ -294,12 +297,16 @@ public class OutboxMessagePublisher {
         }
     }
 
-    /** Recovery path: delivers whatever the fast path did not (failed publish, crash before the commit callback). */
+    /**
+     * Recovery path: delivers whatever the fast path did not (failed publish, crash before the commit callback).
+     * Deliberately not one transaction: the candidates are read without locks and each is published in a transaction
+     * of its own, so at most one row lock and one connection are held across a broker confirmation wait, and a row
+     * another publisher holds (or already sent) is skipped.
+     */
     @Scheduled(fixedDelay = 5000)
-    @Transactional
     public void publishPendingMessages() {
         Instant cutoff = Instant.now().minusSeconds(2);
-        List<OutboxMessage> pending = outboxRepository.findAndLockPendingMessages(cutoff);
+        List<UUID> pending = outboxRepository.findPendingIds(cutoff);
 
         if (pending.isEmpty()) {
             return;
@@ -307,16 +314,29 @@ public class OutboxMessagePublisher {
 
         log.info("Found {} pending outbox messages to publish", pending.size());
 
-        for (OutboxMessage message : pending) {
-            String failure = publish(message);
+        for (UUID id : pending) {
+            publishPending(id);
+        }
+    }
 
-            if (failure == null) {
-                outboxRepository.markAsSent(message.getId(), Instant.now());
-                log.info("Outbox message {} published successfully", message.getId());
-            } else {
-                log.error("Failed to publish outbox message {}: {}", message.getId(), failure);
-                outboxRepository.markAsFailed(message.getId(), failure);
-            }
+    /** One poller row: lock it (skipped when taken or no longer PENDING), publish, mark SENT or FAILED, commit. */
+    private void publishPending(UUID outboxId) {
+        try {
+            publishTransaction.executeWithoutResult(status -> outboxRepository.findAndLockPendingById(outboxId)
+                    .ifPresent(message -> {
+                        String failure = publish(message);
+
+                        if (failure == null) {
+                            outboxRepository.markAsSent(message.getId(), Instant.now());
+                            log.info("Outbox message {} published successfully", message.getId());
+                        } else {
+                            log.error("Failed to publish outbox message {}: {}", message.getId(), failure);
+                            outboxRepository.markAsFailed(message.getId(), failure);
+                        }
+                    }));
+        } catch (RuntimeException e) {
+            // this row's transaction rolled back (it stays PENDING); the other rows are still delivered
+            log.error("Failed to process outbox message {}: {}", outboxId, e.getMessage());
         }
     }
 
@@ -401,10 +421,10 @@ public class OutboxMessagePublisher {
     @Scheduled(cron = "0 0 3 * * *") // daily at 3am
     @Transactional
     public void purgeSentMessages() {
-        Instant cutoff = Instant.now().minus(30, ChronoUnit.DAYS);
+        Instant cutoff = Instant.now().minus(sentRetentionDays, ChronoUnit.DAYS);
         int deleted = outboxRepository.deleteByStatusAndSentAtBefore(OutboxMessage.Status.SENT, cutoff);
         if (deleted > 0) {
-            log.info("Purged {} SENT outbox messages older than 30 days", deleted);
+            log.info("Purged {} SENT outbox messages older than {} days", deleted, sentRetentionDays);
         }
     }
 }

@@ -39,7 +39,7 @@ class AuthServiceLogoutTest {
     private final AuthService authService = new AuthService(mock(AuthenticationManager.class),
             mock(UserRepository.class), mock(RoleRepository.class), mock(PasswordEncoder.class), jwtService,
             blacklistService, refreshTokenService, mock(CustomUserDetailsService.class),
-            mock(SessionRevocationService.class), mock(AuditLogService.class));
+            mock(SessionRevocationService.class), mock(AuditLogService.class), false);
 
     @Test
     void normalLogoutBlacklistsTheAccessTokenAndRevokesTheRefreshFamily() {

@@ -2,8 +2,7 @@ package com.almanara.edms.security.service;
 
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.BadRequestException;
-import com.almanara.edms.email.dto.SendEmailRequest;
-import com.almanara.edms.email.service.GraphEmailService;
+import com.almanara.edms.email.message.service.SystemEmailService;
 import com.almanara.edms.security.entity.PasswordResetToken;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.PasswordResetTokenRepository;
@@ -15,8 +14,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -33,7 +30,7 @@ public class PasswordResetService {
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository tokenRepository;
     private final PasswordEncoder passwordEncoder;
-    private final GraphEmailService graphEmailService;
+    private final SystemEmailService systemEmailService;
     private final SessionRevocationService sessionRevocationService;
     private final AuditLogService auditLogService;
 
@@ -66,7 +63,7 @@ public class PasswordResetService {
 
         // Audited only for a real account; the response is identical either way.
         auditLogService.logAction("User", user.getId().toString(), "PASSWORD_RESET_REQUESTED", null, null);
-        sendAfterCommit(user.getEmail(), user.getFullName(), rawToken);
+        queueResetEmail(user.getEmail(), user.getFullName(), rawToken);
         log.info("Password reset token created for user id {}", user.getId());
     }
 
@@ -99,36 +96,21 @@ public class PasswordResetService {
         log.info("Password reset successfully for user id {}", user.getId());
     }
 
-    private void sendAfterCommit(String email, String fullName, String rawToken) {
-        Runnable send = () -> sendResetEmail(email, fullName, rawToken);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    send.run();
-                }
-            });
-        } else {
-            send.run();
-        }
-    }
-
-    private void sendResetEmail(String email, String fullName, String rawToken) {
+    /**
+     * Sends the reset email after this transaction commits, so a rolled-back token is never mailed. Unlike user
+     * emails it is not stored: the raw token must exist only in the email.
+     */
+    private void queueResetEmail(String email, String fullName, String rawToken) {
         try {
             String resetLink = frontendUrl + "/reset-password?token=" + rawToken;
             // The "password_reset" template must only use fullName + resetLink (raw token variable removed).
-            // F6: fullName is stored user data; escape it (and resetLink) for the HTML body.
-            graphEmailService.sendHtmlEscapedEmailFromTemplate(
-                    new SendEmailRequest(
-                            email,
-                            "password_reset",
-                            Map.of("fullName", fullName == null ? "" : fullName, "resetLink", resetLink),
-                            null,
-                            null,
-                            null)); // sender: null = configured default mailbox; the subject comes from the template
-            log.info("Password reset email dispatched");
+            // F6: fullName is stored user data; it is escaped (and resetLink) for the HTML body.
+            // The sender is the configured default mailbox; the subject comes from the template.
+            systemEmailService.sendFromTemplateAfterCommit(email, "password_reset",
+                    Map.of("fullName", fullName == null ? "" : fullName, "resetLink", resetLink));
+            log.info("Password reset email scheduled");
         } catch (Exception e) {
-            log.error("Failed to send password reset email: {}", e.getMessage());
+            log.error("Failed to prepare password reset email: {}", e.getClass().getSimpleName());
         }
     }
 

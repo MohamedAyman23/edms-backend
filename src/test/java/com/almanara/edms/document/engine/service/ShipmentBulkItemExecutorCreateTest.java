@@ -28,13 +28,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
-import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
 import com.almanara.edms.document.engine.dto.SelectionRequest;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.service.ShipmentBulkItemExecutor.CreateCommand;
@@ -91,8 +89,6 @@ class ShipmentBulkItemExecutorCreateTest {
     private DocumentSelectionService selectionService;
     @Mock
     private OutboxMessagePublisher outbox;
-    @Mock
-    private ApplicationEventPublisher events;
     @InjectMocks
     private ShipmentBulkItemExecutor executor;
 
@@ -196,12 +192,12 @@ class ShipmentBulkItemExecutorCreateTest {
     // ---- order of the steps ----
 
     @Test
-    void theStepsRunInOrderFromCreateToTheEventAndTheResultIsTheReloadedDocument() {
+    void theStepsRunInOrderFromCreateToTheOutboxRowAndTheResultIsTheReloadedDocument() {
         CreateResult result = createDocument(command());
 
         assertThat(result.created()).isTrue();
         assertThat(result.document()).isSameAs(created);
-        InOrder order = inOrder(documentService, documents, selectionService, dataResolver, outbox, events);
+        InOrder order = inOrder(documentService, documents, selectionService, dataResolver, outbox);
         order.verify(documentService).create(any());
         order.verify(documents).findByShipmentIdAndDocumentTypeIdAndActiveTrueAndStatusNot(shipmentId, typeId,
                 DocumentStatus.CANCELLED);
@@ -212,7 +208,6 @@ class ShipmentBulkItemExecutorCreateTest {
         order.verify(documentService).markGenerationQueued(documentId);
         order.verify(outbox).saveOutboxMessage(eq(documentId), eq("DOCUMENT_GENERATION"),
                 any(DocumentGenerationMessage.class));
-        order.verify(events).publishEvent(any(DocumentGenerationMessageEvent.class));
     }
 
     @Test
@@ -230,10 +225,6 @@ class ShipmentBulkItemExecutorCreateTest {
         assertThat(message.getValue().signatureId()).isEqualTo(signatureId);
         assertThat(message.getValue().attempt()).isEqualTo(1);
         assertThat(message.getValue().messageId()).isNotNull();
-        ArgumentCaptor<DocumentGenerationMessageEvent> event = ArgumentCaptor
-                .forClass(DocumentGenerationMessageEvent.class);
-        verify(events).publishEvent(event.capture());
-        assertThat(event.getValue().message()).isSameAs(message.getValue());
     }
 
     @Test
@@ -287,7 +278,7 @@ class ShipmentBulkItemExecutorCreateTest {
 
         assertThat(result.created()).isFalse();
         assertThat(result.document()).isSameAs(winner);
-        verifyNoInteractions(selectionService, outbox, events);
+        verifyNoInteractions(selectionService, outbox);
         verify(dataResolver, never()).composeWithShipmentTables(any(), any());
         verify(documentService, never()).freezeWithSnapshot(any(), any());
         verify(documentService, never()).updateStatus(any(), any(), any());
@@ -318,7 +309,7 @@ class ShipmentBulkItemExecutorCreateTest {
 
         assertThat(result.created()).isFalse();
         assertThat(result.document()).isSameAs(failed);
-        verifyNoInteractions(selectionService, outbox, events);
+        verifyNoInteractions(selectionService, outbox);
         verify(documentService, never()).freezeWithSnapshot(any(), any());
         verify(documentService, never()).updateStatus(any(), any(), any());
         verify(documentService, never()).markGenerationQueued(any());
@@ -417,7 +408,7 @@ class ShipmentBulkItemExecutorCreateTest {
         assertThat(decision.outcome()).isEqualTo(ItemDecision.Outcome.REJECTED);
         assertThat(decision.reason()).isEqualTo("NUMBERING_INACTIVE");
         assertThat(decision.effectsWritten()).isTrue();
-        verifyNoInteractions(selectionService, outbox, events);
+        verifyNoInteractions(selectionService, outbox);
     }
 
     @Test
@@ -428,7 +419,7 @@ class ShipmentBulkItemExecutorCreateTest {
 
         assertThat(decision.outcome()).isEqualTo(ItemDecision.Outcome.REJECTED);
         assertThat(decision.reason()).isEqualTo("NO_TEMPLATE");
-        verifyNoInteractions(selectionService, outbox, events);
+        verifyNoInteractions(selectionService, outbox);
     }
 
     @Test
@@ -441,7 +432,7 @@ class ShipmentBulkItemExecutorCreateTest {
                 "No published template found for format: EXCEL. Please publish a template first."))
                 .when(documentService).create(any());
         assertThatThrownBy(() -> executor.decideCreate(command())).isExactlyInstanceOf(ConflictException.class);
-        verifyNoInteractions(selectionService, outbox, events);
+        verifyNoInteractions(selectionService, outbox);
     }
 
     // ---- duplicate decisions ----
@@ -480,12 +471,10 @@ class ShipmentBulkItemExecutorCreateTest {
     // ---- failures roll the item back by propagating ----
 
     @Test
-    void anErrorWritingTheOutboxRowPropagatesAndNothingIsPublished() {
+    void anErrorWritingTheOutboxRowPropagates() {
         doThrow(new IllegalStateException("outbox down")).when(outbox).saveOutboxMessage(any(), any(), any());
 
         assertThatThrownBy(() -> createDocument(command())).isInstanceOf(IllegalStateException.class);
-
-        verifyNoInteractions(events);
     }
 
     @Test
@@ -496,7 +485,7 @@ class ShipmentBulkItemExecutorCreateTest {
 
         verify(documentService, never()).updateStatus(any(), any(), any());
         verify(documentService, never()).markGenerationQueued(any());
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
     }
 
     // ---- helpers ----

@@ -36,7 +36,7 @@ class UserServicePasswordTest {
     @BeforeEach
     void setUp() {
         service = new UserService(repository, new UserMapperImpl(), mock(RoleRepository.class), passwordEncoder,
-                sessionRevocationService);
+                sessionRevocationService, mock(com.almanara.edms.audit.service.AuditLogService.class));
         id = UUID.randomUUID();
         existing = new User();
         existing.setId(id);

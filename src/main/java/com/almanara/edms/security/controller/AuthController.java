@@ -48,7 +48,9 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request,
+                                                 HttpServletRequest http) {
+        loginThrottleService.checkRegister(ClientInfo.from(http).ipAddress());
         return ResponseEntity.status(201).body(authService.register(request));
     }
 

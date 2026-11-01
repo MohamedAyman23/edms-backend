@@ -54,7 +54,8 @@ class LoginThrottleServiceRedisTest {
             new Limit(20, Duration.ofMinutes(15)),
             new Limit(100, Duration.ofMinutes(15)),
             new Limit(3, Duration.ofHours(1)),
-            new Limit(30, Duration.ofMinutes(15)));
+            new Limit(30, Duration.ofMinutes(15)),
+            new Limit(10, Duration.ofHours(1)));
 
     private final List<LettuceConnectionFactory> factories = new ArrayList<>();
     private final AuditLogService audit = mock(AuditLogService.class);
@@ -166,7 +167,7 @@ class LoginThrottleServiceRedisTest {
         Limit oneSecond = new Limit(2, Duration.ofSeconds(1));
         LoginThrottleService shortWindow = new LoginThrottleService(redis, audit,
                 new Limits(oneSecond, new Limit(100, Duration.ofSeconds(1)), new Limit(100, Duration.ofSeconds(1)),
-                        oneSecond, oneSecond));
+                        oneSecond, oneSecond, oneSecond));
         String key = LoginThrottleService.loginUsernameIpKey("jane", "203.0.113.7");
 
         shortWindow.checkLogin("jane", "203.0.113.7");

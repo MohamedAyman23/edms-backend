@@ -108,6 +108,8 @@ class GenerateToDownloadE2ePostgresTest {
         registry.add("app.file-storage.provider", () -> "local");
         registry.add("app.file-storage.local-root", STORAGE_ROOT::toString);
         registry.add("app.jwt.secret", () -> "e2e-test-secret-e2e-test-secret-e2e-test-secret-e2e-test-0123456789");
+        // the fixture bootstraps its administrator through POST /auth/register, which is off by default
+        registry.add("app.security.registration.enabled", () -> "true");
         // GraphConfig has no defaults; dummy, non-secret values (no e-mail is sent in this test)
         registry.add("microsoft.graph.tenant-id", () -> "00000000-0000-0000-0000-000000000000");
         registry.add("microsoft.graph.client-id", () -> "00000000-0000-0000-0000-000000000000");

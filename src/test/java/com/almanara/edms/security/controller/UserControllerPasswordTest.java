@@ -45,7 +45,8 @@ class UserControllerPasswordTest {
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         UserService service = new UserService(repository, new UserMapperImpl(), mock(RoleRepository.class),
-                mock(PasswordEncoder.class), mock(SessionRevocationService.class));
+                mock(PasswordEncoder.class), mock(SessionRevocationService.class),
+                mock(com.almanara.edms.audit.service.AuditLogService.class));
         mvc = MockMvcBuilders.standaloneSetup(new UserController(service))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

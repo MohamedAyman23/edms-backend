@@ -12,7 +12,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -38,7 +37,7 @@ class DocumentGenerationControllerShipmentLinkTest {
     private final DocumentSelectionService selectionService = mock(DocumentSelectionService.class);
     private final OutboxMessagePublisher outbox = mock(OutboxMessagePublisher.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents,
-            selectionService, outbox, mock(ApplicationEventPublisher.class), mock(DocumentEngineService.class),
+            selectionService, outbox, mock(DocumentEngineService.class),
             mock(SignatureService.class),
             new DocumentDataAccess(new DataFetcherService(), mock(DocumentSelectionRepository.class),
                     mock(GeneratedDocumentRepository.class), mock(DocumentDataResolver.class)));

@@ -32,7 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.service.SequenceNumberService;
-import com.almanara.edms.email.service.GraphEmailService;
+import com.almanara.edms.email.message.service.SystemEmailService;
 import com.almanara.edms.hr.department.repository.DepartmentRepository;
 import com.almanara.edms.hr.employee.entity.Employee;
 import com.almanara.edms.hr.employee.mapper.EmployeeMapperImpl;
@@ -72,7 +72,7 @@ class SecurityEventAuditTest {
     private final AuthService authService = new AuthService(authenticationManager, mock(UserRepository.class),
             mock(RoleRepository.class), mock(PasswordEncoder.class), mock(JwtService.class),
             mock(TokenBlacklistService.class), refreshTokenService, mock(CustomUserDetailsService.class),
-            mock(SessionRevocationService.class), audit);
+            mock(SessionRevocationService.class), audit, false);
 
     @AfterEach
     void clearContext() {
@@ -174,7 +174,7 @@ class SecurityEventAuditTest {
     void passwordResetRequestIsAuditedOnlyForAnEnabledAccount() {
         UserRepository users = mock(UserRepository.class);
         PasswordResetService service = new PasswordResetService(users, mock(PasswordResetTokenRepository.class),
-                mock(PasswordEncoder.class), mock(GraphEmailService.class), mock(SessionRevocationService.class),
+                mock(PasswordEncoder.class), mock(SystemEmailService.class), mock(SessionRevocationService.class),
                 audit);
         User user = user();
         when(users.findByEmail("jane@example.test")).thenReturn(Optional.of(user));
@@ -190,7 +190,7 @@ class SecurityEventAuditTest {
     void passwordResetCompletionIsAudited() {
         PasswordResetTokenRepository tokens = mock(PasswordResetTokenRepository.class);
         PasswordResetService service = new PasswordResetService(mock(UserRepository.class), tokens,
-                mock(PasswordEncoder.class), mock(GraphEmailService.class), mock(SessionRevocationService.class),
+                mock(PasswordEncoder.class), mock(SystemEmailService.class), mock(SessionRevocationService.class),
                 audit);
         User user = user();
         PasswordResetToken token = new PasswordResetToken();

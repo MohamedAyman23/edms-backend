@@ -9,7 +9,6 @@ import com.almanara.edms.shipment.dto.ShipmentRequest;
 import com.almanara.edms.shipment.dto.ShipmentResponse;
 import com.almanara.edms.shipment.entity.GovernmentFile;
 import com.almanara.edms.shipment.entity.Shipment;
-import com.almanara.edms.shipment.enums.ShipmentStatus;
 import org.mapstruct.InjectionStrategy;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
@@ -66,7 +65,8 @@ public interface ShipmentMapper extends EntityMapper<Shipment, ShipmentResponse,
     @Mapping(target = "containers", ignore = true)
     @Mapping(target = "documents", ignore = true)
     @Mapping(target = "governmentFiles", ignore = true)
-    @Mapping(target = "status", source = "status", qualifiedByName = "toStatus")
+    // A shipment always starts at PLANNED; the requested status is validated by ShipmentService.create.
+    @Mapping(target = "status", constant = "PLANNED")
     @Mapping(target = "userStatus", ignore = true)
     @Mapping(target = "customValues", ignore = true)
     Shipment toEntity(ShipmentRequest request);
@@ -91,7 +91,7 @@ public interface ShipmentMapper extends EntityMapper<Shipment, ShipmentResponse,
     @Mapping(target = "containers", ignore = true)
     @Mapping(target = "documents", ignore = true)
     @Mapping(target = "governmentFiles", ignore = true)
-    // Status changes go only through PATCH /{id}/status (the transition graph lives in ShipmentService).
+    // Status changes go only through PATCH /{id}/status (the transition table is ShipmentStatusPolicy).
     @Mapping(target = "status", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
     // Number changes are validated and applied by ShipmentService.update; a request that omits it must not
@@ -99,17 +99,6 @@ public interface ShipmentMapper extends EntityMapper<Shipment, ShipmentResponse,
     @Mapping(target = "shipmentNumber", ignore = true)
     @Mapping(target = "customValues", ignore = true)
     void updateEntityFromRequest(ShipmentRequest request, @MappingTarget Shipment entity);
-
-    @Named("toStatus")
-    default ShipmentStatus toStatus(String status) {
-        if (status == null)
-            return ShipmentStatus.PLANNED;
-        try {
-            return ShipmentStatus.valueOf(status.toUpperCase());
-        } catch (IllegalArgumentException e) {
-            return ShipmentStatus.PLANNED;
-        }
-    }
 
     @Named("toDocumentResponseList")
     default List<GeneratedDocumentResponse> toDocumentResponseList(Set<GeneratedDocument> documents) {

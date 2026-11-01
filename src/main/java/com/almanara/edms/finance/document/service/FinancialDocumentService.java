@@ -65,9 +65,8 @@ public class FinancialDocumentService {
     private static final java.util.Map<String, FinancialDocument.DocumentRole> FINANCIAL_DOCUMENT_TYPES = java.util.Map
             .of(
                     "COMMERCIAL_INVOICE", FinancialDocument.DocumentRole.RECEIVABLE,
-                    "PROFORMA_INVOICE", FinancialDocument.DocumentRole.RECEIVABLE,
-                    "PAYSLIP", FinancialDocument.DocumentRole.PAYROLL
-            // Add SUPPLIER_BILL → PAYABLE when that document type exists
+                    "PROFORMA_INVOICE", FinancialDocument.DocumentRole.RECEIVABLE
+            // v1: payables and payroll (PAYSLIP) are not financial documents; they get no financial record.
             );
 
     /** Default payment terms when finance_settings doesn't specify. */
@@ -227,23 +226,15 @@ public class FinancialDocumentService {
      * Delegates extraction based on the document role. Each role
      * knows where its amount comes from.
      *
-     * Currently only RECEIVABLE is implemented (reads from `orders`).
-     * PAYABLE and PAYROLL will need their own extractors when those
-     * document types are introduced.
+     * Only RECEIVABLE is supported (reads from `orders`). PAYABLE and PAYROLL
+     * are not financial documents in v1 and never reach this method.
      */
     private FinancialExtraction extractFinancialData(
             FinancialDocument.DocumentRole role,
             List<DocumentSelection> selections) {
         return switch (role) {
             case RECEIVABLE -> extractFromOrders(selections);
-            case PAYABLE -> {
-                log.info("PAYABLE extraction not implemented yet — skipping");
-                yield null;
-            }
-            case PAYROLL -> {
-                log.info("PAYROLL extraction not implemented yet — skipping");
-                yield null;
-            }
+            case PAYABLE, PAYROLL -> throw new IllegalStateException("not supported in v1");
         };
     }
 

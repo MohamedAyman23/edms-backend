@@ -38,6 +38,9 @@ class SignatureServiceImageUploadTest {
     void setUp() {
         SecurityContextHolder.getContext()
                 .setAuthentication(new UsernamePasswordAuthenticationToken("alice", null, List.of()));
+        // The detection is the store's shared default rule; the mock must run it, not return null.
+        when(storage.detectContentType(any(org.springframework.web.multipart.MultipartFile.class)))
+                .thenCallRealMethod();
         when(storage.uploadFile(any(org.springframework.web.multipart.MultipartFile.class), anyString()))
                 .thenReturn(new FileUploadResponse("s.png", "signatures/s.png", null, "image/png", 10L, "ok"));
         when(repository.save(any())).thenAnswer(inv -> {
@@ -84,7 +87,15 @@ class SignatureServiceImageUploadTest {
 
     @Test
     void aPngLabelledAsJpegIsRejectedAndNothingIsStored() throws Exception {
-        assertRejected(file(SignatureImageTestSupport.png(20, 20), "image/jpeg"), "does not match");
+        assertRejected(file(SignatureImageTestSupport.png(20, 20), "image/jpeg"), "PNG or JPEG");
+    }
+
+    @Test
+    void aPdfIsRejectedWhateverItDeclaresAndNothingIsStored() {
+        byte[] pdf = "%PDF-1.4\n%fake".getBytes(StandardCharsets.UTF_8);
+        for (String declared : new String[] { "application/pdf", "image/png", "image/jpeg" }) {
+            assertRejected(file(pdf, declared), "PNG or JPEG");
+        }
     }
 
     @Test

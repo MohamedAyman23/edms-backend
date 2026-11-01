@@ -12,7 +12,9 @@ import tools.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,8 @@ public class AuditLogService {
     private final PlatformTransactionManager transactionManager;
 
     private static final String REDACTED = "[REDACTED]";
+
+    static final int MAX_ENTITY_LOGS = 500;
 
     /**
      * Property names (lower-cased) whose values are never written to the audit trail.
@@ -174,9 +178,11 @@ public class AuditLogService {
     }
 
     // Query methods
+    /** The newest {@link #MAX_ENTITY_LOGS} rows of the entity's trail, newest first. */
     @Transactional(readOnly = true)
     public List<AuditLog> getLogsForEntity(String entityType, String entityId) {
-        return auditLogRepository.findByEntityTypeAndEntityId(entityType, entityId);
+        return auditLogRepository.findByEntityTypeAndEntityId(entityType, entityId,
+                PageRequest.of(0, MAX_ENTITY_LOGS, Sort.by(Sort.Direction.DESC, "createdAt")));
     }
 
     @Transactional(readOnly = true)

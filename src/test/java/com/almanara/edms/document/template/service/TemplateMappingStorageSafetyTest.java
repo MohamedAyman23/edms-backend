@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -55,6 +56,7 @@ import com.almanara.edms.document.type.entity.DocumentType;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.file.service.RecordingTransactionManager;
 import com.almanara.edms.file.service.StorageTransactionCleanup;
 
 /**
@@ -103,13 +105,11 @@ class TemplateMappingStorageSafetyTest {
     // ------------------------------------------------------------ F1: transaction attribute
 
     @Test
-    void createFromMappingRollsBackOnIoException() throws Exception {
+    void createFromMappingHoldsNoTransactionDuringItsStorageCalls() throws Exception {
         Method method = TemplateMappingService.class.getMethod("createFromMapping", TemplateMappingRequest.class);
 
-        Transactional transactional = method.getAnnotation(Transactional.class);
-
-        assertThat(transactional).isNotNull();
-        assertThat(transactional.rollbackFor()).contains(IOException.class);
+        // The uploads run outside any transaction; only the short row-saving step runs in one (see the tests below).
+        assertThat(method.getAnnotation(Transactional.class)).isNull();
     }
 
     // ------------------------------------------------------------ F1: rollback and commit
@@ -146,6 +146,47 @@ class TemplateMappingStorageSafetyTest {
 
         verify(storage).deleteFile(tempKey);
         verify(storage, times(1)).deleteFile(anyString());
+    }
+
+    // ------------------------------------------------------------ uploads outside the transaction
+
+    private List<String> recordStorageAndTransactionEvents() {
+        List<String> events = new ArrayList<>();
+        service.setTransactionManager(new RecordingTransactionManager(events));
+        when(storage.uploadFile(any(byte[].class), anyString(), anyString(), anyString())).thenAnswer(inv -> {
+            events.add("upload");
+            String folder = inv.getArgument(3);
+            return new FileUploadResponse(inv.getArgument(1), folder + "/" + inv.getArgument(1), null,
+                    inv.getArgument(2), 1L, "ok");
+        });
+        doAnswer(inv -> {
+            events.add("delete");
+            return null;
+        }).when(storage).deleteFile(anyString());
+        return events;
+    }
+
+    @Test
+    void bothFilesAreUploadedBeforeTheShortTransactionBegins() throws Exception {
+        stubSuccessfulMapping();
+        List<String> events = recordStorageAndTransactionEvents();
+
+        service.createFromMapping(request());
+
+        // the last "delete" is the temp file, removed only after the commit
+        assertThat(events).containsExactly("upload", "upload", "begin", "commit", "delete");
+    }
+
+    @Test
+    void aFailedSaveDeletesBothUploadedObjectsAfterTheRollback() throws Exception {
+        stubSuccessfulMapping();
+        List<String> events = recordStorageAndTransactionEvents();
+        when(versionRepository.save(any())).thenThrow(new IllegalStateException("db down"));
+
+        assertThatThrownBy(() -> service.createFromMapping(request())).isInstanceOf(IllegalStateException.class);
+
+        assertThat(events).containsExactly("upload", "upload", "begin", "rollback", "delete", "delete");
+        verify(storage, never()).deleteFile(tempKey);
     }
 
     // ------------------------------------------------------------ F6: messages and logs

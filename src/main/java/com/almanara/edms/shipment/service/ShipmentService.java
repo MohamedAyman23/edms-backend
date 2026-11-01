@@ -20,7 +20,6 @@ import com.almanara.edms.common.dto.PageResponse;
 import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidFilterException;
-import com.almanara.edms.common.exception.InvalidStateTransitionException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.filter.GenericSpecificationBuilder;
 import com.almanara.edms.common.repository.BaseRepository;
@@ -154,39 +153,6 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
         }
     }
 
-    // ==================== STATUS TRANSITION ====================
-
-    private void validateStatusTransition(ShipmentStatus current, ShipmentStatus target) {
-        if (current == target)
-            return;
-
-        switch (current) {
-            case PLANNED -> {
-                if (target != ShipmentStatus.CONFIRMED && target != ShipmentStatus.CANCELLED) {
-                    throw new InvalidStateTransitionException("Invalid transition: " + current + " → " + target);
-                }
-            }
-            case CONFIRMED -> {
-                if (target != ShipmentStatus.IN_TRANSIT && target != ShipmentStatus.CANCELLED) {
-                    throw new InvalidStateTransitionException("Invalid transition: " + current + " → " + target);
-                }
-            }
-            case IN_TRANSIT -> {
-                if (target != ShipmentStatus.ARRIVED && target != ShipmentStatus.CANCELLED) {
-                    throw new InvalidStateTransitionException("Invalid transition: " + current + " → " + target);
-                }
-            }
-            case ARRIVED -> {
-                if (target != ShipmentStatus.DELIVERED && target != ShipmentStatus.CANCELLED) {
-                    throw new InvalidStateTransitionException("Invalid transition: " + current + " → " + target);
-                }
-            }
-            case DELIVERED -> throw new InvalidStateTransitionException("Delivered shipments cannot be changed.");
-            case CANCELLED -> throw new InvalidStateTransitionException("Cannot transition from CANCELLED state.");
-            default -> throw new InvalidStateTransitionException("Unknown status: " + current);
-        }
-    }
-
     // ==================== PRIVATE HELPERS - OPTIMISED REFERENCES
     // ====================
 
@@ -241,6 +207,8 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
     public ShipmentResponse create(ShipmentRequest request) {
         log.debug("Creating new shipment");
+
+        ShipmentStatusPolicy.assertCreatable(request.status());
 
         if (request.customerId() == null) {
             throw new BadRequestException("Customer is required");
@@ -456,7 +424,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
             throw new BadRequestException("Invalid status: " + status);
         }
 
-        validateStatusTransition(oldStatus, newStatus);
+        ShipmentStatusPolicy.assertTransition(oldStatus, newStatus);
 
         shipment.setStatus(newStatus);
         Shipment saved = repository.save(shipment);

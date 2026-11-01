@@ -105,7 +105,7 @@ class DocumentGenerationRetryFlowTest {
 
         verify(engine, atLeast(2)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt()); // it was retried
         verify(documents, times(1)).markGenerationFailed(eq(docId), anyInt(), eq(
-                "IllegalArgumentException: Repeating blocks overlap on sheet 'S'"));
+                "IllegalArgumentException: Document generation failed"));
         verify(deadLetter, times(1)).recover(eq(amqp), any());
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.FAILED);
     }
@@ -146,7 +146,7 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        assertFailedOnceWithoutRetryOrRecoverer("No selections found");
+        assertFailedOnceWithoutRetryOrRecoverer("IllegalArgumentException: No selections found");
         verify(engine, never()).generateDocument(any(), anyString(), any(), anyString(), anyInt());
     }
 
@@ -157,7 +157,7 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        assertFailedOnceWithoutRetryOrRecoverer("Signature not found or not owned");
+        assertFailedOnceWithoutRetryOrRecoverer("IllegalArgumentException: Signature not found or not owned");
         verify(engine, never()).generateDocument(any(), anyString(), any(), anyString(), anyInt());
     }
 
@@ -168,7 +168,8 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        assertFailedOnceWithoutRetryOrRecoverer("Selected rows are missing or inactive for Employee: 1");
+        assertFailedOnceWithoutRetryOrRecoverer(
+                "MissingSelectedRowsException: Selected rows are missing or inactive for Employee: 1");
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
     }
 
@@ -182,7 +183,7 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        assertFailedOnceWithoutRetryOrRecoverer(reason);
+        assertFailedOnceWithoutRetryOrRecoverer("MissingTemplateDataException: " + reason);
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
     }
 
@@ -193,7 +194,8 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        assertFailedOnceWithoutRetryOrRecoverer("Formula at S!B1 is nested deeper than 64 levels.");
+        assertFailedOnceWithoutRetryOrRecoverer(
+                "TemplateResourceLimitException: Formula at S!B1 is nested deeper than 64 levels.");
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
     }
 
@@ -204,7 +206,8 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp);
 
-        assertFailedOnceWithoutRetryOrRecoverer("Signature image dimensions 60000x60000 are not allowed");
+        assertFailedOnceWithoutRetryOrRecoverer(
+                "InvalidSignatureImageException: Signature image dimensions 60000x60000 are not allowed");
         verify(engine, times(1)).generateDocument(eq(docId), anyString(), any(), anyString(), anyInt());
     }
 
@@ -216,7 +219,7 @@ class DocumentGenerationRetryFlowTest {
         consumer.process(new DocumentGenerationMessage(UUID.randomUUID(), null, docId, "EXCEL", "alice", false, null,
                 0)); // no exception: the container acknowledges the message
 
-        verify(documents).markGenerationFailed(docId, 0, "No selections found");
+        verify(documents).markGenerationFailed(docId, 0, "IllegalArgumentException: No selections found");
     }
 
     @Test
@@ -228,7 +231,7 @@ class DocumentGenerationRetryFlowTest {
 
         listener.onMessage(null, amqp); // first marking fails and propagates; the retry marks it
 
-        verify(documents, times(2)).markGenerationFailed(docId, 0, "No selections found");
+        verify(documents, times(2)).markGenerationFailed(docId, 0, "IllegalArgumentException: No selections found");
         verify(deadLetter, never()).recover(any(), any());
     }
 

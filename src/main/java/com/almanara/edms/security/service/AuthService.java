@@ -3,6 +3,8 @@ package com.almanara.edms.security.service;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -28,12 +30,10 @@ import com.almanara.edms.security.repository.UserRepository;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AuthService {
 
     private final AuthenticationManager authenticationManager;
@@ -46,6 +46,27 @@ public class AuthService {
     private final CustomUserDetailsService userDetailsService;
     private final SessionRevocationService sessionRevocationService;
     private final AuditLogService auditLogService;
+    private final boolean registrationEnabled;
+
+    @Autowired
+    public AuthService(AuthenticationManager authenticationManager, UserRepository userRepository,
+            RoleRepository roleRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
+            TokenBlacklistService blacklistService, RefreshTokenService refreshTokenService,
+            CustomUserDetailsService userDetailsService, SessionRevocationService sessionRevocationService,
+            AuditLogService auditLogService,
+            @Value("${app.security.registration.enabled:false}") boolean registrationEnabled) {
+        this.authenticationManager = authenticationManager;
+        this.userRepository = userRepository;
+        this.roleRepository = roleRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.blacklistService = blacklistService;
+        this.refreshTokenService = refreshTokenService;
+        this.userDetailsService = userDetailsService;
+        this.sessionRevocationService = sessionRevocationService;
+        this.auditLogService = auditLogService;
+        this.registrationEnabled = registrationEnabled;
+    }
 
     /**
      * Login. DaoAuthenticationProvider already rejects disabled/locked accounts and bad passwords,
@@ -74,9 +95,23 @@ public class AuthService {
         return toResponse(principal, accessToken, refreshToken);
     }
 
-    /** Bootstrap admin only. */
+    /** Bootstrap admin only, and only while {@code app.security.registration.enabled} is true (default false). */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
+        if (!registrationEnabled) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled");
+        }
+        return createInitialAdministrator(request.username(), request.email(), request.password(),
+                request.fullName());
+    }
+
+    /**
+     * Creates the first ADMINISTRATOR while no user exists; shared by {@link #register} and
+     * {@link BootstrapAdministratorInitializer}. Race-safe: takes the ADMINISTRATOR role lock, then re-counts.
+     */
+    @Transactional
+    public AuthResponse createInitialAdministrator(String username, String email, String password,
+            String fullName) {
         // Fast path: once the system is set up, never take a lock.
         if (userRepository.count() > 0) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled after initial setup");
@@ -91,18 +126,18 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled after initial setup");
         }
 
-        if (userRepository.existsByUsername(request.username())) {
+        if (userRepository.existsByUsername(username)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already exists");
         }
-        if (userRepository.existsByEmail(request.email())) {
+        if (userRepository.existsByEmail(email)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already exists");
         }
 
         User user = new User();
-        user.setUsername(request.username());
-        user.setEmail(request.email());
-        user.setFullName(request.fullName());
-        user.setPasswordHash(passwordEncoder.encode(request.password()));
+        user.setUsername(username);
+        user.setEmail(email);
+        user.setFullName(fullName);
+        user.setPasswordHash(passwordEncoder.encode(password));
         user.setRoles(java.util.Set.of(admin));
 
         User saved = userRepository.save(user);

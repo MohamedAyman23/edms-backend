@@ -55,6 +55,10 @@ public interface SignatureRepository extends BaseRepository<Signature, UUID> {
      */
     long countByOwnerUsernameAndActiveTrue(String ownerUsername);
 
+    /** Every storage key a signature row references, active or not (read by the storage orphan report). */
+    @Query("SELECT s.storageKey FROM Signature s WHERE s.storageKey IS NOT NULL")
+    List<String> findAllStorageKeys();
+
     /**
      * Clears the default flag on every active signature owned by the
      * user, except {@code excludeId}. Pass null to clear all of them

@@ -60,7 +60,8 @@ class DocumentGenerationFailureRecovererTest {
         InOrder order = inOrder(documents, deadLetter);
         order.verify(documents).markGenerationFailed(eq(docId), anyInt(), error.capture());
         order.verify(deadLetter).recover(message, cause);
-        assertThat(error.getValue()).isEqualTo("IllegalArgumentException: Formula token at S!A1 is invalid");
+        // a library or unclassified message is never stored: a fixed text after the error code
+        assertThat(error.getValue()).isEqualTo("IllegalArgumentException: Document generation failed");
         verify(documents, org.mockito.Mockito.times(1)).markGenerationFailed(any(), anyInt(), any());
     }
 
@@ -73,7 +74,7 @@ class DocumentGenerationFailureRecovererTest {
 
         recoverer.recover(stale, cause);
 
-        verify(documents).markGenerationFailed(docId, 1, "IllegalStateException: render failed");
+        verify(documents).markGenerationFailed(docId, 1, "IllegalStateException: Document generation failed");
         verify(deadLetter).recover(stale, cause);
     }
 
@@ -81,7 +82,7 @@ class DocumentGenerationFailureRecovererTest {
     void aMessageFromBeforeAttemptsFailsAttemptZero() {
         recoverer.recover(messageFor(docId), listenerFailure(new IllegalStateException("render failed")));
 
-        verify(documents).markGenerationFailed(docId, 0, "IllegalStateException: render failed");
+        verify(documents).markGenerationFailed(docId, 0, "IllegalStateException: Document generation failed");
     }
 
     @Test
@@ -90,7 +91,79 @@ class DocumentGenerationFailureRecovererTest {
 
         recoverer.recover(messageFor(docId), cause);
 
-        verify(documents).markGenerationFailed(docId, 0, "IllegalStateException: disk full");
+        verify(documents).markGenerationFailed(docId, 0, "IllegalStateException: Document generation failed");
+    }
+
+    // ------------------------------------------------------------ stored error sanitization
+
+    @Test
+    void ourOwnUserFacingMessagesAreKeptAfterTheErrorCode() {
+        recoverer.recover(messageFor(docId), listenerFailure(
+                new com.almanara.edms.document.engine.exception.DocumentGenerationException("Sheet S has no data")));
+
+        verify(documents).markGenerationFailed(docId, 0,
+                "DocumentGenerationException: Sheet S has no data");
+    }
+
+    @Test
+    void aStorageFailureNeverStoresItsKey() {
+        recoverer.recover(messageFor(docId), listenerFailure(
+                new com.almanara.edms.file.exception.StorageObjectNotFoundException("templates/secret-KEY.xlsx",
+                        null)));
+
+        ArgumentCaptor<String> error = ArgumentCaptor.forClass(String.class);
+        verify(documents).markGenerationFailed(eq(docId), anyInt(), error.capture());
+        assertThat(error.getValue()).startsWith("StorageObjectNotFoundException: ").doesNotContain("secret-KEY");
+    }
+
+    @Test
+    void aStoredErrorIsOneLineAndBounded() {
+        String stored = DocumentGenerationFailureRecoverer.storedError(
+                new com.almanara.edms.document.engine.exception.DocumentGenerationException(
+                        "line1\nline2\tx" + "y".repeat(900)),
+                false);
+
+        assertThat(stored).doesNotContain("\n").doesNotContain("\t");
+        assertThat(stored.length()).isLessThanOrEqualTo("DocumentGenerationException: ".length() + 500);
+    }
+
+    @Test
+    void ourValidationMessagesAreKeptWhenTheCallerSaysTheyAreOurs() {
+        assertThat(DocumentGenerationFailureRecoverer.storedError(
+                new IllegalArgumentException("No selections found"), true))
+                .isEqualTo("IllegalArgumentException: No selections found");
+        assertThat(DocumentGenerationFailureRecoverer.storedError(
+                new IllegalArgumentException("No selections found"), false))
+                .isEqualTo("IllegalArgumentException: Document generation failed");
+    }
+
+    // ------------------------------------------------------------ dead-letter copy
+
+    @Test
+    void theDeadLetterCopyHasNoExceptionHeadersOnlyTheErrorCodeAndOriginalRoutingKey() {
+        org.springframework.amqp.core.AmqpTemplate amqp = mock(org.springframework.amqp.core.AmqpTemplate.class);
+        MessageProperties properties = new MessageProperties();
+        properties.setContentType("application/json");
+        properties.setReceivedRoutingKey("edms.document.generate");
+        properties.setHeader("__TypeId__", "com.almanara.edms.document.engine.dto.DocumentGenerationMessage");
+        properties.setHeader("x-exception-message", "cannot read generated/secret-KEY.xlsx");
+        properties.setHeader("x-exception-stacktrace", "at com.almanara.Internal");
+        Message original = new Message(("{\"documentId\":\"" + docId + "\"}").getBytes(StandardCharsets.UTF_8),
+                properties);
+        Throwable cause = listenerFailure(new RuntimeException("wrapper", new IllegalStateException("secret-KEY")));
+
+        new DocumentGenerationFailureRecoverer.SanitizedRepublisher(amqp, "edms.document.dlx",
+                "edms.document.failed").recover(original, cause);
+
+        ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+        verify(amqp).send(eq("edms.document.dlx"), eq("edms.document.failed"), sent.capture());
+        java.util.Map<String, Object> headers = sent.getValue().getMessageProperties().getHeaders();
+        assertThat(headers.keySet()).noneMatch(name -> name.startsWith("x-exception"));
+        assertThat(headers).containsEntry("x-error-code", "IllegalStateException")
+                .containsEntry("x-original-routing-key", "edms.document.generate")
+                .containsEntry("__TypeId__", "com.almanara.edms.document.engine.dto.DocumentGenerationMessage");
+        assertThat(headers.values()).noneMatch(value -> String.valueOf(value).contains("secret"));
+        assertThat(sent.getValue().getBody()).isEqualTo(original.getBody());
     }
 
     @Test

@@ -1,7 +1,10 @@
 package com.almanara.edms.file.service;
 
+import java.util.function.Supplier;
+
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -54,6 +57,15 @@ public final class StorageTransactionCleanup {
                 runQuietly(action);
             }
         });
+    }
+
+    /**
+     * Runs {@code work} in one short transaction of {@code tx}, or directly when there is no template (unit tests
+     * that build a service without a transaction manager). Lets a service upload to storage outside any transaction
+     * and open a transaction only for the database work that follows.
+     */
+    public static <T> T inTransaction(TransactionTemplate tx, Supplier<T> work) {
+        return tx == null ? work.get() : tx.execute(status -> work.get());
     }
 
     private static void runQuietly(Runnable action) {

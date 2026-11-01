@@ -62,7 +62,7 @@ class GovernmentFileLifecycleIT extends EdmsApiIntegrationTest {
 
     private static final String FAIL_MARKER = "IT-GF-FAIL-INSERT";
     private static final String FAIL_PURGE_VESSEL = "IT-GF-FAIL-SHIPMENT-DELETE";
-    private static final byte[] CONTENT = "government file content".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] CONTENT = "%PDF-1.4\ngovernment file content".getBytes(StandardCharsets.UTF_8);
 
     @MockitoSpyBean
     FileStorageService storage;

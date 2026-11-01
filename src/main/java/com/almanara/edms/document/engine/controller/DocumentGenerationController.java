@@ -2,7 +2,6 @@ package com.almanara.edms.document.engine.controller;
 
 import java.util.UUID;
 
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -16,7 +15,6 @@ import org.springframework.web.bind.annotation.RestController;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
-import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
 import com.almanara.edms.document.engine.dto.DocumentGenerationResponse;
 import com.almanara.edms.document.engine.dto.RequeueGenerationRequest;
 import com.almanara.edms.document.engine.dto.UnifiedDocumentGenerationRequest;
@@ -39,7 +37,6 @@ public class DocumentGenerationController {
         private final GeneratedDocumentService documentService;
         private final DocumentSelectionService selectionService;
         private final OutboxMessagePublisher outboxPublisher;
-        private final ApplicationEventPublisher eventPublisher;
         private final DocumentEngineService documentEngineService;
         private final SignatureService signatureService;
         private final DocumentDataAccess documentDataAccess;
@@ -96,7 +93,6 @@ public class DocumentGenerationController {
                                 request.signatureId(),
                                 attempt);
                 outboxPublisher.saveOutboxMessage(docId, "DOCUMENT_GENERATION", message);
-                eventPublisher.publishEvent(new DocumentGenerationMessageEvent(message));
 
                 return ResponseEntity.accepted()
                                 .body(new DocumentGenerationResponse(
@@ -142,7 +138,6 @@ public class DocumentGenerationController {
                 DocumentGenerationMessage message = new DocumentGenerationMessage(UUID.randomUUID(), null, id, format,
                                 userId, wantsPdf, signatureId, doc.getGenerationAttempts());
                 outboxPublisher.saveOutboxMessage(id, "DOCUMENT_GENERATION", message);
-                eventPublisher.publishEvent(new DocumentGenerationMessageEvent(message));
 
                 return ResponseEntity.accepted().body(new DocumentGenerationResponse(documentService.findById(id),
                                 "Document generation requeued.", null));

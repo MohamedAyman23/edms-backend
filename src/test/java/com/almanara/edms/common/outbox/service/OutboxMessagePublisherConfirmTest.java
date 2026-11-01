@@ -124,7 +124,7 @@ class OutboxMessagePublisherConfirmTest {
     void eachMessageIsJudgedByItsOwnConfirmation() {
         OutboxMessage first = row(OutboxMessage.Status.PENDING, 0);
         OutboxMessage second = row(OutboxMessage.Status.PENDING, 0);
-        when(repository.findAndLockPendingMessages(any())).thenReturn(List.of(first, second));
+        queue(first, second);
         brokerAnswers(correlation -> correlation.getFuture().complete(
                 new CorrelationData.Confirm(correlation.getId().equals(first.getId().toString()), "nack")));
 
@@ -254,8 +254,17 @@ class OutboxMessagePublisherConfirmTest {
 
     private OutboxMessage pending() {
         OutboxMessage row = row(OutboxMessage.Status.PENDING, 0);
-        when(repository.findAndLockPendingMessages(any())).thenReturn(List.of(row));
+        queue(row);
         return row;
+    }
+
+    /** The poller's candidates: the ids it reads, and the per-row lock query that finds each one. */
+    private void queue(OutboxMessage... rows) {
+        when(repository.findPendingIds(any())).thenReturn(java.util.Arrays.stream(rows).map(OutboxMessage::getId)
+                .toList());
+        for (OutboxMessage row : rows) {
+            when(repository.findAndLockPendingById(row.getId())).thenReturn(java.util.Optional.of(row));
+        }
     }
 
     private OutboxMessage exhausted() {

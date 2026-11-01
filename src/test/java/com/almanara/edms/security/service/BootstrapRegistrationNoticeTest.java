@@ -17,7 +17,35 @@ import com.almanara.edms.security.repository.UserRepository;
 class BootstrapRegistrationNoticeTest {
 
     private final UserRepository users = mock(UserRepository.class);
-    private final BootstrapRegistrationNotice notice = new BootstrapRegistrationNotice(users);
+    private final BootstrapRegistrationNotice notice = notice(true, "", "", "");
+
+    private BootstrapRegistrationNotice notice(boolean registrationEnabled, String username, String email,
+            String password) {
+        return new BootstrapRegistrationNotice(users, registrationEnabled, username, email, password);
+    }
+
+    @Test
+    void disabledRegistrationWithoutABootstrapAdministratorIsAnError(CapturedOutput output) {
+        when(users.count()).thenReturn(0L);
+        notice(false, "", "", "").warnWhileNoUserExists();
+        assertThat(output).contains("ERROR").contains(BootstrapRegistrationNotice.MARKER_NO_ADMINISTRATOR)
+                .doesNotContain(BootstrapRegistrationNotice.MARKER + ":");
+    }
+
+    @Test
+    void disabledRegistrationWithABootstrapAdministratorIsQuiet(CapturedOutput output) {
+        when(users.count()).thenReturn(0L);
+        notice(false, "root", "root@example.test", "a-strong-password").warnWhileNoUserExists();
+        assertThat(output).doesNotContain(BootstrapRegistrationNotice.MARKER)
+                .doesNotContain(BootstrapRegistrationNotice.MARKER_NO_ADMINISTRATOR);
+    }
+
+    @Test
+    void anIncompleteBootstrapAdministratorCountsAsNotConfigured(CapturedOutput output) {
+        when(users.count()).thenReturn(0L);
+        notice(false, "root", "root@example.test", " ").warnWhileNoUserExists();
+        assertThat(output).contains(BootstrapRegistrationNotice.MARKER_NO_ADMINISTRATOR);
+    }
 
     @Test
     void anEmptyDatabaseIsReported(CapturedOutput output) {

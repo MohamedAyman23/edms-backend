@@ -14,7 +14,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -38,7 +37,7 @@ class DocumentGenerationControllerSignatureTest {
     private final OutboxMessagePublisher outbox = mock(OutboxMessagePublisher.class);
     private final SignatureService signatures = mock(SignatureService.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents, selections,
-            outbox, mock(ApplicationEventPublisher.class), mock(DocumentEngineService.class), signatures,
+            outbox, mock(DocumentEngineService.class), signatures,
             mock(DocumentDataAccess.class));
     private final UUID signatureId = UUID.randomUUID();
 

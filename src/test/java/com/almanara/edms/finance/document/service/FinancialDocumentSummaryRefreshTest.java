@@ -112,6 +112,18 @@ class FinancialDocumentSummaryRefreshTest {
         verify(summaryService, never()).recalculate();
     }
 
+    /** v1: payroll is not a financial document, so a payslip is generated without any financial record. */
+    @Test
+    void payslipCreatesNoFinancialRecord() {
+        givenDocumentOfType("PAYSLIP");
+
+        assertThat(service.recordFromGeneratedDocument(documentId)).isEmpty();
+
+        verify(repository, never()).save(any());
+        verify(summaryService, never()).recalculate();
+        assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
+    }
+
     @Test
     void aFailingRecalculationNeverPropagatesOutOfTheCallback() {
         givenDocumentOfType("COMMERCIAL_INVOICE");

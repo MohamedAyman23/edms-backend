@@ -29,7 +29,6 @@ import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.rabbit.listener.MethodRabbitListenerEndpoint;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
-import org.springframework.amqp.rabbit.retry.RepublishMessageRecoverer;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.messaging.handler.annotation.support.DefaultMessageHandlerMethodFactory;
@@ -44,15 +43,14 @@ import com.almanara.edms.common.outbox.entity.OutboxMessage;
 import com.almanara.edms.common.outbox.repository.OutboxRepository;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
-import com.almanara.edms.email.dto.SendEmailRequest;
 import com.almanara.edms.support.LoopbackContainers;
 
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Against a real RabbitMQ with the application's email topology: an EMAIL outbox message reaches the new delivery
- * worker (never the legacy queue), legacy SendEmailRequests still reach only the legacy queue, and exhausted retries
- * mark the email FAILED and dead-letter the message. Skipped (not passed) when Docker is unavailable.
+ * Against a real RabbitMQ with the application's email topology: an EMAIL outbox message reaches the delivery
+ * worker, and exhausted retries mark the email FAILED and dead-letter the message without exception headers.
+ * Skipped (not passed) when Docker is unavailable.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class EmailDeliveryRabbitTest {
@@ -82,13 +80,11 @@ class EmailDeliveryRabbitTest {
         for (DirectExchange exchange : List.of(config.emailExchange(), config.emailDlx())) {
             admin.declareExchange(exchange);
         }
-        for (Queue queue : List.of(config.emailQueue(), config.emailDlq(), config.emailDeliveryQueue(),
-                config.emailDeliveryDlq())) {
+        for (Queue queue : List.of(config.emailDeliveryQueue(), config.emailDeliveryDlq())) {
             admin.declareQueue(queue);
             admin.purgeQueue(queue.getName());
         }
-        for (Binding binding : List.of(config.emailBinding(), config.emailDlqBinding(), config.emailDeliveryBinding(),
-                config.emailDeliveryDlqBinding())) {
+        for (Binding binding : List.of(config.emailDeliveryBinding(), config.emailDeliveryDlqBinding())) {
             admin.declareBinding(binding);
         }
         when(sender.provider()).thenReturn("GRAPH");
@@ -103,7 +99,7 @@ class EmailDeliveryRabbitTest {
     }
 
     @Test
-    void anEmailOutboxMessageReachesTheNewWorkerAndNeverTheLegacyQueue() throws Exception {
+    void anEmailOutboxMessageReachesTheDeliveryWorker() throws Exception {
         OutgoingEmail email = new OutgoingEmail(emailId, "noreply@almanara.com",
                 List.of(new OutgoingEmail.Address("to@example.com", null)), null, null, "s", "<p>b</p>", "b", null);
         when(store.claim(emailId)).thenReturn(Optional.of(email));
@@ -114,17 +110,6 @@ class EmailDeliveryRabbitTest {
 
         verify(store, timeout(10_000)).markSent(emailId, "GRAPH", null);
         verify(sender).send(email);
-        assertThat(template.receive(RabbitMQConfig.EMAIL_QUEUE, 200)).isNull();
-    }
-
-    @Test
-    void legacyEmailRequestsStillReachOnlyTheLegacyQueue() {
-        SendEmailRequest legacy = new SendEmailRequest("to@example.com", "t", Map.of(), null, null, null);
-
-        template.convertAndSend(RabbitMQConfig.EMAIL_EXCHANGE, RabbitMQConfig.EMAIL_ROUTING_KEY, legacy);
-
-        assertThat(template.receive(RabbitMQConfig.EMAIL_QUEUE, 5_000)).isNotNull();
-        assertThat(template.receive(RabbitMQConfig.EMAIL_DELIVERY_QUEUE, 200)).isNull();
     }
 
     @Test
@@ -138,17 +123,23 @@ class EmailDeliveryRabbitTest {
         template.convertAndSend(RabbitMQConfig.EMAIL_EXCHANGE, RabbitMQConfig.EMAIL_DELIVERY_ROUTING_KEY,
                 new EmailDeliveryMessage(UUID.randomUUID(), emailId));
 
-        verify(store, timeout(10_000)).markFailed(eq(emailId), contains("HTTP 503"));
+        verify(store, timeout(10_000)).markFailed(eq(emailId), contains("EmailDeliveryException"));
         verify(sender, timeout(10_000).atLeast(2)).send(email); // retried before giving up
-        assertThat(template.receive(RabbitMQConfig.EMAIL_DELIVERY_DLQ, 5_000)).isNotNull();
+        org.springframework.amqp.core.Message dead = template.receive(RabbitMQConfig.EMAIL_DELIVERY_DLQ, 5_000);
+        assertThat(dead).isNotNull();
+        // the dead letter carries no exception message or stack trace, only the error code
+        assertThat(dead.getMessageProperties().getHeaders().keySet()).noneMatch(name -> name.startsWith("x-exception"));
+        assertThat(dead.getMessageProperties().getHeaders()).containsEntry("x-error-code", "EmailDeliveryException");
         verify(store, never()).markSent(any(), anyString(), any());
     }
 
     /** The real worker method on a container built by the application's factory, with fast test back-off. */
     private void startWorker(int maxRetries) throws Exception {
         ObjectProvider<EmailDeliveryStore> stores = provider();
-        EmailDeliveryFailureRecoverer recoverer = new EmailDeliveryFailureRecoverer(new RepublishMessageRecoverer(
-                template, RabbitMQConfig.EMAIL_DLX, RabbitMQConfig.EMAIL_DELIVERY_DLQ_ROUTING_KEY), stores);
+        EmailDeliveryFailureRecoverer recoverer = new EmailDeliveryFailureRecoverer(
+                new EmailDeliveryFailureRecoverer.SanitizedRepublisher(template, RabbitMQConfig.EMAIL_DLX,
+                        RabbitMQConfig.EMAIL_DELIVERY_DLQ_ROUTING_KEY),
+                stores);
         SimpleRabbitListenerContainerFactory factory = config.emailDeliveryContainerFactory(connectionFactory,
                 converter, recoverer, 1, 1, 1, maxRetries, 10, 1.0, 10);
         DefaultMessageHandlerMethodFactory handlers = new DefaultMessageHandlerMethodFactory();

@@ -92,7 +92,7 @@ class DocumentGenerationConsumerTest {
 
         consumer.process(message("EXCEL", false, signatureId)); // returns normally: FAILED and acknowledged, no retry
 
-        verify(documents).markGenerationFailed(docId, 0, "Signature not found or not owned");
+        verify(documents).markGenerationFailed(docId, 0, "IllegalArgumentException: Signature not found or not owned");
         verify(documents, never()).updateStatus(any(), any(), any());
         verify(engine, never()).generateDocument(any(), anyString(), any(), any(), anyInt());
     }
@@ -107,7 +107,7 @@ class DocumentGenerationConsumerTest {
         consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0,
-                "Selected rows are missing or inactive for table employees: 1");
+                "IllegalArgumentException: Selected rows are missing or inactive for table employees: 1");
         verify(documents, never()).updateStatus(any(), any(), any());
         verify(engine, never()).generateDocument(any(), anyString(), any(), any(), anyInt());
     }
@@ -122,7 +122,8 @@ class DocumentGenerationConsumerTest {
 
         consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
-        verify(documents).markGenerationFailed(docId, 0, "Selected rows are missing or inactive for Employee: 1");
+        verify(documents).markGenerationFailed(docId, 0,
+                "MissingSelectedRowsException: Selected rows are missing or inactive for Employee: 1");
         verify(documents, never()).updateStatus(any(), any(), any());
     }
 
@@ -135,7 +136,9 @@ class DocumentGenerationConsumerTest {
 
         consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
-        verify(documents).markGenerationFailed(docId, 0, "File not found: templates/x.xlsx");
+        // the storage key stays out of the stored reason
+        verify(documents).markGenerationFailed(docId, 0,
+                "StorageObjectNotFoundException: A required stored file was not found");
     }
 
     // E2E-F12 boundary: any other storage failure may be transient and is still thrown for the listener's retry
@@ -160,7 +163,8 @@ class DocumentGenerationConsumerTest {
 
         consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
-        verify(documents).markGenerationFailed(docId, 0, "Formula at S!B1 is nested deeper than 64 levels.");
+        verify(documents).markGenerationFailed(docId, 0,
+                "TemplateResourceLimitException: Formula at S!B1 is nested deeper than 64 levels.");
         verify(documents, never()).updateStatus(any(), any(), any());
     }
 
@@ -175,8 +179,8 @@ class DocumentGenerationConsumerTest {
 
         consumer.process(message("EXCEL", false, null)); // returns normally: FAILED and acknowledged, no retry
 
-        verify(documents).markGenerationFailed(docId, 0, "Template token {{orders.notes}} at S!A1 reads field 'notes' of"
-                + " orders, which the document's selection does not include; add it to the selection.");
+        verify(documents).markGenerationFailed(docId, 0, "MissingTemplateDataException: Template token {{orders.notes}}"
+                + " at S!A1 reads field 'notes' of orders, which the document's selection does not include; add it to the selection.");
         verify(documents, never()).updateStatus(any(), any(), any());
     }
 
@@ -208,7 +212,7 @@ class DocumentGenerationConsumerTest {
         consumer.process(message("WORD", false, null)); // returns normally: FAILED and acknowledged, no retry
 
         verify(documents).markGenerationFailed(docId, 0,
-                "WORD was requested but template version T1 is not an uploaded Word template.");
+                "IllegalArgumentException: WORD was requested but template version T1 is not an uploaded Word template.");
         verify(engine, never()).generateDocument(any(), anyString(), any(), any(), anyInt());
     }
 
@@ -248,7 +252,7 @@ class DocumentGenerationConsumerTest {
         consumer.process(new DocumentGenerationMessage(
                 UUID.randomUUID(), UUID.randomUUID(), docId, "EXCEL", "user", false, null, 3));
 
-        verify(documents).markGenerationFailed(docId, 3, "gone");
+        verify(documents).markGenerationFailed(docId, 3, "MissingSelectedRowsException: gone");
     }
 
     private GeneratedDocument givenProcessingDocument() {

@@ -23,6 +23,9 @@ class LocalFileStorageServiceTest {
 
     private static final String PDF = "application/pdf";
 
+    /** Content with a real PDF header (uploads are checked by magic bytes), within the 16-byte test limit. */
+    private static final String PDF_BYTES = "%PDF-1.4";
+
     @TempDir
     Path base;
 
@@ -51,12 +54,12 @@ class LocalFileStorageServiceTest {
                 .hasMessageContaining("exceeds maximum");
         assertThatThrownBy(() -> store.uploadFileToKey(file("a.html", "text/html", "<p>"), key))
                 .hasMessageContaining("File type not allowed");
-        assertThatThrownBy(() -> store.uploadFileToKey(file(" ", PDF, "ok"), key)).hasMessageContaining("File name");
-        assertThatThrownBy(() -> store.uploadFileToKey(file("a.pdf", PDF, "ok"), " "))
+        assertThatThrownBy(() -> store.uploadFileToKey(file(" ", PDF, PDF_BYTES), key)).hasMessageContaining("File name");
+        assertThatThrownBy(() -> store.uploadFileToKey(file("a.pdf", PDF, PDF_BYTES), " "))
                 .hasMessageContaining("Storage key");
         assertThat(filesUnder(base)).isZero();
 
-        assertThat(store.uploadFileToKey(file("a.pdf", PDF, "ok"), key).storageKey()).isEqualTo(key);
+        assertThat(store.uploadFileToKey(file("a.pdf", PDF, PDF_BYTES), key).storageKey()).isEqualTo(key);
         assertThat(store.fileExists(key)).isTrue();
     }
 
@@ -65,7 +68,7 @@ class LocalFileStorageServiceTest {
         LocalFileStorageService store = store();
         for (String key : new String[] { "../outside.pdf", "a/../../outside.pdf", "..", ".",
                 base.resolve("outside.pdf").toAbsolutePath().toString() }) {
-            assertThatThrownBy(() -> store.uploadFileToKey(file("a.pdf", PDF, "ok"), key)).as(key)
+            assertThatThrownBy(() -> store.uploadFileToKey(file("a.pdf", PDF, PDF_BYTES), key)).as(key)
                     .isInstanceOf(IllegalArgumentException.class);
         }
         assertThat(filesUnder(base)).isZero();
@@ -77,11 +80,11 @@ class LocalFileStorageServiceTest {
         LocalFileStorageService store = store();
         assertThatThrownBy(() -> store.validateUpload(file("a.html", "text/html", "<p>")))
                 .hasMessageContaining("File type not allowed");
-        store.validateUpload(file("a.pdf", PDF, "ok"));
+        store.validateUpload(file("a.pdf", PDF, PDF_BYTES));
         assertThat(store.maxCallDuration()).isEqualTo(Duration.ZERO);
 
         String key = store.newStorageKey("p", "a.pdf");
-        store.uploadFileToKey(file("a.pdf", PDF, "ok"), key);
+        store.uploadFileToKey(file("a.pdf", PDF, PDF_BYTES), key);
         store.deleteFile(key);
         store.deleteFile(key);
         assertThat(store.fileExists(key)).isFalse();

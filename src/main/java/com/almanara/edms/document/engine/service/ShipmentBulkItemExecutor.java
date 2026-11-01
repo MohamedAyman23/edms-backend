@@ -6,7 +6,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 
@@ -14,7 +13,6 @@ import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
-import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
 import com.almanara.edms.document.engine.dto.SelectionRequest;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.generated.GeneratedDocumentRepository;
@@ -102,7 +100,6 @@ public class ShipmentBulkItemExecutor {
     private final GeneratedDocumentService documentService;
     private final DocumentSelectionService selectionService;
     private final OutboxMessagePublisher outbox;
-    private final ApplicationEventPublisher events;
 
     /** {@code lock_timeout} of each item transaction, in milliseconds (DEC-08b); 55P03 when exceeded. */
     @Value("${app.bulk.item-lock-timeout-ms:5000}")
@@ -183,7 +180,6 @@ public class ShipmentBulkItemExecutor {
         DocumentGenerationMessage message = new DocumentGenerationMessage(UUID.randomUUID(), null, documentId,
                 command.format(), command.userId(), command.wantsPdf(), command.signatureId(), attempt);
         outbox.saveOutboxMessage(documentId, "DOCUMENT_GENERATION", message);
-        events.publishEvent(new DocumentGenerationMessageEvent(message));
         documents.flush();
 
         GeneratedDocument created = documents.findById(documentId)
@@ -316,7 +312,6 @@ public class ShipmentBulkItemExecutor {
                 command.documentId(), formatOf(queued), command.userId(), command.wantsPdf(), command.signatureId(),
                 queued.getGenerationAttempts());
         outbox.saveOutboxMessage(command.documentId(), "DOCUMENT_GENERATION", message);
-        events.publishEvent(new DocumentGenerationMessageEvent(message));
         documents.flush();
         return new RetryResult(RetryResult.Status.REQUEUED, queued, refresh, null);
     }

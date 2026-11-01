@@ -80,7 +80,8 @@ class AuthControllerThrottleTest {
                 new Limit(20, Duration.ofMinutes(15)),
                 new Limit(100, Duration.ofMinutes(15)),
                 new Limit(3, Duration.ofHours(1)),
-                new Limit(30, Duration.ofMinutes(15))));
+                new Limit(30, Duration.ofMinutes(15)),
+                new Limit(10, Duration.ofHours(1))));
         mvc = MockMvcBuilders
                 .standaloneSetup(new AuthController(authService, passwordResetService, throttle))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

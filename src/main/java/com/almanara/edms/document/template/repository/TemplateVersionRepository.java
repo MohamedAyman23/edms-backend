@@ -14,6 +14,14 @@ public interface TemplateVersionRepository extends BaseRepository<TemplateVersio
 
     boolean existsByTemplateId(UUID templateId);
 
+    /** Every working-file storage key a version references (read by the storage orphan report). */
+    @Query("SELECT tv.storageKey FROM TemplateVersion tv WHERE tv.storageKey IS NOT NULL")
+    List<String> findAllStorageKeys();
+
+    /** Every original-file storage key a version references (read by the storage orphan report). */
+    @Query("SELECT tv.originalStorageKey FROM TemplateVersion tv WHERE tv.originalStorageKey IS NOT NULL")
+    List<String> findAllOriginalStorageKeys();
+
     @Query("SELECT MAX(tv.versionNumber) FROM TemplateVersion tv WHERE tv.template.id = :templateId")
     Optional<Integer> findMaxVersionNumber(@Param("templateId") UUID templateId);
 

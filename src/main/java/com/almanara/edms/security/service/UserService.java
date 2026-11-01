@@ -1,5 +1,6 @@
 package com.almanara.edms.security.service;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -37,6 +39,7 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final SessionRevocationService sessionRevocationService;
+    private final AuditLogService auditLogService;
 
     // ==================== BASE CLASS OVERRIDES ====================
 
@@ -111,6 +114,26 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         PermissionGrantGuard.assertCallerHolds(addedPermissions, "Cannot assign the requested roles");
     }
 
+    /**
+     * An administrator account can only be modified by another administrator, so a holder of USER_UPDATE alone
+     * can't lock, rewrite or delete it. Identity is the system role key, never the display name.
+     */
+    private void assertActorMayModify(User target) {
+        if (!holdsAdministratorRole(target, false)) {
+            return;
+        }
+        User actor = repository.findById(PermissionGrantGuard.currentUserId()).orElse(null);
+        if (actor == null || !holdsAdministratorRole(actor, true)) {
+            throw new AccessDeniedException("Only an administrator can modify an administrator account");
+        }
+    }
+
+    private static boolean holdsAdministratorRole(User user, boolean activeOnly) {
+        return user.getRoles() != null && user.getRoles().stream()
+                .anyMatch(role -> role.isSystemRole(RoleService.ADMINISTRATOR_SYSTEM_KEY)
+                        && (!activeOnly || role.isActive()));
+    }
+
     // ==================== CREATE ====================
 
     @Override
@@ -151,6 +174,7 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
     public UserResponse update(UUID id, UserRequest request) {
         log.debug("Updating user: {}", id);
         User existing = getOrThrow(id);
+        assertActorMayModify(existing);
         boolean wasEnabled = existing.isEnabled();
 
         String newUsername = request.username();
@@ -215,9 +239,11 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         if (user.getId().equals(PermissionGrantGuard.currentUserId())) {
             throw new ConflictException("You can't change the status of your own account.");
         }
+        assertActorMayModify(user);
         if (status != UserStatusRequest.AccountStatus.ENABLED) {
             LastAdministratorGuard.assertNotLastActiveAdministrator(repository, roleRepository, id); // S2
         }
+        Map<String, Object> before = Map.of("enabled", user.isEnabled(), "accountNonLocked", user.isAccountNonLocked());
         switch (status) {
             case ENABLED -> {
                 user.setEnabled(true);
@@ -227,6 +253,8 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
             case LOCKED -> user.setAccountNonLocked(false);
         }
         User saved = repository.save(user);
+        auditLogService.logAction("User", id.toString(), "ACCOUNT_STATUS_CHANGE", before,
+                Map.of("enabled", saved.isEnabled(), "accountNonLocked", saved.isAccountNonLocked()));
         if (status != UserStatusRequest.AccountStatus.ENABLED) {
             sessionRevocationService.revokeAllSessions(saved.getId());
         }
@@ -240,6 +268,7 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
     public void delete(UUID id) {
         log.debug("Soft-deleting user: {}", id);
         User user = getOrThrow(id);
+        assertActorMayModify(user);
         LastAdministratorGuard.assertNotLastActiveAdministrator(repository, roleRepository, id); // S2
 
         // Belt and braces: even if soft-deleted rows were ever visible to a query, the account is disabled

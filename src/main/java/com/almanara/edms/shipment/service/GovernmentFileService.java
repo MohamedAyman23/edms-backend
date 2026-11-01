@@ -79,6 +79,9 @@ public class GovernmentFileService
     private static final String GOV_FILES_BASE = "shipments/gov-files";
     private static final int MAX_FILE_NAME_LENGTH = 255;
 
+    @org.springframework.beans.factory.annotation.Value("${app.document.presigned-url.max-seconds:300}")
+    private long presignedUrlSeconds = 300;
+
     /** The files a Shipment purge removed, and the durable cleanup recorded for each one's object. */
     public record ShipmentFilesPurge(List<UUID> governmentFileIds, List<UUID> storageCleanupIds) {
     }
@@ -167,7 +170,7 @@ public class GovernmentFileService
         fileStorageService.validateUpload(file);
         activeShipment(shipmentId);
 
-        String contentType = file.getContentType();
+        String contentType = fileStorageService.detectContentType(file);
         String extension = fileName.contains(".") ? fileName.substring(fileName.lastIndexOf(".")) : "";
         GovernmentFile.FileType fileType = detectFileType(contentType, extension);
         String folder = GOV_FILES_BASE + "/" + shipmentId + "/" + fileType.name().toLowerCase();
@@ -512,7 +515,8 @@ public class GovernmentFileService
 
     private GovernmentFileResponse toResponse(GovernmentFile entity) {
         GovernmentFileResponse response = mapper.toResponse(entity);
-        String presignedUrl = fileStorageService.generatePresignedUrl(entity.getStorageKey(), Duration.ofHours(1));
+        String presignedUrl = fileStorageService.generatePresignedUrl(entity.getStorageKey(),
+                Duration.ofSeconds(presignedUrlSeconds));
         return new GovernmentFileResponse(
                 response.id(),
                 response.shipmentId(),

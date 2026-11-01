@@ -134,7 +134,7 @@ class OutboxFastPathTest {
         // the broker is back: the scheduled poller picks the still-PENDING row up
         org.mockito.Mockito.reset(rabbit);
         brokerConfirms(true);
-        when(repository.findAndLockPendingMessages(any())).thenReturn(List.of(row));
+        when(repository.findPendingIds(any())).thenReturn(List.of(row.getId()));
         publisher.publishPendingMessages();
 
         verify(rabbit).convertAndSend(eq(RabbitMQConfig.EMAIL_EXCHANGE), eq(RabbitMQConfig.EMAIL_DELIVERY_ROUTING_KEY),

@@ -10,7 +10,6 @@ import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.amqp.rabbit.retry.RepublishMessageRecoverer;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,16 +23,10 @@ import com.almanara.edms.email.delivery.EmailDeliveryFailureRecoverer;
 public class RabbitMQConfig {
 
     // ==================== EMAIL ====================
-    public static final String EMAIL_QUEUE = "edms.email.queue";
     public static final String EMAIL_EXCHANGE = "edms.email.exchange";
-    public static final String EMAIL_ROUTING_KEY = "edms.email.routing.key";
     public static final String EMAIL_DLX = "edms.email.dlx";
-    public static final String EMAIL_DLQ = "edms.email.dlq";
-    public static final String EMAIL_DLQ_ROUTING_KEY = "edms.email.dlq"; // kept equal to EMAIL_DLQ on purpose; now explicit
 
-    // ==================== EMAIL DELIVERY (new email module; same exchange and DLX, own queues) ====================
-    // The legacy EMAIL_QUEUE carries SendEmailRequest; delivery messages get their own queue so neither consumer
-    // ever receives the other's payload.
+    // ==================== EMAIL DELIVERY (the outbox path; the only email queue) ====================
     public static final String EMAIL_DELIVERY_QUEUE = "edms.email.delivery.queue";
     public static final String EMAIL_DELIVERY_ROUTING_KEY = "edms.email.deliver";
     public static final String EMAIL_DELIVERY_DLQ = "edms.email.delivery.dlq";
@@ -49,19 +42,6 @@ public class RabbitMQConfig {
 
     // ---------- Email beans ----------
     @Bean
-    public Queue emailQueue() {
-        return QueueBuilder.durable(EMAIL_QUEUE)
-                .deadLetterExchange(EMAIL_DLX)
-                .deadLetterRoutingKey(EMAIL_DLQ_ROUTING_KEY)
-                .build();
-    }
-
-    @Bean
-    public Queue emailDlq() {
-        return QueueBuilder.durable(EMAIL_DLQ).build();
-    }
-
-    @Bean
     public DirectExchange emailExchange() {
         return ExchangeBuilder.directExchange(EMAIL_EXCHANGE).durable(true).build();
     }
@@ -69,20 +49,6 @@ public class RabbitMQConfig {
     @Bean
     public DirectExchange emailDlx() {
         return ExchangeBuilder.directExchange(EMAIL_DLX).durable(true).build();
-    }
-
-    @Bean
-    public Binding emailBinding() {
-        return BindingBuilder.bind(emailQueue())
-                .to(emailExchange())
-                .with(EMAIL_ROUTING_KEY);
-    }
-
-    @Bean
-    public Binding emailDlqBinding() {
-        return BindingBuilder.bind(emailDlq())
-                .to(emailDlx())
-                .with(EMAIL_DLQ_ROUTING_KEY);
     }
 
     // ---------- Email delivery beans ----------
@@ -178,36 +144,6 @@ public class RabbitMQConfig {
         factory.setConnectionFactory(connectionFactory);
         factory.setMessageConverter(messageConverter);
         factory.setDefaultRequeueRejected(false);
-        return factory;
-    }
-
-    // ---------- Email container factory: in-JVM retry, then republish to DLX ----------
-    // NOTE: any @RabbitListener consuming EMAIL_QUEUE must set
-    // @RabbitListener(..., containerFactory = "emailRetryContainerFactory")
-    // or it will silently fall back to the no-retry factory above.
-    @Bean
-    public SimpleRabbitListenerContainerFactory emailRetryContainerFactory(
-            ConnectionFactory connectionFactory,
-            MessageConverter messageConverter,
-            RabbitTemplate rabbitTemplate) {
-
-        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
-        factory.setConnectionFactory(connectionFactory);
-        factory.setMessageConverter(messageConverter);
-        factory.setDefaultRequeueRejected(false);
-        factory.setPrefetchCount(5);
-        factory.setConcurrentConsumers(2);
-        factory.setMaxConcurrentConsumers(4);
-
-        factory.setAdviceChain(
-                RetryInterceptorBuilder.stateless()
-                        .maxRetries(2)
-                        .backOffOptions(1000, 2.0, 5000)
-                        .recoverer(new RepublishMessageRecoverer(
-                                rabbitTemplate,
-                                EMAIL_DLX,
-                                EMAIL_DLQ_ROUTING_KEY))
-                        .build());
         return factory;
     }
 

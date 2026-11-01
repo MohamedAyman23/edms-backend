@@ -21,7 +21,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -32,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 import com.almanara.edms.common.exception.ResourceNotFoundException;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
-import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
 import com.almanara.edms.document.engine.dto.RequeueGenerationRequest;
 import com.almanara.edms.document.engine.service.DocumentEngineService;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
@@ -52,11 +50,10 @@ class DocumentGenerationControllerRequeueTest {
 
     private final GeneratedDocumentService documents = mock(GeneratedDocumentService.class);
     private final OutboxMessagePublisher outbox = mock(OutboxMessagePublisher.class);
-    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final SignatureService signatures = mock(SignatureService.class);
     private final DocumentSelectionRepository selections = mock(DocumentSelectionRepository.class);
     private final DocumentGenerationController controller = new DocumentGenerationController(documents,
-            mock(DocumentSelectionService.class), outbox, events, mock(DocumentEngineService.class), signatures,
+            mock(DocumentSelectionService.class), outbox, mock(DocumentEngineService.class), signatures,
             new DocumentDataAccess(new DataFetcherService(), selections, org.mockito.Mockito.mock(com.almanara.edms.document.generated.GeneratedDocumentRepository.class), org.mockito.Mockito.mock(com.almanara.edms.document.engine.service.DocumentDataResolver.class)));
 
     private final UUID docId = UUID.randomUUID();
@@ -92,11 +89,10 @@ class DocumentGenerationControllerRequeueTest {
         var response = controller.requeue(docId, new RequeueGenerationRequest(true, null));
 
         assertThat(response.getStatusCode().value()).isEqualTo(202);
-        InOrder order = inOrder(documents, outbox, events);
+        InOrder order = inOrder(documents, outbox);
         order.verify(documents).requeueForGeneration(docId, "alice");
         ArgumentCaptor<DocumentGenerationMessage> message = ArgumentCaptor.forClass(DocumentGenerationMessage.class);
         order.verify(outbox).saveOutboxMessage(eq(docId), eq("DOCUMENT_GENERATION"), message.capture());
-        order.verify(events).publishEvent(any(DocumentGenerationMessageEvent.class));
         assertThat(message.getValue().documentId()).isEqualTo(docId);
         assertThat(message.getValue().format()).isEqualTo("EXCEL");
         assertThat(message.getValue().userId()).isEqualTo("alice");
@@ -155,7 +151,7 @@ class DocumentGenerationControllerRequeueTest {
         assertThatThrownBy(() -> controller.requeue(docId, new RequeueGenerationRequest(false, signatureId)))
                 .isInstanceOf(ResourceNotFoundException.class);
 
-        verifyNoInteractions(documents, outbox, events);
+        verifyNoInteractions(documents, outbox);
     }
 
     @Test
@@ -177,7 +173,7 @@ class DocumentGenerationControllerRequeueTest {
 
         assertThatThrownBy(() -> controller.requeue(docId, null)).isInstanceOf(AccessDeniedException.class);
 
-        verifyNoInteractions(documents, outbox, events);
+        verifyNoInteractions(documents, outbox);
     }
 
     @Test
@@ -212,7 +208,6 @@ class DocumentGenerationControllerRequeueTest {
         assertThatThrownBy(() -> controller.requeue(docId, null)).isInstanceOf(IllegalStateException.class);
 
         verify(outbox, never()).saveOutboxMessage(any(), any(), any());
-        verify(events, never()).publishEvent(any(Object.class));
     }
 
     @Test
@@ -221,7 +216,5 @@ class DocumentGenerationControllerRequeueTest {
 
         assertThatThrownBy(() -> controller.requeue(docId, null)).isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("outbox unavailable");
-
-        verify(events, never()).publishEvent(any(Object.class));
     }
 }

@@ -1,6 +1,8 @@
 package com.almanara.edms.file.service;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 
 import org.springframework.web.multipart.MultipartFile;
 
@@ -33,6 +35,15 @@ public interface FileStorageService {
     void validateUpload(MultipartFile file);
 
     /**
+     * The real content type of an upload, from its magic bytes (not the client's claim); throws
+     * {@link IllegalArgumentException} for unsupported or mismatched content. A default so every store (and fake)
+     * shares one rule.
+     */
+    default String detectContentType(MultipartFile file) {
+        return UploadValidation.detect(file);
+    }
+
+    /**
      * The longest one call to the store can take, retries included, after which it has returned or failed; zero for a
      * store without network calls. Callers size their leases from it (a write that may still be in flight is never
      * cleaned up as abandoned).
@@ -53,4 +64,10 @@ public interface FileStorageService {
     void deleteFile(String storageKey);
     boolean fileExists(String storageKey);
     String getFileUrl(String storageKey);
+
+    /**
+     * The keys of the stored objects under {@code prefix} (a folder such as {@code "signatures/"}) last modified
+     * before {@code olderThan}; the whole listing is paged through, so the result can be large. Read-only.
+     */
+    List<String> listKeys(String prefix, Instant olderThan);
 }

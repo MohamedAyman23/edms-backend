@@ -116,14 +116,24 @@ class SecurityConfigurationPropertiesTest {
     }
 
     @Test
-    void forwardedHeadersAreNeverTrustedInAnyProfile() throws IOException {
+    void forwardedHeadersAreTrustedOnlyBehindTheProductionProxy() throws IOException {
+        // OD-B2: only prod runs behind the Caddy proxy; Tomcat's RemoteIpValve defaults trust private-network peers only
         assertThat(load("/application-dev.properties").getProperty("server.forward-headers-strategy")).isNull();
-        assertThat(load("/application-prod.properties").getProperty("server.forward-headers-strategy")).isNull();
         for (String profile : new String[] { null, "dev", "prod" }) {
             Properties properties = effective(profile);
-            assertThat(properties.getProperty("server.forward-headers-strategy")).as(profile).isEqualTo("none");
-            assertThat(properties.stringPropertyNames()).as(profile)
-                    .noneMatch(name -> name.startsWith("server.tomcat.remoteip."));
+            assertThat(properties.getProperty("server.forward-headers-strategy")).as(profile)
+                    .isEqualTo("prod".equals(profile) ? "native" : "none");
+            if ("prod".equals(profile)) {
+                // only the proxy's fixed Compose address is trusted, never Tomcat's private-network default
+                assertThat(properties.getProperty("server.tomcat.remoteip.internal-proxies"))
+                        .isEqualTo("${TRUSTED_PROXY_REGEX:172\\.30\\.0\\.10}");
+                assertThat(properties.stringPropertyNames())
+                        .filteredOn(name -> name.startsWith("server.tomcat.remoteip."))
+                        .containsExactly("server.tomcat.remoteip.internal-proxies");
+            } else {
+                assertThat(properties.stringPropertyNames()).as(profile)
+                        .noneMatch(name -> name.startsWith("server.tomcat.remoteip."));
+            }
         }
     }
 

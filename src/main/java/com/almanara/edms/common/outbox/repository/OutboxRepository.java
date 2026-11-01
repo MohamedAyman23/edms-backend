@@ -16,30 +16,22 @@ import com.almanara.edms.common.outbox.entity.OutboxMessage;
 public interface OutboxRepository extends JpaRepository<OutboxMessage, UUID> {
 
     /**
-     * Selects and row-locks up to 100 PENDING messages, skipping any rows
-     * already locked by another instance's concurrent poll.
-     * <p>
-     * This is what makes it safe to run {@code publishPendingMessages()} on
-     * every application instance simultaneously: with N replicas polling
-     * every 5s, each tick now partitions the pending set across instances
-     * instead of every instance grabbing (and trying to publish) the same
-     * rows. No distributed lock service needed — Postgres does this natively.
-     * <p>
-     * Must only ever be called from within an open transaction (the lock is
-     * held for the duration of that transaction and released on commit).
+     * The ids of up to 100 PENDING messages, oldest first, read without taking any lock. The poller then locks and
+     * publishes them one at a time with {@link #findAndLockPendingById}, which skips rows another instance (or the
+     * fast path) holds: with N replicas polling every 5s, each row is still published by one instance only.
      */
     @Query(value = """
-            SELECT * FROM outbox_messages
+            SELECT id FROM outbox_messages
             WHERE status = 'PENDING' AND created_at < :cutoff
             ORDER BY created_at ASC
             LIMIT 100
-            FOR UPDATE SKIP LOCKED
             """, nativeQuery = true)
-    List<OutboxMessage> findAndLockPendingMessages(@Param("cutoff") Instant cutoff);
+    List<UUID> findPendingIds(@Param("cutoff") Instant cutoff);
 
     /**
      * The one message, row-locked, while it is still PENDING; empty when it was already published or another
-     * transaction (the poller, or a concurrent fast path) holds it. Same transaction rule as above.
+     * transaction (the poller, or a concurrent fast path) holds it. Must only ever be called from within an open
+     * transaction (the lock is held until it ends).
      */
     @Query(value = """
             SELECT * FROM outbox_messages

@@ -134,18 +134,10 @@ class SecurityRedisOutageFlowTest {
             return mock(AuditLogService.class);
         }
 
-        /** The real login throttle on a Redis that is always down: it must fail open. */
+        /** The throttle fails closed when its own Redis is down (LoginThrottleServiceOutageTest); here it admits. */
         @Bean
-        LoginThrottleService loginThrottleService(AuditLogService audit) {
-            StringRedisTemplate downRedis = mock(StringRedisTemplate.class, invocation -> {
-                throw new RedisConnectionFailureException("Unable to connect to Redis");
-            });
-            return new LoginThrottleService(downRedis, audit, new LoginThrottleService.Limits(
-                    new LoginThrottleService.Limit(5, Duration.ofMinutes(15)),
-                    new LoginThrottleService.Limit(20, Duration.ofMinutes(15)),
-                    new LoginThrottleService.Limit(100, Duration.ofMinutes(15)),
-                    new LoginThrottleService.Limit(3, Duration.ofHours(1)),
-                    new LoginThrottleService.Limit(30, Duration.ofMinutes(15))));
+        LoginThrottleService loginThrottleService() {
+            return mock(LoginThrottleService.class);
         }
     }
 

@@ -53,7 +53,7 @@ class UserServiceRoleAssignmentTest {
     @BeforeEach
     void setUp() {
         service = new UserService(repository, new UserMapperImpl(), roleRepository, passwordEncoder,
-                mock(SessionRevocationService.class));
+                mock(SessionRevocationService.class), mock(com.almanara.edms.audit.service.AuditLogService.class));
         administrator = role("ADMINISTRATOR", "USER_CREATE", "USER_UPDATE", "ROLE_UPDATE", "SHIPMENT_READ");
         viewer = role("VIEWER", "SHIPMENT_READ");
         userUpdater = role("USER_UPDATER", "USER_UPDATE");

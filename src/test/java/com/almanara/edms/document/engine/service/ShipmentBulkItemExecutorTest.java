@@ -31,7 +31,6 @@ import org.mockito.InjectMocks;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
@@ -40,7 +39,6 @@ import org.springframework.transaction.annotation.Transactional;
 import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.outbox.service.OutboxMessagePublisher;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
-import com.almanara.edms.document.engine.dto.DocumentGenerationMessageEvent;
 import com.almanara.edms.document.engine.dto.TableData;
 import com.almanara.edms.document.engine.service.ShipmentBulkItemExecutor.CreateCommand;
 import com.almanara.edms.document.engine.service.ShipmentBulkItemExecutor.RetryCommand;
@@ -87,8 +85,6 @@ class ShipmentBulkItemExecutorTest {
     private GeneratedDocumentService documentService;
     @Mock
     private OutboxMessagePublisher outbox;
-    @Mock
-    private ApplicationEventPublisher events;
     @InjectMocks
     private ShipmentBulkItemExecutor executor;
 
@@ -154,7 +150,7 @@ class ShipmentBulkItemExecutorTest {
         assertThat(result.status()).isEqualTo(RetryResult.Status.REJECTED);
         assertThat(result.reason()).isEqualTo("DOCUMENT_NO_LONGER_RETRYABLE");
         assertThat(result.document()).isNull();
-        org.mockito.Mockito.verifyNoInteractions(documentService, outbox, events);
+        org.mockito.Mockito.verifyNoInteractions(documentService, outbox);
     }
 
     @Test
@@ -166,7 +162,7 @@ class ShipmentBulkItemExecutorTest {
         assertThat(result.status()).isEqualTo(RetryResult.Status.REJECTED);
         assertThat(result.reason()).isEqualTo("DOCUMENT_NO_LONGER_RETRYABLE");
         assertThat(result.document()).isNull();
-        org.mockito.Mockito.verifyNoInteractions(documentService, outbox, events);
+        org.mockito.Mockito.verifyNoInteractions(documentService, outbox);
     }
 
     @Test
@@ -179,7 +175,7 @@ class ShipmentBulkItemExecutorTest {
 
         assertThat(result.status()).isEqualTo(RetryResult.Status.REJECTED);
         assertThat(result.reason()).isEqualTo("DOCUMENT_NO_LONGER_RETRYABLE");
-        org.mockito.Mockito.verifyNoInteractions(documentService, outbox, events);
+        org.mockito.Mockito.verifyNoInteractions(documentService, outbox);
     }
 
     @Test
@@ -193,7 +189,7 @@ class ShipmentBulkItemExecutorTest {
         assertThat(decision.reason()).isEqualTo("DOCUMENT_NO_LONGER_RETRYABLE");
         assertThat(decision.effectsWritten()).isTrue();
         assertThat(decision.mustRollBack()).isTrue();
-        org.mockito.Mockito.verifyNoInteractions(documentService, outbox, events);
+        org.mockito.Mockito.verifyNoInteractions(documentService, outbox);
     }
 
     @Test
@@ -246,7 +242,7 @@ class ShipmentBulkItemExecutorTest {
         assertThat(result.refreshed()).isTrue();
         assertThat(result.document()).isSameAs(requeued);
         InOrder order = inOrder(shipments, documents, selectionRepository, dataFetcherService, dataResolver,
-                documentService, outbox, events);
+                documentService, outbox);
         order.verify(shipments).findByIdForUpdate(shipmentId);
         order.verify(documents).findById(documentId);
         order.verify(selectionRepository).findByGeneratedDocumentIdAndActiveTrue(documentId);
@@ -256,7 +252,6 @@ class ShipmentBulkItemExecutorTest {
         order.verify(documentService).requeueForGeneration(documentId, USER);
         order.verify(outbox).saveOutboxMessage(eq(documentId), eq("DOCUMENT_GENERATION"),
                 any(DocumentGenerationMessage.class));
-        order.verify(events).publishEvent(any(DocumentGenerationMessageEvent.class));
     }
 
     @Test
@@ -315,10 +310,6 @@ class ShipmentBulkItemExecutorTest {
         assertThat(message.getValue().signatureId()).isEqualTo(signature);
         assertThat(message.getValue().attempt()).isEqualTo(4);
         assertThat(message.getValue().messageId()).isNotNull();
-        ArgumentCaptor<DocumentGenerationMessageEvent> event = ArgumentCaptor
-                .forClass(DocumentGenerationMessageEvent.class);
-        verify(events).publishEvent(event.capture());
-        assertThat(event.getValue().message()).isEqualTo(message.getValue());
     }
 
     @Test
@@ -377,7 +368,7 @@ class ShipmentBulkItemExecutorTest {
         assertThat(result.reason()).isEqualTo("SELECTION_ROWS_MISSING");
         verify(documentService, never()).replaceBulkSnapshot(any(), any());
         verify(documentService, never()).requeueForGeneration(any(), any());
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
         assertThat(document.getStatus()).isEqualTo(DocumentStatus.FAILED);
     }
 
@@ -392,7 +383,7 @@ class ShipmentBulkItemExecutorTest {
         assertThat(result.reason()).isNotBlank().matches("[A-Z_]+").doesNotContain("customers");
         assertThat(result.reason()).isEqualTo("SELECTION_INVALID");
         verify(documentService, never()).requeueForGeneration(any(), any());
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
     }
 
     // ---- the status seen under the lock ----
@@ -516,7 +507,7 @@ class ShipmentBulkItemExecutorTest {
 
         assertThat(result.status()).isEqualTo(RetryResult.Status.LOST_RACE);
         assertThat(result.refreshed()).isFalse();
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
     }
 
     @Test
@@ -529,7 +520,7 @@ class ShipmentBulkItemExecutorTest {
         RetryResult result = retryDocument(command(false, null));
 
         assertThat(result.status()).isEqualTo(RetryResult.Status.LOST_RACE);
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
     }
 
     @Test
@@ -540,7 +531,7 @@ class ShipmentBulkItemExecutorTest {
         assertThatThrownBy(() -> retryDocument(command(false, null))).isInstanceOf(ConflictException.class)
                 .hasNoCause();
 
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
     }
 
     @Test
@@ -554,7 +545,7 @@ class ShipmentBulkItemExecutorTest {
 
         assertThat(result.status()).isEqualTo(RetryResult.Status.LOST_RACE);
         verify(documentService, never()).requeueForGeneration(any(), any());
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
     }
 
     @Test
@@ -564,7 +555,7 @@ class ShipmentBulkItemExecutorTest {
         assertThatThrownBy(() -> retryDocument(command(false, null)))
                 .isInstanceOf(IllegalStateException.class);
 
-        verifyNoInteractions(outbox, events);
+        verifyNoInteractions(outbox);
     }
 
     // ---- helpers ----
@@ -572,7 +563,7 @@ class ShipmentBulkItemExecutorTest {
     private void assertNothingChanged() {
         verify(documentService, never()).replaceBulkSnapshot(any(), any());
         verify(documentService, never()).requeueForGeneration(any(), any());
-        verifyNoInteractions(outbox, events, selectionRepository, dataResolver);
+        verifyNoInteractions(outbox, selectionRepository, dataResolver);
     }
 
     private RetryCommand command(boolean wantsPdf, UUID signatureId) {

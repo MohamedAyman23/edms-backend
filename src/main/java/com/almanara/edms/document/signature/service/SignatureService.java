@@ -4,6 +4,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -11,7 +12,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.common.exception.ConflictException;
@@ -52,6 +55,14 @@ public class SignatureService
     private final SignatureMapper mapper;
     private final FileStorageService fileStorageService;
     private final AuditLogService auditLogService;
+
+    /** For the short transaction around the storage call; null (work runs as is) when built without a container. */
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
 
     // ==================== AbstractCrudService hooks ====================
 
@@ -101,7 +112,10 @@ public class SignatureService
 
     // ==================== Create (multipart) ====================
 
-    @Transactional
+    /**
+     * Not one big transaction: the image is uploaded with no database connection held, then a short transaction
+     * saves the row. If that fails, the image just uploaded is deleted (best-effort).
+     */
     public SignatureResponse create(String label, boolean setAsDefault, MultipartFile file) {
         if (label == null || label.isBlank()) {
             throw new BadRequestException("Label is required.");
@@ -109,7 +123,13 @@ public class SignatureService
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("Signature image is required.");
         }
-        String mime = file.getContentType();
+        // The real type from the content's magic bytes, not the client's claim.
+        String mime;
+        try {
+            mime = fileStorageService.detectContentType(file);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Signature must be a PNG or JPEG image.");
+        }
         if (mime == null
                 || !(mime.equalsIgnoreCase("image/png") || mime.equalsIgnoreCase("image/jpeg"))) {
             throw new BadRequestException("Signature must be a PNG or JPEG image.");
@@ -125,10 +145,33 @@ public class SignatureService
 
         // FileStorageService.uploadFile(MultipartFile, pathPrefix) handles file-size
         // validation, sanitized UUID-suffixed naming, and the actual R2 upload.
-        FileUploadResponse upload = fileStorageService.uploadFile(file, SIGNATURE_FOLDER);
-        StorageTransactionCleanup.deleteOnRollback(fileStorageService, upload.storageKey(), "signature image");
-
         String owner = currentUsername();
+        FileUploadResponse upload = fileStorageService.uploadFile(file, SIGNATURE_FOLDER);
+
+        boolean[] cleanupRegistered = { false };
+        try {
+            return StorageTransactionCleanup.inTransaction(transactionTemplate,
+                    () -> saveCreated(label, setAsDefault, owner, upload, cleanupRegistered));
+        } catch (RuntimeException e) {
+            // Failed before the rollback cleanup was registered (e.g. the transaction could not start).
+            if (!cleanupRegistered[0]) {
+                try {
+                    fileStorageService.deleteFile(upload.storageKey());
+                } catch (Exception cleanupFailure) {
+                    log.warn("Could not delete the uploaded signature image after a failed create ({})",
+                            cleanupFailure.getClass().getSimpleName());
+                }
+            }
+            throw e;
+        }
+    }
+
+    /** The short write transaction of {@link #create(String, boolean, MultipartFile)}. */
+    private SignatureResponse saveCreated(String label, boolean setAsDefault, String owner, FileUploadResponse upload,
+            boolean[] cleanupRegistered) {
+        // First, so any failure below (including the commit) deletes the image on rollback.
+        StorageTransactionCleanup.deleteOnRollback(fileStorageService, upload.storageKey(), "signature image");
+        cleanupRegistered[0] = true;
 
         Signature entity = new Signature();
         entity.setLabel(label);

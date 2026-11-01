@@ -2,6 +2,9 @@ package com.almanara.edms.shipment.enums;
 
 /**
  * Enum representing the possible statuses of a shipment.
+ * Only PLANNED, CONFIRMED, IN_TRANSIT, ARRIVED, DELIVERED and CANCELLED are part of the v1 lifecycle (see
+ * {@code ShipmentStatusPolicy}); the other values are kept because stored rows may hold them, and such a shipment
+ * can only be cancelled.
  */
 public enum ShipmentStatus {
     /** Planned but not yet confirmed. */

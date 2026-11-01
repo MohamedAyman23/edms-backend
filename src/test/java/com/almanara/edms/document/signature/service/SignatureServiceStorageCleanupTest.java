@@ -58,6 +58,8 @@ class SignatureServiceStorageCleanupTest {
     void setUp() {
         SecurityContextHolder.getContext()
                 .setAuthentication(new UsernamePasswordAuthenticationToken("alice", null, List.of()));
+        when(storage.detectContentType(any(org.springframework.web.multipart.MultipartFile.class)))
+                .thenCallRealMethod();
         when(storage.uploadFile(any(org.springframework.web.multipart.MultipartFile.class), anyString()))
                 .thenReturn(new FileUploadResponse("s.png", KEY, null, "image/png", 10L, "ok"));
         when(repository.save(any())).thenAnswer(inv -> {

@@ -34,6 +34,8 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 class R2UploadToKeyValidationTest {
 
     private static final String PDF = "application/pdf";
+    /** Content with a real PDF header (uploads are checked by magic bytes), within the 16-byte test limit. */
+    private static final String PDF_BYTES = "%PDF-1.4";
 
     private final S3Client client = mock(S3Client.class);
     private final R2FileStorageService storage = r2(client);
@@ -60,7 +62,7 @@ class R2UploadToKeyValidationTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("exceeds maximum");
         assertThatThrownBy(() -> storage.uploadFileToKey(file("a.html", "text/html", "<p>"), key))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("File type not allowed");
-        assertThatThrownBy(() -> storage.uploadFileToKey(file("a.pdf", PDF, "ok"), " "))
+        assertThatThrownBy(() -> storage.uploadFileToKey(file("a.pdf", PDF, PDF_BYTES), " "))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Storage key");
         // the same refusals as the prefix-based upload
         assertThatThrownBy(() -> storage.uploadFile(file("a.html", "text/html", "<p>"), "p"))
@@ -74,7 +76,7 @@ class R2UploadToKeyValidationTest {
                 .thenReturn(PutObjectResponse.builder().eTag("e").build());
         String key = storage.newStorageKey("shipments/gov-files/s/pdf", "certificate.pdf");
 
-        assertThat(storage.uploadFileToKey(file("certificate.pdf", PDF, "ok"), key).storageKey()).isEqualTo(key);
+        assertThat(storage.uploadFileToKey(file("certificate.pdf", PDF, PDF_BYTES), key).storageKey()).isEqualTo(key);
 
         ArgumentCaptor<PutObjectRequest> request = ArgumentCaptor.forClass(PutObjectRequest.class);
         verify(client).putObject(request.capture(), any(RequestBody.class));
@@ -126,8 +128,8 @@ class R2UploadToKeyValidationTest {
         assertThatThrownBy(() -> storage.validateUpload(file("a.html", "text/html", "<p>")))
                 .hasMessageContaining("File type not allowed");
         assertThatThrownBy(() -> storage.validateUpload(file(" ", PDF, "ok"))).hasMessageContaining("File name");
-        storage.validateUpload(file("a.pdf", PDF, "ok"));
-        storage.validateUpload(file("a.bin", null, "ok"));
+        storage.validateUpload(file("a.pdf", PDF, PDF_BYTES));
+        storage.validateUpload(file("a.pdf", null, PDF_BYTES));
         verify(client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
     }
 

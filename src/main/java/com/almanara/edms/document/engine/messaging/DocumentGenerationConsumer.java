@@ -7,6 +7,7 @@ import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
 
 import com.almanara.edms.common.config.RabbitMQConfig;
+import com.almanara.edms.common.web.StorageLogSafety;
 import com.almanara.edms.document.engine.dto.DocumentGenerationMessage;
 import com.almanara.edms.document.engine.exception.GenerationSupersededException;
 import com.almanara.edms.document.engine.exception.MissingSelectedRowsException;
@@ -72,7 +73,9 @@ public class DocumentGenerationConsumer {
             documentEngineService.validateSignatureAccess(docId, message.signatureId(), message.userId());
         } catch (IllegalArgumentException e) {
             log.error("Permanent failure for {}: {}", docId, e.getMessage());
-            generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
+            // FAILED + "<ErrorCode>: <reason>"; these messages come from our own validation, so they are kept
+            generatedDocumentService.markGenerationFailed(docId, message.attempt(),
+                    DocumentGenerationFailureRecoverer.storedError(e, true));
             return;
         }
 
@@ -85,10 +88,13 @@ public class DocumentGenerationConsumer {
                 | InvalidSignatureImageException | StorageObjectNotFoundException e) {
             // A selected row was deleted/deactivated after validation, the template reads data the selection does
             // not include, the template exceeds a resource limit, the stored signature image is unusable, or a
-            // stored object (the template file) does not exist (E2E-F12): retrying cannot help. The reason, which may
-            // name a storage key, is stored on the document and not logged (F6).
-            log.error("Permanent failure for {}: {}", docId, e.getClass().getSimpleName());
-            generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
+            // stored object (the template file) does not exist (E2E-F12): retrying cannot help. The stored reason is
+            // a safe "<ErrorCode>: <message>" (never a storage key); the full message goes to the log, except when it
+            // may name a storage key (F6).
+            log.error("Permanent failure for {}: {}{}", docId, e.getClass().getSimpleName(),
+                    StorageLogSafety.identifiesStorage(e) || e.getMessage() == null ? "" : ": " + e.getMessage());
+            generatedDocumentService.markGenerationFailed(docId, message.attempt(),
+                    DocumentGenerationFailureRecoverer.storedError(e, false)); // FAILED + safe reason
             return; // acknowledged: FAILED, no retry, no dead letter
         } catch (GenerationSupersededException e) {
             // Cancelled or deleted while rendering: the document stays as the user left it, nothing to retry.

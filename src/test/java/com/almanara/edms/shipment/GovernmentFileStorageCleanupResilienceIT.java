@@ -72,7 +72,7 @@ import io.micrometer.core.instrument.MeterRegistry;
         "app.government-files.storage-cleanup.signal-log-interval=0s" })
 class GovernmentFileStorageCleanupResilienceIT extends EdmsApiIntegrationTest {
 
-    private static final byte[] CONTENT = "government file content".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] CONTENT = "%PDF-1.4\ngovernment file content".getBytes(StandardCharsets.UTF_8);
     private static final Duration REQUEST_TARGET = Duration.ofSeconds(5);
 
     @MockitoSpyBean

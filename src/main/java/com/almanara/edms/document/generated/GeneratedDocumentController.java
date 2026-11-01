@@ -40,8 +40,8 @@ public class GeneratedDocumentController
     private final DocumentDataAccess dataAccess;
 
     /** Longest lifetime a presigned download URL may be given: a URL stays usable after its access is revoked. */
-    @Value("${app.document.presigned-url.max-seconds:3600}")
-    private long maxPresignedUrlSeconds = 3600;
+    @Value("${app.document.presigned-url.max-seconds:300}")
+    private long maxPresignedUrlSeconds = 300;
 
     @Override
     protected GeneratedDocumentService service() {

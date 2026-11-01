@@ -313,20 +313,20 @@ class GeneratedDocumentStorageProtectionTest {
     private static final String KEY = "generated/pdf/Invoice_INV-1.pdf";
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(longs = { 0, -1, 3601, Long.MAX_VALUE })
+    @org.junit.jupiter.params.provider.ValueSource(longs = { 0, -1, 301, Long.MAX_VALUE })
     void anExpiryOutsideOneSecondToTheMaximumIsRejectedBeforeAnyLookupOrStorageCall(long expirySeconds) {
         GeneratedDocumentController controller = controllerFor(KEY);
 
         assertThatThrownBy(() -> controller.getPresignedUrl(UUID.randomUUID(), expirySeconds))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("expirySeconds must be between 1 and 3600");
+                .hasMessage("expirySeconds must be between 1 and 300");
 
         verify(lastDocs, never()).findById(any());
         verifyNoInteractions(storage, selections);
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(longs = { 1, 300, 3600 })
+    @org.junit.jupiter.params.provider.ValueSource(longs = { 1, 60, 300 })
     void anExpiryWithinTheRangeIsPresignedForExactlyThatLong(long expirySeconds) {
         GeneratedDocumentController controller = controllerFor(KEY);
         when(storage.generatePresignedDownloadUrl(anyString(), any(Duration.class), anyString(), anyString()))

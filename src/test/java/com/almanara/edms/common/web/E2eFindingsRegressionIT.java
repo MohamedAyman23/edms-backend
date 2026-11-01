@@ -329,9 +329,10 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
         String base = "/shipments/" + shipment + "/government-files";
         String pdf = postMultipart(base, Map.of(), "export-REPORT.pdf", "%PDF-1.4".getBytes()).expect(200).body()
                 .get("id").asString();
-        postMultipart(base, Map.of(), "notes.txt", "notes".getBytes()).expect(200);
+        postMultipart(base, Map.of(), "notes.png", new byte[] { (byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A })
+                .expect(200);
         UUID other = createShipment();
-        postMultipart("/shipments/" + other + "/government-files", Map.of(), "other.pdf", "%PDF".getBytes())
+        postMultipart("/shipments/" + other + "/government-files", Map.of(), "other.pdf", "%PDF-1.4".getBytes())
                 .expect(200);
 
         assertThat(get(base + "/filtered").expect(200).body().get("content")).hasSize(2);
@@ -354,9 +355,9 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
         UUID other = createShipment();
         String base = "/shipments/" + mine + "/government-files";
         String otherBase = "/shipments/" + other + "/government-files";
-        String own = postMultipart(base, Map.of(), "own.pdf", "%PDF".getBytes()).expect(200).body().get("id")
+        String own = postMultipart(base, Map.of(), "own.pdf", "%PDF-1.4".getBytes()).expect(200).body().get("id")
                 .asString();
-        String foreign = postMultipart(otherBase, Map.of(), "foreign.pdf", "%PDF".getBytes()).expect(200).body()
+        String foreign = postMultipart(otherBase, Map.of(), "foreign.pdf", "%PDF-1.4".getBytes()).expect(200).body()
                 .get("id").asString();
 
         assertThat(get(base + "/" + foreign).status()).isEqualTo(404);
@@ -393,7 +394,7 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
     void f13ADeletedFileIsNotFoundOnDownload() throws Exception {
         UUID shipment = createShipment();
         String base = "/shipments/" + shipment + "/government-files";
-        String id = postMultipart(base, Map.of(), "gone.pdf", "%PDF".getBytes()).expect(200).body().get("id")
+        String id = postMultipart(base, Map.of(), "gone.pdf", "%PDF-1.4".getBytes()).expect(200).body().get("id")
                 .asString();
         assertThat(getBytes(base + "/" + id + "/download").statusCode()).isEqualTo(200);
 

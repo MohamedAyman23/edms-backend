@@ -2,6 +2,9 @@ package com.almanara.edms.file.service;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -24,9 +27,12 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -60,9 +66,9 @@ public class R2FileStorageService implements FileStorageService {
 
     @Override
     public FileUploadResponse uploadFile(byte[] content, String fileName, String contentType, String pathPrefix) {
-        validateFile(content, fileName, contentType);
+        String detectedType = validateFile(content, fileName, contentType);
 
-        return put(content, fileName, buildStorageKey(pathPrefix, fileName), contentType);
+        return put(content, fileName, buildStorageKey(pathPrefix, fileName), detectedType);
     }
 
     @Override
@@ -82,8 +88,8 @@ public class R2FileStorageService implements FileStorageService {
             log.error("Failed to read file", e);
             throw new RuntimeException("Failed to read file: " + e.getMessage());
         }
-        validateFile(content, file.getOriginalFilename(), file.getContentType());
-        return put(content, file.getOriginalFilename(), storageKey, file.getContentType());
+        String detectedType = validateFile(content, file.getOriginalFilename(), file.getContentType());
+        return put(content, file.getOriginalFilename(), storageKey, detectedType);
     }
 
     @Override
@@ -269,6 +275,33 @@ public class R2FileStorageService implements FileStorageService {
         }
     }
 
+    // ==================== LISTING ====================
+
+    @Override
+    public List<String> listKeys(String prefix, Instant olderThan) {
+        List<String> keys = new ArrayList<>();
+        String continuationToken = null;
+        try {
+            do {
+                ListObjectsV2Response page = r2Client.listObjectsV2(ListObjectsV2Request.builder()
+                        .bucket(properties.getBucketName())
+                        .prefix(prefix)
+                        .continuationToken(continuationToken)
+                        .build());
+                for (S3Object object : page.contents()) {
+                    if (object.lastModified() != null && object.lastModified().isBefore(olderThan)) {
+                        keys.add(object.key());
+                    }
+                }
+                continuationToken = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+            } while (continuationToken != null);
+        } catch (S3Exception e) {
+            log.error("R2 listing failed: {}", e.getMessage());
+            throw new RuntimeException("File listing failed: " + e.getMessage());
+        }
+        return keys;
+    }
+
     // ==================== FILE URL ====================
 
     @Override
@@ -278,12 +311,12 @@ public class R2FileStorageService implements FileStorageService {
 
     // ==================== PRIVATE HELPERS ====================
 
-    private void validateFile(MultipartFile file) {
-        UploadValidation.validate(file, maxFileSize);
+    private String validateFile(MultipartFile file) {
+        return UploadValidation.validate(file, maxFileSize);
     }
 
-    private void validateFile(byte[] content, String fileName, String contentType) {
-        UploadValidation.validate(content, fileName, contentType, maxFileSize);
+    private String validateFile(byte[] content, String fileName, String contentType) {
+        return UploadValidation.validate(content, fileName, contentType, maxFileSize);
     }
 
     private String buildStorageKey(String pathPrefix, String fileName) {

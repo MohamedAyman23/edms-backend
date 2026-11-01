@@ -66,7 +66,7 @@ class SystemRoleShipmentPurgeIT extends EdmsApiIntegrationTest {
         UUID shipment = UUID.fromString(post("/shipments", body).expect(201).body().get("id").asString());
         String files = "/shipments/" + shipment + "/government-files";
         UUID file = UUID.fromString(postMultipart(files, Map.of(), "f.pdf",
-                "x".getBytes(StandardCharsets.UTF_8)).expect(200).body().get("id").asString());
+                "%PDF-1.4".getBytes(StandardCharsets.UTF_8)).expect(200).body().get("id").asString());
         delete(files + "/" + file).expect(204);
         delete("/shipments/" + shipment).expect(204);
         return new UUID[] { shipment, file };
