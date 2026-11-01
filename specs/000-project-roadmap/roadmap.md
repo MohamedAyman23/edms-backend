@@ -34,6 +34,7 @@ named), DEFERRED (owner decision named).
 
 | Item | Value |
 |---|---|
+| Go-live status (2026-11-01) | v1 production hardening done locally: every assessment issue is closed or handed to owner, legal or operations in [go-live-closure.md](go-live-closure.md). Next: the deploy steps in `docs/deployment/production-runbook.md` (VM, TLS, restore drill, UAT, RC on an eligible JDK). Not pushed |
 | Phase | 0 — Baseline, reconciliation and continuity; baseline committed and on GitHub `main` (sections 13 and 14) |
 | Active task | 2026-10-30: Spec 015 and the test harness committed on top of `d472d05` and published to GitHub `main` (section 14.6); Spec 015 D15-17 OPEN for the committed tree (no eligible Java 21 runtime); 32 never-commit paths plus the 2026-10-30 local-only paths (14.6) untracked |
 | Next recommended action | Rerun the agreed Spec 015 suite on an eligible Java 21 build once one is available (D15-17, 14.6); C-0 closure records (0.2); an authorized operator's runtime check of the dev security changes before the shared environment uses them (section 14.2). Each needs separate explicit owner approval |
