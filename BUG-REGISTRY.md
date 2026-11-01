@@ -291,3 +291,47 @@ Inspected: `EDMS-BUG-AUDIT.md`, `SECURITY-HANDOFF.md`, `specs/004` and `specs/00
 external audit detail files (`...\reports\edms-audit\*.md`, linked from `EDMS-BUG-AUDIT.md`), specs 001/002/003/005/007/008
 contents, frontend, any database other than what S009 T004 records, CI. The 009 `tasks.md` boxes are stale (work moved
 to 010) and were not used as status.
+
+## 11. Go-Live blockers and reconciliation notes (2026-10-31, appended)
+
+Owner classification of 2026-10-31 (Spec 011 `decisions.md` §32). These IDs are kept in this section, outside the
+§1 open register, so the §2/§5 counts are unchanged and not recomputed. Tier **GL** = blocks Go-Live (owner decision;
+not a Spec 011 closure dependency). Nothing is implemented; the policy is not an implementation authorization.
+
+| ID | Module | Description | Source | Status | Evidence | Closure criteria | Next action | Tier |
+|---|---|---|---|---|---|---|---|---|
+| SEC-01 | security/actuator | Existing actuator and monitoring access in the current HEAD is not secured for Go-Live: `/actuator/health` anonymous on 8080; `/actuator/prometheus`, `/actuator/info` gated only by the company-level `SYSTEM_METRICS_READ`; no network restriction | owner 2026-10-31; Spec 011 REC-D10 | OPEN | R: Spec 011 EV-REC-5 | Platform Admin only (not Tenant/Company Admin or ordinary users), least privilege, network restriction; no temporary role; no weakened control; verified by tests and an environment check | remediation plan compatible with Spec 013 PO-1 (separate authorization) | GL |
+| GF-01 | shipment/government files | File name stored without validation; storage upload inside the database transaction can leave an orphan object (Spec 011 E2E-D14 #2) | owner 2026-10-31; REC-D11 | OPEN | R: EV-REC-6 | validated names; no orphan object after a rollback | design under separate authorization | GL |
+| GF-02 | shipment/government files | Shipment Permanent Purge must retain Government Files, references and audit/retention history until retention expires; today the rows cascade from the Shipment (`orphanRemoval`) | owner 2026-10-31; REC-D11 | OPEN | R / I: EV-REC-6 | retention independent of the Shipment, tested | design under separate authorization | GL |
+| GF-03 | shipment/government files | Concurrent rename/delete behaviour | owner 2026-10-31; REC-D11 | OPEN | R (no specific control found): EV-REC-6 | defined and tested concurrent behaviour | design under separate authorization | GL |
+| GF-04 | shipment/government files | Soft Delete must keep the R2 object (record inactive only); individual Permanent Purge only after retention expiry and authorized clearance. Today both delete the object | owner 2026-10-31; REC-D11 | OPEN | R: EV-REC-6 | policy enforced and tested | design under separate authorization | GL |
+
+**BR-009 note:** owner statement of 2026-10-31: the historical R2 key (`0cc2772`) is revoked and the repository is
+private; not independently verified; Git history is not rewritten (REC-D12). **BR-042 note** (roadmap F6): Spec 011 is
+committed and its gates passed (Spec 011 `execution-plan.md` §24.9, §25); closure is an owner decision (REC-D17).
+
+**Go-Live blocker closure (2026-10-31, appended; the GL rows above are kept as written).** Under the owner's Go-Live
+Remediation & Verification Authorization, SEC-01 and GF-01..GF-04 were remediated in the working tree (uncommitted)
+and verified; detail and limits: Spec 011 `decisions.md` §35 (REC-D28..REC-D34), `evidence.md` EV-GL-1..EV-GL-10,
+`release-readiness.md` §7.
+
+| ID | Status | Evidence | Remaining limitation (non-blocking) |
+|---|---|---|---|
+| SEC-01 | CLOSED 2026-10-31 | EV-GL-1..5 | no metrics scrape until a Platform Admin path exists (PO-1/PO-3); prod host not run |
+| GF-01 | CLOSED 2026-10-31 | EV-GL-6, -7 | real R2 not exercised (local store); ambiguous store failure not compensable |
+| GF-02 | CLOSED 2026-10-31 | EV-GL-6 | DB FK still `ON DELETE CASCADE` (raw SQL bypasses the guard) |
+| GF-03 | CLOSED 2026-10-31 | EV-GL-6 | — |
+| GF-04 | CLOSED 2026-10-31 | EV-GL-6, -7 | retention period unset (= no purge) until the owner sets it; clearance interpretation awaits owner confirmation |
+
+**Final Go-Live remediation (2026-10-31, appended; the rows above are kept as written).** Owner decisions after the
+Dynamic Role audit supersede parts of the GF-02 and GF-04 rows: a Shipment Permanent Purge removes all its Government
+Files (active and soft-deleted) and their objects through durable, retried cleanup; there is no mandatory retention
+period (`GOVERNMENT_FILE_RETENTION_PERIOD` removed); `SHIPMENT_PURGE` is held by the `ADMINISTRATOR` system role only,
+identified by the immutable `roles.system_key` (V35). Detail: Spec 011 `decisions.md` §36 (REC-D35..REC-D43),
+`evidence.md` EV-FGL-1..EV-FGL-10.
+
+| ID | Status | Evidence | Remaining limitation (non-blocking) |
+|---|---|---|---|
+| GF-02 | CLOSED 2026-10-31 (new policy: purge removes all files) | EV-FGL-4, -5 | DB FK `ON DELETE CASCADE`: a raw SQL shipment delete leaves objects without cleanup records |
+| GF-04 | CLOSED 2026-10-31 (new policy: no retention gate) | EV-FGL-4, -6 | real R2 not exercised (local store) |
+| SHIPMENT_PURGE policy | IMPLEMENTED 2026-10-31 | EV-FGL-1..3 | deployed data UNKNOWN: V35 stops if a custom role holds it (REC-D37) |

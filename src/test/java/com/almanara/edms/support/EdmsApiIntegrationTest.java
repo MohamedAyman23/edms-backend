@@ -176,7 +176,7 @@ public abstract class EdmsApiIntegrationTest {
             jdbc.update("insert into edms.users(id, username, email, password_hash, full_name) values (?,?,?,?,?)",
                     userId, ADMIN_USER, ADMIN_USER + "@example.invalid", passwordEncoder.encode(ADMIN_PASSWORD),
                     "Integration test admin");
-            jdbc.update("insert into edms.user_roles(user_id, role_id) select ?, id from edms.roles where name = 'ADMINISTRATOR'",
+            jdbc.update("insert into edms.user_roles(user_id, role_id) select ?, id from edms.roles where system_key = 'ADMINISTRATOR'",
                     userId);
         }
         adminToken = login(ADMIN_USER, ADMIN_PASSWORD);
@@ -215,6 +215,12 @@ public abstract class EdmsApiIntegrationTest {
 
     /** Multipart POST (file upload): text parts plus one file part named "file". */
     protected Response postMultipart(String path, Map<String, String> fields, String fileName, byte[] file) throws Exception {
+        return postMultipart(path, fields, fileName, "application/octet-stream", file);
+    }
+
+    /** Multipart POST whose file part declares {@code contentType}. */
+    protected Response postMultipart(String path, Map<String, String> fields, String fileName, String contentType,
+            byte[] file) throws Exception {
         String boundary = "----edms" + UUID.randomUUID();
         var out = new java.io.ByteArrayOutputStream();
         for (var field : fields.entrySet()) {
@@ -222,7 +228,7 @@ public abstract class EdmsApiIntegrationTest {
                     + "\"\r\n\r\n" + field.getValue() + "\r\n").getBytes());
         }
         out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + fileName
-                + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes());
+                + "\"\r\nContent-Type: " + contentType + "\r\n\r\n").getBytes());
         out.write(file);
         out.write(("\r\n--" + boundary + "--\r\n").getBytes());
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path))

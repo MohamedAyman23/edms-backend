@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.almanara.edms.common.config.RabbitMQConfig;
+import com.almanara.edms.common.web.StorageLogSafety;
 import com.almanara.edms.document.generated.GeneratedDocumentService;
 
 import lombok.extern.slf4j.Slf4j;
@@ -56,19 +57,20 @@ public class DocumentGenerationFailureRecoverer implements MessageRecoverer {
             documentId = documentIdOf(message);
             if (documentId == null) {
                 log.error("Generation retries exhausted for a message without a readable documentId: {}",
-                        rootMessage(cause));
+                        rootClassName(cause));
                 return;
             }
             boolean marked = documents.markGenerationFailed(documentId, attemptOf(message), rootMessage(cause));
             if (marked) {
                 log.error("Generation retries exhausted for document {}: marked FAILED ({})", documentId,
-                        rootMessage(cause));
+                        rootClassName(cause));
             } else {
                 log.warn("Generation retries exhausted for document {} but it is no longer PROCESSING on that"
                         + " attempt", documentId);
             }
         } catch (Exception e) {
-            log.error("Could not mark document {} FAILED after exhausted retries: {}", documentId, e.getMessage());
+            log.error("Could not mark document {} FAILED after exhausted retries: {}", documentId,
+                    e.getClass().getSimpleName());
         }
     }
 
@@ -104,5 +106,10 @@ public class DocumentGenerationFailureRecoverer implements MessageRecoverer {
             return "Unknown error";
         }
         return root.getClass().getSimpleName() + ": " + root.getMessage();
+    }
+
+    /** The class chain of the cause, for the log: the message may name a storage key or an original file name. */
+    private static String rootClassName(Throwable cause) {
+        return cause == null ? "Unknown error" : StorageLogSafety.classChain(cause);
     }
 }

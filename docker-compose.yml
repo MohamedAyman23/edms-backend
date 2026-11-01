@@ -49,6 +49,28 @@ services:
     networks:
       - edms-network
 
+  # S1: security state (the access-token blacklist) only. noeviction: when full, writes fail (logout answers 503)
+  # instead of silently dropping blacklisted tokens; append-only file, so the blacklist survives a restart.
+  # Not published on the host: only the app reaches it, over edms-network.
+  redis-security:
+    image: redis:7-alpine
+    container_name: edms-redis-security
+    restart: unless-stopped
+
+    command: redis-server --appendonly yes --maxmemory 64mb --maxmemory-policy noeviction
+
+    volumes:
+      - redis_security_data:/data
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+    networks:
+      - edms-network
+
   rabbitmq:
     image: rabbitmq:4.0-management-alpine
     container_name: edms-rabbitmq
@@ -59,10 +81,11 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
 
-    # Loopback only: the app reaches rabbitmq over edms-network; no remote access (BR-010)
+    # Loopback only: the app reaches rabbitmq over edms-network; no remote access (BR-010).
+    # Host ports are shifted by one: a native Windows RabbitMQ service may already own 5672/15672.
     ports:
-      - "127.0.0.1:5672:5672"
-      - "127.0.0.1:15672:15672"
+      - "127.0.0.1:5673:5672"
+      - "127.0.0.1:15673:15672"
 
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
@@ -84,10 +107,17 @@ services:
     container_name: edms-app
     restart: unless-stopped
 
+    # F7: SIGTERM starts the graceful shutdown; Docker's default of 10 s would kill it midway. Phases run one after
+    # the other: storage-cleanup worker (30 s + 5 s interrupt grace), listener containers (5 s), web drain (30 s),
+    # then the pools; 90 s covers them with margin.
+    stop_grace_period: 90s
+
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      redis-security:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -115,6 +145,8 @@ services:
       # Redis
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
+      SECURITY_REDIS_HOST: ${SECURITY_REDIS_HOST:-redis-security}
+      SECURITY_REDIS_PORT: ${SECURITY_REDIS_PORT:-6379}
 
       # RabbitMQ
       RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
@@ -164,6 +196,8 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  redis_security_data:
     driver: local
   rabbitmq_data:
     driver: local

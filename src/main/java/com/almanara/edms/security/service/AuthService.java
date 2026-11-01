@@ -82,10 +82,11 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled after initial setup");
         }
 
-        // Serialise concurrent bootstrap calls on the ADMINISTRATOR role row. The loser waits here until the
-        // winner commits, and the re-check below (a fresh READ COMMITTED snapshot) then sees the first admin.
-        Role admin = roleRepository.findByNameForUpdate("ADMINISTRATOR")
-                .orElseThrow(() -> new IllegalStateException("ADMINISTRATOR role is not seeded"));
+        // Serialise concurrent bootstrap calls on the ADMINISTRATOR system role row, found by its stable key whatever
+        // its display name. The loser waits here until the winner commits, and the re-check below (a fresh READ
+        // COMMITTED snapshot) then sees the first admin.
+        Role admin = roleRepository.findBySystemKeyForUpdate(RoleService.ADMINISTRATOR_SYSTEM_KEY)
+                .orElseThrow(() -> new IllegalStateException("ADMINISTRATOR system role is not seeded"));
         if (userRepository.count() > 0) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is disabled after initial setup");
         }

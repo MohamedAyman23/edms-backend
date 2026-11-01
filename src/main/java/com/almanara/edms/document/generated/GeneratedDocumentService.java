@@ -493,9 +493,9 @@ public class GeneratedDocumentService
     private void deleteQuietly(UUID id, String key, String what) {
         try {
             fileStorageService.deleteFile(key);
-            log.info("Deleted the {} file of document {}: {}", what, id, key);
+            log.info("Deleted the {} file of document {}", what, id);
         } catch (Exception e) {
-            log.warn("Could not delete the {} file of document {} ({}): {}", what, id, key, e.getMessage());
+            log.warn("Could not delete the {} file of document {}: {}", what, id, e.getClass().getSimpleName());
         }
     }
 

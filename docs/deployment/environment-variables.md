@@ -25,6 +25,8 @@ Generate each one (for example `openssl rand -hex 32`) and keep it in the untrac
 | `DB_PORT` | Database port | `5432` |
 | `REDIS_HOST` | Redis host | `localhost` |
 | `REDIS_PORT` | Redis port | `6379` |
+| `SECURITY_REDIS_HOST` | Host of the access-token blacklist's own Redis, run with `maxmemory-policy noeviction` (S1, [go-live-security-requirements.md](go-live-security-requirements.md)). **Required by the prod profile** (no fallback); the compose files set `redis-security`. The prod profile also refuses a host:port equal to the cache Redis (`SECURITY_REDIS_NOT_DEDICATED`). TLS and ACL users are not supported. Other profiles fall back to `REDIS_HOST` | `redis-security` in compose |
+| `SECURITY_REDIS_PORT` | Port of that Redis; required by the prod profile | `6379` in compose |
 | `RABBITMQ_HOST` | RabbitMQ host | `localhost` |
 | `RABBITMQ_PORT` | RabbitMQ port | `5672` |
 | `SPRING_PROFILES_ACTIVE` | Spring profile | `dev` |

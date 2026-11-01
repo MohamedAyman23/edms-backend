@@ -24,6 +24,7 @@ public interface RoleMapper extends EntityMapper<Role, RoleResponse, RoleRequest
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "permissions", ignore = true) // handled in service
     @Mapping(target = "userStatus", ignore = true)
+    @Mapping(target = "systemKey", ignore = true) // set by migrations only
     Role toEntity(RoleRequest request);
 
     @Override
@@ -36,5 +37,6 @@ public interface RoleMapper extends EntityMapper<Role, RoleResponse, RoleRequest
     @Mapping(target = "active", ignore = true)
     @Mapping(target = "userStatus", ignore = true)
     @Mapping(target = "permissions", ignore = true)
+    @Mapping(target = "systemKey", ignore = true)
     void updateEntityFromRequest(RoleRequest request, @MappingTarget Role entity);
 }

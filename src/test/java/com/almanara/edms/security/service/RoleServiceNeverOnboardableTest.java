@@ -71,7 +71,9 @@ class RoleServiceNeverOnboardableTest {
                 "PERMISSION_CREATE", "PERMISSION_UPDATE", "PERMISSION_DELETE", "PERMISSION_PURGE",
                 "AUDIT_READ",
                 "SETTINGS_CREATE", "SETTINGS_UPDATE", "SETTINGS_DELETE", "SYSTEM_SETTING_PURGE",
-                "SYSTEM_METRICS_READ");
+                "SYSTEM_METRICS_READ",
+                // the ADMINISTRATOR-system-role-only permission (owner decision 2026-10-31)
+                "SHIPMENT_PURGE");
     }
 
     @ParameterizedTest

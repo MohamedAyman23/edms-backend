@@ -97,7 +97,7 @@ class GeneratedDocumentRetryFailedCandidatesPostgresTest {
 
     private void inContext(Consumer<Fx> test) {
         runner().run(ctx -> {
-            V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
+            V1ChainPostgres.assertAtTarget(ctx.getBean(DataSource.class));
             JdbcTemplate jdbc = new JdbcTemplate(ctx.getBean(DataSource.class));
             test.accept(new Fx(jdbc, ctx.getBean(GeneratedDocumentRepository.class), shipment(jdbc)));
         });

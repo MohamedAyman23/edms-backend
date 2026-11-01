@@ -40,8 +40,8 @@ import com.almanara.edms.security.service.TokenBlacklistService;
 import jakarta.servlet.Filter;
 
 /**
- * F5 configuration: the shipped property files disable springdoc unless API_DOCS_ENABLED=true (prod always), keep the
- * actuator exposure and pin forwarded-header trust to none; with the real SecurityConfig, the flags really stop the
+ * F5 configuration: the shipped property files disable springdoc unless API_DOCS_ENABLED=true (prod always), expose
+ * only the status-only health (SEC-01) and pin forwarded-header trust to none; with the real SecurityConfig, the flags really stop the
  * OpenAPI endpoints.
  */
 class SecurityConfigurationPropertiesTest {
@@ -99,12 +99,19 @@ class SecurityConfigurationPropertiesTest {
     }
 
     @Test
-    void actuatorExposureIsKeptWithoutASeparateManagementPort() throws IOException {
+    void actuatorExposesStatusOnlyHealthWithoutASeparateManagementPort() throws IOException {
         for (String profile : new String[] { null, "dev", "prod" }) {
             Properties properties = effective(profile);
             assertThat(properties.getProperty("management.endpoints.web.exposure.include")).as(profile)
-                    .isEqualTo("health,info,prometheus");
+                    .isEqualTo("health");
+            assertThat(properties.getProperty("management.endpoint.health.show-details")).as(profile)
+                    .isEqualTo("never");
+            assertThat(properties.getProperty("management.endpoint.health.show-components")).as(profile)
+                    .isEqualTo("never");
             assertThat(properties.getProperty("management.server.port")).as(profile).isNull();
+            assertThat(properties.stringPropertyNames()).as(profile)
+                    .noneMatch(name -> name.startsWith("management.endpoints.web.exposure.")
+                            && !name.equals("management.endpoints.web.exposure.include"));
         }
     }
 

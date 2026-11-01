@@ -540,6 +540,7 @@ databases, stage, commit or push until I approve the specific task.
 | 2026-10-25 | That reconciliation committed as `7b8ada1` (4 files) and pushed (fast-forward `1f76839..7b8ada1`) | commit VERIFIED (`git log`); push event REPORTED (push output in the session); presence on GitHub VERIFIED (ancestor of `66a923b`, `git ls-remote`) |
 | 2026-10-25 | Monitoring archive (11 paths under `specs/013-monitoring-platform-operations/parked-impl/`) committed as `66a923b` and pushed (fast-forward `7b8ada1..66a923b`); preservation only, implementation stays PARKED | commit VERIFIED (`git log`); push event REPORTED (push output in the session); presence on GitHub VERIFIED (`git ls-remote`); sections 7.4, 14.3 |
 | 2026-10-25 | Records updated for `66a923b` (documentation only, uncommitted at the time of writing) | sections 2, 3, 7.4, 8.5, 14 |
+| 2026-10-31 | Documentation reconciliation and handover (owner instruction of 2026-10-31; documentation only, uncommitted): Spec 011 §32, transfers to Specs 012/013, Go-Live blockers SEC-01 and GF-01..GF-04, `maintainer-handover.md` | section 15; Spec 011 REC-D1..REC-D17, EV-REC-1..8 |
 
 ## 13. Direction change (2026-10-25, appended)
 
@@ -680,3 +681,42 @@ deferred. It authorizes nothing further (no release, tag, deployment, persistent
   unauthenticated API read returns 404: INFERENCE, private).
 - **Deferred, unchanged:** Spec 012 (Ledger; V33 parked, not active), Spec 013 beyond the committed baseline, Spec 014.
   Future SaaS is not authorized; tenant-scoped numbering stays a future requirement (Spec 015 decisions §2.9).
+
+## 15. Documentation reconciliation (2026-10-31, appended)
+
+Sections 1-14 remain as written; where they conflict with this section, this section records the later state. It
+authorizes nothing. Authoritative: Spec 011 `decisions.md` §32 (REC-D1..REC-D17) and `evidence.md` EV-REC-1..8.
+Consolidated handover for a new maintainer: `maintainer-handover.md` in this folder.
+
+- **HEAD** `8e7209c` on `main` (VERIFIED 2026-10-31, `git rev-parse`); `docker-compose.yml` modified (not part of
+  this work); 34 untracked paths (EV-REC-1).
+- **Spec 011:** gates passed; closure **not declared**; the owner's closure recommendation is REC-D17. Phase 4 stays
+  BLOCKED; Spec 011 closure is not Go-Live.
+- **Transfers (DEFERRED / OPEN, not resolved):** to Spec 012: O-02, L-00, DEC-04, DEC-06, DEC-07 and the Ledger part of
+  P-01 (the Ledger is independent of the baseline, EV-REC-3). To Spec 013: E2E-D11, the advanced Prometheus scraper
+  (post-Go-Live), PO-1, PO-2/2a, PO-3 (parked 8081 design), PO-4, PO-5, PO-6, MON-H0. **O-01:** destination waits for
+  the owner (REC-D4).
+- **Go-Live blockers (owner, 2026-10-31):** SEC-01 (current actuator access), GF-01..GF-04 (Government Files). Detail:
+  Spec 011 `release-readiness.md` §6.1; `BUG-REGISTRY.md` §11.
+- **Stale records of 8.3:** F1 (push record gap) recorded in Spec 011 `execution-plan.md` §25; F2 handled by
+  `release-readiness.md` §6; F15 evidence row appended (EV-REC-4), the §24.9 residual stays OPEN until the owner
+  accepts RECORDED execution (REC-D7); F6 note in `BUG-REGISTRY.md` §11. F3, F4, F5, F7, F8, F16, F17 unchanged.
+- **D2 naming:** the evidence-directory D2 is closed (D2-CLOSE, 2026-10-22); "D2 line-ending handling" (F16, BC-D9 (c))
+  stays OPEN (REC-D9).
+- **Milestone 0.2 (C-0):** commit done (`8449d19`); evidence row EV-REC-4 appended; not DONE while REC-D7 is open.
+
+**Addendum to section 15 (2026-10-31, owner decisions; Spec 011 `decisions.md` §33):** O-01 stays in Spec 013 and depends
+on DEC-07 in Spec 012 (REC-D18). C-0 stays RECORDED; the §24.9 proof question is OPEN (REC-D19). The `8e7209c` gap is
+accepted (REC-D20). EV-BC-13 temporary storage is not durable; 279 + 15 found versus 279 + 21 recorded, unresolved; a
+separately authorized preservation step is needed (REC-D21). E2E-D14 #2 maps to GF-01 only (REC-D22). Spec 011 is
+**not ready to close** (REC-D23); Phase 4 stays BLOCKED; SEC-01 and GF-01..GF-04 stay Go-Live blockers.
+
+**Addendum to section 15 (2026-10-31, later owner decisions; Spec 011 `decisions.md` §34):** C-0 / F15 / `execution-plan.md`
+§24.9 is **CLOSED** on existing retained Surefire reports, with no new test run (REC-D26, EV-REC-10; the WARN
+assertion's evaluation is an accepted INFERENCE; not PC-VERIFY evidence). Milestone 0.2 therefore meets its completion
+criteria (evidence row, test committed alone, §24.9 residual closed): **DONE** (the section 6 row, the section 3
+residual and F3/F15 are kept as written). EV-BC-13 is **CLOSED**: reference copy
+`D:\AlmanaraEDMS\spec011-evidence\baseline-closure-20261025\`, 599/599 verified, manifest SHA-256 `1fb850e0…25b8de`;
+the 279 + 21 versus 279 + 15 difference is a counting method (files versus XML), no report missing (REC-D24, REC-D25,
+EV-REC-9). Spec 011 is **not declared closed**; recommendation REC-D27 (replaces REC-D23). Phase 4 stays BLOCKED;
+SEC-01 and GF-01..GF-04 stay Go-Live blockers.

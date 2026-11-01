@@ -24,6 +24,7 @@ import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -44,8 +45,10 @@ import jakarta.servlet.Filter;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * F5: the real SecurityConfig and JWT filter chain in front of stub handlers mapped at the exact actuator paths.
- * Prometheus and info need SYSTEM_METRICS_READ; health stays public.
+ * SEC-01 (replaces F5): the real SecurityConfig and JWT filter chain in front of stub handlers mapped at the actuator
+ * paths. Only the status-only health is reachable, anonymously and from loopback only; every other actuator path is
+ * denied to every company user, including the holders of SYSTEM_METRICS_READ and of every other permission, because
+ * monitoring is Platform Admin only and no platform identity exists yet.
  */
 class ActuatorAuthorizationTest {
 
@@ -98,6 +101,26 @@ class ActuatorAuthorizationTest {
         String health() {
             return "{\"status\":\"UP\"}";
         }
+
+        @GetMapping({ "/actuator", "/actuator/health/db", "/actuator/health/liveness", "/actuator/env",
+                "/actuator/metrics", "/actuator/health/" })
+        String other() {
+            return "secret";
+        }
+    }
+
+    /** Every alternate actuator path: the discovery root, health components, endpoints never exposed, trailing slash. */
+    private static final String[] CLOSED_PATHS = { "/actuator/prometheus", "/actuator/info", "/actuator",
+            "/actuator/health/db", "/actuator/health/liveness", "/actuator/env", "/actuator/metrics",
+            "/actuator/health/" };
+
+    private static final String REMOTE = "203.0.113.7";
+
+    private static RequestPostProcessor from(String address) {
+        return request -> {
+            request.setRemoteAddr(address);
+            return request;
+        };
     }
 
     private static AnnotationConfigWebApplicationContext context;
@@ -150,40 +173,75 @@ class ActuatorAuthorizationTest {
     }
 
     @Test
-    void anonymousCallerCannotReadMetricsOrInfo() throws Exception {
-        mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized())
-                .andExpect(content().string(""));
-        mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
+    void anonymousCallerCannotReachAnyClosedPathEvenFromLoopback() throws Exception {
+        for (String path : CLOSED_PATHS) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized()).andExpect(content().string(""));
+            mvc.perform(get(path).with(from(REMOTE))).andExpect(status().isUnauthorized());
+        }
     }
 
     @Test
-    void authenticatedCallerWithoutTheMetricsPermissionIsForbidden() throws Exception {
+    void ordinaryUserIsForbiddenOnEveryClosedPath() throws Exception {
         String token = tokenFor("CUSTOMER_READ");
-
-        mvc.perform(get("/actuator/prometheus").header("Authorization", token)).andExpect(status().isForbidden());
-        mvc.perform(get("/actuator/info").header("Authorization", token)).andExpect(status().isForbidden());
+        for (String path : CLOSED_PATHS) {
+            mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+        }
     }
 
     @Test
-    void authenticatedCallerWithNoPermissionsAtAllIsForbidden() throws Exception {
+    void userWithNoPermissionsAtAllIsForbidden() throws Exception {
         String token = tokenFor();
-
-        mvc.perform(get("/actuator/prometheus").header("Authorization", token)).andExpect(status().isForbidden());
-        mvc.perform(get("/actuator/info").header("Authorization", token)).andExpect(status().isForbidden());
+        for (String path : CLOSED_PATHS) {
+            mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+        }
     }
 
+    /** The company-level permission no longer opens monitoring: it is not a Platform Admin gate. */
     @Test
-    void callerHoldingTheMetricsPermissionCanReadMetricsAndInfo() throws Exception {
+    void holderOfSystemMetricsReadIsForbidden() throws Exception {
         String token = tokenFor("SYSTEM_METRICS_READ");
+        for (String path : CLOSED_PATHS) {
+            mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden())
+                    .andExpect(content().string(org.hamcrest.Matchers.not(
+                            org.hamcrest.Matchers.containsString("jvm_"))));
+            mvc.perform(get(path).header("Authorization", token).with(from("127.0.0.1")))
+                    .andExpect(status().isForbidden());
+        }
+    }
 
-        mvc.perform(get("/actuator/prometheus").header("Authorization", token))
-                .andExpect(status().isOk())
-                .andExpect(content().string("jvm_memory_used_bytes 1"));
-        mvc.perform(get("/actuator/info").header("Authorization", token)).andExpect(status().isOk());
+    /** A Company/Tenant Admin-like role holding every administrative permission is still denied. */
+    @Test
+    void companyAdministratorHoldingEveryAdminPermissionIsForbidden() throws Exception {
+        String token = tokenFor("SYSTEM_METRICS_READ", "ROLE_CREATE", "ROLE_UPDATE", "PERMISSION_UPDATE",
+                "SETTINGS_UPDATE", "USER_CREATE", "USER_UPDATE", "SHIPMENT_PURGE");
+        for (String path : CLOSED_PATHS) {
+            mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+        }
     }
 
     @Test
-    void healthStaysPublic() throws Exception {
-        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+    void anonymousHealthIsServedFromLoopbackOnly() throws Exception {
+        mvc.perform(get("/actuator/health").with(from("127.0.0.1"))).andExpect(status().isOk())
+                .andExpect(content().string("{\"status\":\"UP\"}"));
+        mvc.perform(get("/actuator/health").with(from("::1"))).andExpect(status().isOk());
+        mvc.perform(get("/actuator/health").with(from("0:0:0:0:0:0:0:1"))).andExpect(status().isOk());
+    }
+
+    @Test
+    void healthFromAnyOtherAddressIsDenied() throws Exception {
+        for (String address : new String[] { REMOTE, "10.0.0.5", "172.17.0.1", "192.168.1.10", "fe80::1" }) {
+            mvc.perform(get("/actuator/health").with(from(address))).andExpect(status().isUnauthorized());
+        }
+        String token = tokenFor("SYSTEM_METRICS_READ");
+        mvc.perform(get("/actuator/health").header("Authorization", token).with(from(REMOTE)))
+                .andExpect(status().isForbidden());
+    }
+
+    /** Forwarded headers are never trusted: claiming loopback in them does not open health to a remote peer. */
+    @Test
+    void forwardedHeadersCannotSpoofLoopback() throws Exception {
+        mvc.perform(get("/actuator/health").with(from(REMOTE)).header("X-Forwarded-For", "127.0.0.1")
+                .header("X-Real-IP", "127.0.0.1").header("Forwarded", "for=127.0.0.1"))
+                .andExpect(status().isUnauthorized());
     }
 }

@@ -45,18 +45,6 @@ public class R2FileStorageService implements FileStorageService {
     @Value("${app.file.max-size:10MB}")
     private DataSize maxFileSize;
 
-    // ----- ALLOWED CONTENT TYPES (FIXED: added .xlsm MIME) -----
-    private static final String[] ALLOWED_CONTENT_TYPES = {
-            "application/pdf",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.ms-excel",
-            "application/vnd.ms-excel.sheet.macroEnabled.12",  // <-- .xlsm
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/octet-stream",
-            "image/png",
-            "image/jpeg"
-    };
-
     // ==================== UPLOAD ====================
 
     @Override
@@ -74,7 +62,42 @@ public class R2FileStorageService implements FileStorageService {
     public FileUploadResponse uploadFile(byte[] content, String fileName, String contentType, String pathPrefix) {
         validateFile(content, fileName, contentType);
 
-        String storageKey = buildStorageKey(pathPrefix, fileName);
+        return put(content, fileName, buildStorageKey(pathPrefix, fileName), contentType);
+    }
+
+    @Override
+    public String newStorageKey(String pathPrefix, String fileName) {
+        return buildStorageKey(pathPrefix, fileName);
+    }
+
+    /** The validation of {@link #uploadFile(MultipartFile, String)}, then the write under the given key. */
+    @Override
+    public FileUploadResponse uploadFileToKey(MultipartFile file, String storageKey) {
+        validateFile(file);
+        UploadValidation.requireKey(storageKey);
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (IOException e) {
+            log.error("Failed to read file", e);
+            throw new RuntimeException("Failed to read file: " + e.getMessage());
+        }
+        validateFile(content, file.getOriginalFilename(), file.getContentType());
+        return put(content, file.getOriginalFilename(), storageKey, file.getContentType());
+    }
+
+    @Override
+    public void validateUpload(MultipartFile file) {
+        validateFile(file);
+    }
+
+    /** {@code app.r2.api-call-timeout}: the SDK gives up on a call, retries included, after it (R2Config). */
+    @Override
+    public Duration maxCallDuration() {
+        return properties.getApiCallTimeout();
+    }
+
+    private FileUploadResponse put(byte[] content, String fileName, String storageKey, String contentType) {
         try {
             PutObjectRequest request = PutObjectRequest.builder()
                     .bucket(properties.getBucketName())
@@ -83,7 +106,7 @@ public class R2FileStorageService implements FileStorageService {
                     .build();
 
             PutObjectResponse response = r2Client.putObject(request, RequestBody.fromBytes(content));
-            log.info("File uploaded to R2: {} (ETag: {})", storageKey, response.eTag());
+            log.info("File uploaded to R2 ({} bytes)", content.length);
 
             return new FileUploadResponse(
                     fileName,
@@ -118,7 +141,7 @@ public class R2FileStorageService implements FileStorageService {
                     .build();
 
             PutObjectResponse response = r2Client.putObject(request, RequestBody.fromBytes(content));
-            log.info("File uploaded with custom key: {} (ETag: {})", storageKey, response.eTag());
+            log.info("File uploaded to R2 with a given key ({} bytes)", content.length);
 
             String fileName = storageKey.contains("/") ? storageKey.substring(storageKey.lastIndexOf("/") + 1) : storageKey;
             return new FileUploadResponse(
@@ -147,7 +170,7 @@ public class R2FileStorageService implements FileStorageService {
             ResponseBytes<GetObjectResponse> response = r2Client.getObjectAsBytes(request);
             GetObjectResponse metadata = response.response();
 
-            log.info("File downloaded from R2: {} ({} bytes)", storageKey, metadata.contentLength());
+            log.info("File downloaded from R2 ({} bytes)", metadata.contentLength());
 
             return new FileDownloadResponse(
                     response.asByteArray(),
@@ -155,7 +178,7 @@ public class R2FileStorageService implements FileStorageService {
                     metadata.contentType() != null ? metadata.contentType() : "application/octet-stream",
                     metadata.contentLength());
         } catch (NoSuchKeyException e) {
-            log.error("File not found: {}", storageKey);
+            log.error("R2 download failed: no object under the requested key");
             throw new StorageObjectNotFoundException(storageKey, e);
         } catch (S3Exception e) {
             log.error("R2 download failed: {}", e.getMessage());
@@ -195,7 +218,7 @@ public class R2FileStorageService implements FileStorageService {
 
             PresignedGetObjectRequest presignedRequest = r2Presigner.presignGetObject(presignRequest);
             String url = presignedRequest.url().toString();
-            log.debug("Generated presigned URL for {} (expires in {}s)", storageKey, expiry.getSeconds());
+            log.debug("Generated a presigned URL (expires in {}s)", expiry.getSeconds());
             return url;
         } catch (S3Exception e) {
             log.error("Failed to generate presigned URL: {}", e.getMessage());
@@ -214,7 +237,7 @@ public class R2FileStorageService implements FileStorageService {
                     .build();
 
             r2Client.deleteObject(request);
-            log.info("File deleted from R2: {}", storageKey);
+            log.info("File deleted from R2");
         } catch (S3Exception e) {
             log.error("R2 delete failed: {}", e.getMessage());
             throw new RuntimeException("File delete failed: " + e.getMessage());
@@ -256,44 +279,11 @@ public class R2FileStorageService implements FileStorageService {
     // ==================== PRIVATE HELPERS ====================
 
     private void validateFile(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("File cannot be empty");
-        }
-        if (file.getSize() > maxFileSize.toBytes()) {
-            throw new IllegalArgumentException(
-                    "File size exceeds maximum allowed: " + maxFileSize.toMegabytes() + " MB");
-        }
-        String contentType = file.getContentType();
-        if (contentType != null && !isAllowedContentType(contentType)) {
-            throw new IllegalArgumentException(
-                    "File type not allowed: " + contentType + ". Allowed: " + String.join(", ", ALLOWED_CONTENT_TYPES));
-        }
+        UploadValidation.validate(file, maxFileSize);
     }
 
     private void validateFile(byte[] content, String fileName, String contentType) {
-        if (content == null || content.length == 0) {
-            throw new IllegalArgumentException("File content cannot be empty");
-        }
-        if (fileName == null || fileName.isBlank()) {
-            throw new IllegalArgumentException("File name cannot be empty");
-        }
-        if (content.length > maxFileSize.toBytes()) {
-            throw new IllegalArgumentException(
-                    "File size exceeds maximum allowed: " + maxFileSize.toMegabytes() + " MB");
-        }
-        if (contentType != null && !isAllowedContentType(contentType)) {
-            throw new IllegalArgumentException(
-                    "File type not allowed: " + contentType + ". Allowed: " + String.join(", ", ALLOWED_CONTENT_TYPES));
-        }
-    }
-
-    private boolean isAllowedContentType(String contentType) {
-        for (String allowed : ALLOWED_CONTENT_TYPES) {
-            if (allowed.equalsIgnoreCase(contentType)) {
-                return true;
-            }
-        }
-        return false;
+        UploadValidation.validate(content, fileName, contentType, maxFileSize);
     }
 
     private String buildStorageKey(String pathPrefix, String fileName) {

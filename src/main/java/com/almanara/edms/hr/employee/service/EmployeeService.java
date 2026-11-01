@@ -40,6 +40,7 @@ import com.almanara.edms.security.entity.Role;
 import com.almanara.edms.security.entity.User;
 import com.almanara.edms.security.repository.RoleRepository;
 import com.almanara.edms.security.repository.UserRepository;
+import com.almanara.edms.security.service.LastAdministratorGuard;
 import com.almanara.edms.security.service.PermissionGrantGuard;
 import com.almanara.edms.security.service.RoleService;
 import com.almanara.edms.security.service.SessionRevocationService;
@@ -302,6 +303,9 @@ public class EmployeeService
 
         if (existing.getStatus() == Employee.EmployeeStatus.TERMINATED
                 && existing.getUserId() != null) {
+            // S2: terminating the employee must not deactivate the last active administrator
+            LastAdministratorGuard.assertNotLastActiveAdministrator(userRepository, roleRepository,
+                    existing.getUserId());
             userRepository.findById(existing.getUserId()).ifPresent(u -> {
                 u.setActive(false);
                 u.setEnabled(false);
@@ -329,6 +333,11 @@ public class EmployeeService
         }
 
         Employee.EmployeeStatus previousStatus = employee.getStatus();
+        if (employee.getUserId() != null) {
+            // S2: before any change, so a refusal leaves the employee untouched
+            LastAdministratorGuard.assertNotLastActiveAdministrator(userRepository, roleRepository,
+                    employee.getUserId());
+        }
         employee.setStatus(Employee.EmployeeStatus.TERMINATED);
         employee.setTerminationDate(terminationDate != null ? terminationDate : LocalDate.now());
         employee.setTerminationReason(reason);

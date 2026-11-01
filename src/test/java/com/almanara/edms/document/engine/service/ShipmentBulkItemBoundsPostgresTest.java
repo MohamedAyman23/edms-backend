@@ -178,7 +178,7 @@ class ShipmentBulkItemBoundsPostgresTest {
     @BeforeAll
     static void start() throws SQLException {
         lockBound = context(400, 15_000);
-        V1ChainPostgres.assertAtV34(lockBound.getBean(DataSource.class));
+        V1ChainPostgres.assertAtTarget(lockBound.getBean(DataSource.class));
         statementBound = context(300, 600);
         installTriggers();
     }

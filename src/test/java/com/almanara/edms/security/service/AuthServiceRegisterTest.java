@@ -46,7 +46,7 @@ class AuthServiceRegisterTest {
                 mock(AuditLogService.class));
         admin = new Role();
         admin.setName("ADMINISTRATOR");
-        when(roleRepository.findByNameForUpdate("ADMINISTRATOR")).thenReturn(Optional.of(admin));
+        when(roleRepository.findBySystemKeyForUpdate("ADMINISTRATOR")).thenReturn(Optional.of(admin));
         when(passwordEncoder.encode(any())).thenReturn("hash");
         when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }
@@ -72,7 +72,7 @@ class AuthServiceRegisterTest {
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
 
-        verify(roleRepository).findByNameForUpdate("ADMINISTRATOR");
+        verify(roleRepository).findBySystemKeyForUpdate("ADMINISTRATOR");
         verify(userRepository, never()).save(any());
     }
 
@@ -84,7 +84,7 @@ class AuthServiceRegisterTest {
 
         InOrder order = inOrder(userRepository, roleRepository);
         order.verify(userRepository).count();
-        order.verify(roleRepository).findByNameForUpdate("ADMINISTRATOR");
+        order.verify(roleRepository).findBySystemKeyForUpdate("ADMINISTRATOR");
         order.verify(userRepository).count();
         order.verify(userRepository).save(any());
 
@@ -115,7 +115,7 @@ class AuthServiceRegisterTest {
     @Test
     void missingAdministratorRoleFailsLoudly() {
         when(userRepository.count()).thenReturn(0L);
-        when(roleRepository.findByNameForUpdate("ADMINISTRATOR")).thenReturn(Optional.empty());
+        when(roleRepository.findBySystemKeyForUpdate("ADMINISTRATOR")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.register(request())).isInstanceOf(IllegalStateException.class);
     }

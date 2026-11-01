@@ -106,7 +106,7 @@ class ShipmentBulkReconciliationPostgresTest {
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
         DataSource dataSource = ctx.getBean(DataSource.class);
-        V1ChainPostgres.assertAtV34(dataSource);
+        V1ChainPostgres.assertAtTarget(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         statistics = ctx.getBean(EntityManagerFactory.class).unwrap(SessionFactory.class).getStatistics();
         assertThat(statistics.isStatisticsEnabled()).as("hibernate statistics").isTrue();

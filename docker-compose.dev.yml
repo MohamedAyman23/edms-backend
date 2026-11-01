@@ -33,6 +33,23 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
 
+  # S1: the security Redis takes the same password file as the cache Redis, with noeviction (base file)
+  redis-security:
+    command: ["redis-server", "/usr/local/etc/redis/redis-auth.conf", "--appendonly", "yes",
+              "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    volumes:
+      - redis_security_data_dev:/data
+      - type: bind
+        source: ./secrets/redis-auth.conf
+        target: /usr/local/etc/redis/redis-auth.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+
   rabbitmq:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
@@ -106,5 +123,6 @@ services:
 volumes:
   postgres_data_dev:
   redis_data_dev:
+  redis_security_data_dev:
   rabbitmq_data_dev:
   maven_repo_dev:

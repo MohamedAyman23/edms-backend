@@ -203,7 +203,7 @@ class ShipmentBulkRetryAllPostgresTest {
                 TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
-        V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
+        V1ChainPostgres.assertAtTarget(ctx.getBean(DataSource.class));
     }
 
     @AfterAll

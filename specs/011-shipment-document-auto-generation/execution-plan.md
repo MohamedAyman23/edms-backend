@@ -1101,3 +1101,28 @@ Any build-input change voids EV-R21-5 and the delegated acceptance record.
 
 Residuals kept open: the C-0 shutdown-test evidence gap (the test does not prove the interrupt); owner items E2E-D11
 (metrics scraper token handling) and E2E-D14.
+
+## 25. Reconciliation (2026-10-31, appended; decisions §32, evidence EV-REC-*)
+
+Sections 1-24 are unchanged. State against the committed baseline `8e7209c`:
+
+| Gate or item | State | Record |
+|---|---|---|
+| COMMIT-GATE (C-0..C-13, §7a) | DONE (§24.9) | EV-R21-8, EV-R21-10 |
+| PC-VERIFY | PASS at `a135ff9`, historical for that commit; later build-input changes listed; `8e7209c` (`pom.xml` only) has no targeted verification | EV-R21-11; REC-D15; EV-REC-8 |
+| Push / release / deployment (§24.9 row) | Pushes recorded in roadmap §12: 2026-10-21 `eefc550` (authorized, RM-D3) and 2026-10-25 `8add10d..1f76839`, `1f76839..7b8ada1`, `7b8ada1..66a923b` (push events REPORTED, remote tips VERIFIED by `git ls-remote` at the time); 2026-10-30 publication: roadmap §14.6. This closes roadmap F1 as a record gap; it grants no future push. Release and deployment: **not authorized** | REC-D8 (d)/(e)/(g), (h)/(i) |
+| §24.9 residual "C-0 shutdown-test evidence gap" | C-0 committed as `8449d19`; evidence row EV-REC-4; assertions target the interrupt path; passing execution RECORDED only. **Stays OPEN** until the owner accepts RECORDED execution | REC-D7 |
+| E2E-D11 | DEFERRED / OPEN in Spec 013 | REC-D3 |
+| E2E-D14 #1, #3-#6 | OPEN, non-blocking for Spec 011; #2 mapped to GF-01/GF-04 | REC-D6 |
+| Go-Live blockers (not Spec 011 closure dependencies) | SEC-01, GF-01..GF-04 | REC-D10, REC-D11; `release-readiness.md` §6 |
+| Spec 011 closure | **Not declared.** Recommendation for the owner | REC-D17 |
+
+**Clarification (2026-10-31, owner decisions; decisions §33):** E2E-D14 #2 maps to GF-01 only; GF-04 is a separate
+lifecycle relationship, not a direct mapping (REC-D22). C-0 stays RECORDED and the §24.9 proof question OPEN (REC-D19).
+The `8e7209c` verification gap is accepted by the owner (REC-D20). Spec 011 closure: not ready (REC-D23).
+
+**Clarification (2026-10-31, later owner decisions; decisions §34):** the §24.9 residual "C-0 shutdown-test evidence
+gap" is **CLOSED** on existing retained Surefire reports, with no new test run (REC-D26, EV-REC-10; the WARN assertion's
+evaluation is an accepted INFERENCE; these runs are not PC-VERIFY evidence). EV-BC-13 preservation is closed by the
+accepted copy `D:\AlmanaraEDMS\spec011-evidence\baseline-closure-20261025\` and the count reconciliation (REC-D24,
+REC-D25, EV-REC-9). Spec 011 closure: **not declared**; recommendation REC-D27 (replaces REC-D23).

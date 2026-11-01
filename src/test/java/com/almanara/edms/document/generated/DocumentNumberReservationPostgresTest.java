@@ -134,7 +134,7 @@ class DocumentNumberReservationPostgresTest {
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
         // fresh database: V1-V32 and V34, no version 33 (parked ledger), no ledger tables
-        V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
+        V1ChainPostgres.assertAtTarget(ctx.getBean(DataSource.class));
     }
 
     @AfterAll

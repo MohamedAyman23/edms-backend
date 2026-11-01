@@ -166,17 +166,26 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
             }
         }
 
+        Set<Role> roles = null;
+        if (request.roleIds() != null) {
+            roles = validateAndGetRoles(request.roleIds());
+            assertCanAssignRoles(existing.getId(), existing.getRoles(), roles);
+            // S2: a role set without the system role must not remove the last active administrator; checked after
+            // validation and authorization, before anything is changed (LastAdministratorGuard)
+            if (roles.stream().noneMatch(role -> role.isSystemRole(RoleService.ADMINISTRATOR_SYSTEM_KEY))) {
+                LastAdministratorGuard.assertNotLastActiveAdministrator(repository, roleRepository, id);
+            }
+        }
+
         mapper.updateEntityFromRequest(request, existing);
 
         boolean passwordChanged = request.password() != null && !request.password().isBlank();
         if (passwordChanged) {
             existing.setPasswordHash(passwordEncoder.encode(request.password()));
         }
-        if (request.roleIds() != null) {
+        if (roles != null) {
             // Roles/permissions are loaded live on every request, so a role change applies immediately
             // without forcing the user to log in again.
-            Set<Role> roles = validateAndGetRoles(request.roleIds());
-            assertCanAssignRoles(existing.getId(), existing.getRoles(), roles);
             existing.setRoles(roles);
         }
 
@@ -206,6 +215,9 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
         if (user.getId().equals(PermissionGrantGuard.currentUserId())) {
             throw new ConflictException("You can't change the status of your own account.");
         }
+        if (status != UserStatusRequest.AccountStatus.ENABLED) {
+            LastAdministratorGuard.assertNotLastActiveAdministrator(repository, roleRepository, id); // S2
+        }
         switch (status) {
             case ENABLED -> {
                 user.setEnabled(true);
@@ -228,6 +240,7 @@ public class UserService extends AbstractCrudService<User, UUID, UserResponse, U
     public void delete(UUID id) {
         log.debug("Soft-deleting user: {}", id);
         User user = getOrThrow(id);
+        LastAdministratorGuard.assertNotLastActiveAdministrator(repository, roleRepository, id); // S2
 
         // Belt and braces: even if soft-deleted rows were ever visible to a query, the account is disabled
         // and every session is revoked in the same transaction.

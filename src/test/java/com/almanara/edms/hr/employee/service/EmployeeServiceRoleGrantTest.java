@@ -119,6 +119,22 @@ class EmployeeServiceRoleGrantTest {
         verify(userRepository, never()).save(any());
     }
 
+    /** Owner decision 2026-10-31: SHIPMENT_PURGE belongs to the ADMINISTRATOR system role only. */
+    @Test
+    void hrCannotGrantARoleCarryingShipmentPurgeEvenWhenTheyHoldIt() {
+        Permission purge = new Permission();
+        purge.setId(UUID.randomUUID());
+        purge.setName("SHIPMENT_PURGE");
+        clerk.getPermissions().add(purge);
+        authenticateWith("EMPLOYEE_CREATE", "SHIPMENT_READ", "INVOICE_READ", "SHIPMENT_PURGE");
+
+        assertThatThrownBy(() -> service.create(request()))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("Role 'CLERK' carries system-level permissions [SHIPMENT_PURGE]"
+                        + " and cannot be assigned via employee onboarding.");
+        verify(userRepository, never()).save(any());
+    }
+
     @Test
     void hrCannotGrantARoleCarryingAuditReadLikeTheSeededManagementRole() {
         // DOC-GAP-12 (decisions 23): seeded MANAGEMENT is flagged hr_assignable but holds AUDIT_READ; HR onboarding

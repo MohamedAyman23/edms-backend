@@ -2,13 +2,16 @@ package com.almanara.edms.shipment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,7 +24,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.almanara.edms.audit.service.AuditLogService;
 import com.almanara.edms.containertype.ContainerTypeRepository;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
@@ -37,6 +43,7 @@ import com.almanara.edms.shipment.mapper.GovernmentFileMapper;
 import com.almanara.edms.shipment.repository.ContainerRepository;
 import com.almanara.edms.shipment.repository.GovernmentFileRepository;
 import com.almanara.edms.shipment.repository.ShipmentRepository;
+import com.almanara.edms.shipment.service.GovernmentFileStorageCleanupService.UploadIntent;
 
 /**
  * BR-014: ShipmentResponse embeds containers and government files and is cached ("shipment", "shipmentList"), so
@@ -94,9 +101,20 @@ class ShipmentChildWriteCacheEvictionTest {
         }
 
         @Bean
+        GovernmentFileStorageCleanupService governmentFileStorageCleanupService() {
+            GovernmentFileStorageCleanupService cleanups = mock(GovernmentFileStorageCleanupService.class);
+            when(cleanups.record(any(), any(), any(), any())).thenAnswer(i -> UUID.randomUUID());
+            when(cleanups.recordUploadIntent(any(), any())).thenAnswer(i -> new UploadIntent(UUID.randomUUID(),
+                    Instant.now().plusSeconds(300)));
+            return cleanups;
+        }
+
+        @Bean
         GovernmentFileService governmentFileService(GovernmentFileRepository repo, GovernmentFileMapper mapper,
-                ShipmentRepository shipments, FileStorageService storage) {
-            return new GovernmentFileService(repo, mapper, shipments, storage);
+                ShipmentRepository shipments, FileStorageService storage, GovernmentFileStorageCleanupService cleanups) {
+            return new GovernmentFileService(repo, mapper, shipments, storage, cleanups,
+                    mock(GovernmentFileStorageCleanupWorker.class), mock(AuditLogService.class),
+                    mock(PlatformTransactionManager.class));
         }
     }
 
@@ -109,6 +127,17 @@ class ShipmentChildWriteCacheEvictionTest {
     @Autowired FileStorageService storage;
     @Autowired ContainerMapper containerMapper;
     @Autowired GovernmentFileMapper govFileMapper;
+
+    /** Upload and purge register transaction callbacks (GF-01, durable cleanup); the services here run without a database. */
+    @BeforeEach
+    void startSynchronization() {
+        TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @AfterEach
+    void clearSynchronization() {
+        TransactionSynchronizationManager.clearSynchronization();
+    }
 
     @BeforeEach
     void seedCaches() {
@@ -133,8 +162,16 @@ class ShipmentChildWriteCacheEvictionTest {
         deleted.setActive(false);
         deleted.setStorageKey("k");
         deleted.setShipment(shipment);
+        deleted.setCreatedAt(Instant.EPOCH);
         when(govFileRepo.findDeletedById(any())).thenReturn(Optional.of(deleted));
-        when(shipmentRepo.findById(any())).thenReturn(Optional.of(new Shipment()));
+        when(govFileRepo.findByIdForUpdate(any())).thenReturn(Optional.of(file));
+        doAnswer(i -> {
+            GovernmentFile saved = i.getArgument(0);
+            saved.setId(UUID.randomUUID());
+            return saved;
+        }).when(govFileRepo).saveAndFlush(any());
+        when(shipmentRepo.findById(any())).thenReturn(Optional.of(shipment));
+        when(shipmentRepo.findByIdForUpdate(any())).thenReturn(Optional.of(shipment));
         when(containerMapper.toEntity(any())).thenReturn(new Container());
         when(containerMapper.toResponse(any())).thenReturn(mock(ContainerResponse.class));
         when(govFileMapper.toResponse(any())).thenReturn(mock(GovernmentFileResponse.class));
@@ -177,14 +214,15 @@ class ShipmentChildWriteCacheEvictionTest {
         MultipartFile file = mock(MultipartFile.class);
         when(file.getOriginalFilename()).thenReturn("a.pdf");
         when(file.getContentType()).thenReturn("application/pdf");
-        when(storage.uploadFile(any(), any())).thenReturn(mock(FileUploadResponse.class));
+        when(storage.newStorageKey(any(), any())).thenReturn("k");
+        when(storage.uploadFileToKey(any(), any())).thenReturn(mock(FileUploadResponse.class));
         govFiles.uploadFile(ID, file, "d");
         assertBothEvicted();
     }
 
     @Test
     void governmentFileUpdateEvicts() {
-        govFiles.update(ID, mock(GovernmentFileRequest.class));
+        govFiles.update(ID, new GovernmentFileRequest("renamed.pdf", "PDF", "d"));
         assertBothEvicted();
     }
 
@@ -197,9 +235,13 @@ class ShipmentChildWriteCacheEvictionTest {
     @Test
     void governmentFilePurgeEvicts() {
         GovernmentFile inactive = new GovernmentFile();
+        inactive.setId(ID);
         inactive.setActive(false);
         inactive.setStorageKey("k");
+        inactive.setShipment(shipmentRepo.findById(ID).orElseThrow());
         when(govFileRepo.findById(any())).thenReturn(Optional.of(inactive));
+        // L7: the id-only purge locks the row like the shipment-scoped one
+        when(govFileRepo.findByIdForUpdate(any())).thenReturn(Optional.of(inactive));
         govFiles.purge(ID);
         assertBothEvicted();
     }
@@ -208,7 +250,7 @@ class ShipmentChildWriteCacheEvictionTest {
 
     @Test
     void governmentFileScopedUpdateEvicts() {
-        govFiles.update(ID, ID, mock(GovernmentFileRequest.class));
+        govFiles.update(ID, ID, new GovernmentFileRequest("renamed.pdf", "PDF", "d"));
         assertBothEvicted();
     }
 
@@ -221,9 +263,13 @@ class ShipmentChildWriteCacheEvictionTest {
     @Test
     void governmentFileScopedPurgeEvicts() {
         GovernmentFile inactive = new GovernmentFile();
+        inactive.setId(ID);
         inactive.setActive(false);
         inactive.setStorageKey("k");
+        inactive.setShipment(shipmentRepo.findById(ID).orElseThrow());
+        inactive.setCreatedAt(Instant.EPOCH);
         when(govFileRepo.findById(any())).thenReturn(Optional.of(inactive));
+        when(govFileRepo.findByIdForUpdate(any())).thenReturn(Optional.of(inactive));
         govFiles.purge(ID, ID);
         assertBothEvicted();
     }

@@ -150,3 +150,27 @@ DEC-06 is not a node: it matters only inside L-00.
 
 ## Status of old numbering
 Old T001–T049 are not carried forward as tasks; their mapping is in plan.md section 10. Old checked boxes are not evidence.
+
+## Reconciliation note (2026-10-31, appended; no box changed)
+
+Dispositions of the optional and conditional tasks (decisions §32; nothing above is edited, and the `deps` block is
+unchanged). None of these is on the required path, and none is done or decided by this note:
+
+| Task | Disposition | Record |
+|---|---|---|
+| O-01 | OPEN / DEFERRED; receiving spec **pending owner confirmation** (instruction says Spec 013; its prerequisite DEC-07 goes to Spec 012) | decisions REC-D4 |
+| O-02 | DEFERRED / OPEN, transferred to Spec 012 | decisions REC-D2; Spec 012 `decisions.md` §6 |
+| O-03 | OPEN; grant question for non-administrator roles, deployment usability only | decisions REC-D14 |
+| L-00 | DEFERRED / OPEN, transferred to Spec 012 (with DEC-04, DEC-06) | decisions REC-D2 |
+| P-01 (`final-plan.md` §8) | Ledger disposition DEFERRED / OPEN, transferred to Spec 012; no longer a Spec 011 closure dependency | decisions REC-D5; `evidence.md` EV-REC-3 |
+
+Release state since 2026-10-21: G-RELEASE, PC-DRY, COMMIT-GATE and PC-VERIFY passed (`execution-plan.md` §24.9;
+roadmap F4: the boxes above stay as they are). Closure recommendation: decisions REC-D17.
+
+**Clarification (2026-10-31, owner decisions; decisions §33):** O-01 stays assigned to Spec 013 (DEFERRED / OPEN) and
+depends on DEC-07 in Spec 012 (REC-D18); the "pending owner confirmation" entry above is answered. Closure
+recommendation: REC-D23 (replaces REC-D17).
+
+**Clarification (2026-10-31, later owner decisions; decisions §34):** C-0 / §24.9 and EV-BC-13 are closed (REC-D24..
+REC-D26). Closure recommendation: REC-D27 (replaces REC-D23); Spec 011 is not declared closed. The boxes above stay as
+they are (roadmap F4).

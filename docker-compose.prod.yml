@@ -57,6 +57,13 @@ services:
 
     restart: unless-stopped
 
+  # S1: noeviction security Redis (base file); its own production volume
+  redis-security:
+    volumes:
+      - redis_security_data_prod:/data
+
+    restart: unless-stopped
+
   rabbitmq:
     volumes:
       - rabbitmq_data_prod:/var/lib/rabbitmq
@@ -66,4 +73,5 @@ services:
 volumes:
   postgres_data_prod:
   redis_data_prod:
+  redis_security_data_prod:
   rabbitmq_data_prod:

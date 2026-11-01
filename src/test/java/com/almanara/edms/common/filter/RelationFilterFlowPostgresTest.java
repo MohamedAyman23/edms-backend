@@ -62,6 +62,7 @@ import com.almanara.edms.shipment.mapper.ContainerMapper;
 import com.almanara.edms.shipment.mapper.ShipmentMapperImpl;
 import com.almanara.edms.shipment.repository.ShipmentRepository;
 import com.almanara.edms.shipment.service.ContainerService;
+import com.almanara.edms.shipment.service.GovernmentFileService;
 import com.almanara.edms.shipment.service.ShipmentService;
 import com.almanara.edms.shippingline.ShippingLineRepository;
 import com.almanara.edms.shippingterm.ShippingTermRepository;
@@ -224,7 +225,7 @@ class RelationFilterFlowPostgresTest {
                 context.getBean(ShippingTermRepository.class), context.getBean(ShippingLineRepository.class),
                 context.getBean(FreightForwarderRepository.class), context.getBean(GeneratedDocumentRepository.class),
                 mock(ContainerService.class), mock(ContainerMapper.class), mock(SequenceNumberService.class),
-                context.getBean(ContainerTypeRepository.class));
+                context.getBean(ContainerTypeRepository.class), mock(GovernmentFileService.class));
         return new Fixture(service, new TransactionTemplate(context.getBean(PlatformTransactionManager.class)), a, b);
     }
 

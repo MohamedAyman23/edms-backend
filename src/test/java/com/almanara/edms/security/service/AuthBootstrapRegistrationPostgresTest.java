@@ -155,7 +155,7 @@ class AuthBootstrapRegistrationPostgresTest {
             try {
                 // "winner": takes the role lock, is slow, then commits the first admin
                 Future<?> winner = executor.submit(() -> tx.executeWithoutResult(status -> {
-                    var admin = roleRepository.findByNameForUpdate("ADMINISTRATOR").orElseThrow();
+                    var admin = roleRepository.findBySystemKeyForUpdate("ADMINISTRATOR").orElseThrow();
                     lockHeld.countDown();
                     await(release);
                     User first = new User();

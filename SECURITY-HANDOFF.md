@@ -241,3 +241,69 @@ Numbering note: this work extends **BR-033** (dependency advisories) and adds **
 - **Coverage limitation (verified):** no test references `RuntimeValuesConverter`; `ShipmentDocumentIT.documentLinksToShipmentAndUnsyncFreezesShipmentData` exercises the write path only, so the converter read path and a round trip are not demonstrably covered.
 - **BR-033 Option B (2026-10-11; working tree only, NOT committed, NOT pushed; `pom.xml` is the only changed file):** parent `spring-boot-starter-parent` 4.1.0 to 4.1.1 and `<tomcat.version>11.0.25</tomcat.version>` (Boot 4.1.1 manages Tomcat 11.0.24, below the 11.0.25 fix). The Jackson pins above are unchanged and must stay: Boot 4.1.1's own Jackson 3.1.5 and 2.21.5 still match OSV advisories. Verified: tree shows Tomcat core, EL and WebSocket 11.0.25, Jackson 3.1.7 and 2.21.7; compile exit 0; full suite 1,711 tests, 0 failures/errors/skips; `*IT` 40 tests, 0 failures/errors/skips on disposable PostgreSQL/Redis; `JacksonNumericStringCveTest` 3/3 in the full run. Not verified: no full-tree OSV rescan after the upgrade; Tomcat behaviour in Dev/Production. Still open: `amqp-client` 5.30.0 (10 advisories), Batik 1.14, Xalan 2.7.2, and reachability of the remaining version matches. The historical `dependencies.md` is missing; the assessment was rebuilt from the current tree. BR-033 stays UNVERIFIED, not closed. Details: `BUG-REGISTRY.md` BR-033.
 - **State:** the pins and `JacksonNumericStringCveTest.java` are committed in `09be728` on `main` (`fix(security): pin Jackson BOMs to patched versions`), not pushed. This documentation is separate from that dependency-fix commit. Its current state is not recorded here: `git status` shows whether it is staged or modified, and `git log -- BUG-REGISTRY.md SECURITY-HANDOFF.md` shows whether it has been committed.
+
+## 9. Update 2026-10-31 — Go-Live security blockers and the historical R2 key (documentation only)
+
+Source: owner instruction of 2026-10-31, recorded in Spec 011 `decisions.md` §32 (REC-D10..REC-D12) with evidence
+EV-REC-5 and EV-REC-6. Sections 1-8 are unchanged. Nothing was implemented.
+
+- **SEC-01 (Go-Live blocker).** The current HEAD exposes actuator as section 2 (F5) and line 80 describe:
+  `/actuator/health` anonymous on the application port 8080; `/actuator/prometheus` and `/actuator/info` gated only by
+  `SYSTEM_METRICS_READ`, a company-level permission seeded to `ADMINISTRATOR` (V23) and grantable by role
+  administration; no network restriction; the prod overlay publishes 8080. Owner requirement: before Go-Live, these
+  endpoints are fully secured; future metrics/monitoring access is Platform Admin only (not Tenant Admin, Company
+  Admin or ordinary users), with least privilege and network restriction. No temporary role may be invented and no
+  control weakened, and the exposure is not deferred because the platform identity (Spec 013 PO-1) does not exist
+  yet. Next: a remediation plan compatible with PO-1, separately authorized.
+- **GF-01..GF-04 (Go-Live blockers; owner policy).** GF-01 file-name validation and orphan uploads; GF-02 a Shipment
+  Permanent Purge must retain its Government Files, references and audit/retention history until legal or
+  contractual retention expires; GF-03 concurrent rename/delete; GF-04 Soft Delete keeps the R2 object and only marks
+  the record inactive, physical deletion needs retention expiry and authorized clearance. The current code deletes the
+  R2 object on soft delete and purge and cascades government-file rows from the Shipment (EV-REC-6). Detail:
+  Spec 011 `release-readiness.md` §6.1.
+- **Historical R2 key (BR-009).** Owner statement of 2026-10-31: the key disclosed in Git history (`0cc2772`) is
+  revoked and the repository is private. Not independently verified. History is not rewritten and nothing is
+  force-pushed.
+
+### Go-Live blocker remediation (2026-10-31, appended; the bullets above are kept as written)
+
+- **SEC-01: CLOSED (working tree, uncommitted).** `/actuator` and `/actuator/**` are denied to every company user,
+  including `ADMINISTRATOR` and holders of `SYSTEM_METRICS_READ` (which now opens nothing). Only the status-only
+  `/actuator/health` is served, anonymously, to a loopback TCP peer (the compose healthcheck); forwarded headers stay
+  untrusted. Web exposure is `health` only. Verified by unit matrix, real HTTP including a real non-loopback
+  connection, and the DEV compose topology (Spec 011 `evidence.md` EV-GL-1..5). Consequence: no metrics scrape until a
+  Platform Admin path exists (Spec 013 PO-1/PO-3).
+- **GF-01..GF-04: CLOSED (working tree, uncommitted).** Name validation before storage; the stored object is deleted
+  when the upload's transaction rolls back; Shipment purge refused while any government file exists (shipment row
+  lock shared with upload); file row lock for rename/delete/purge; Soft Delete keeps the object; purge needs
+  soft-deleted + `SHIPMENT_PURGE` + expired `GOVERNMENT_FILE_RETENTION_PERIOD` (unset = never). Verified on real
+  PostgreSQL with the local-file-system store, not on R2 (EV-GL-6, -7, -10). Decisions: Spec 011 §35.
+
+### Final Go-Live remediation (2026-10-31, appended; the bullets above are kept as written)
+
+- **System-role identity.** The `ADMINISTRATOR` role is identified by the immutable `roles.system_key` (V35), not by
+  its display name: the database refuses any change of the key and any delete of the system role; no API sets it.
+  The display name may change; the role's permissions, HR flag and existence stay protected.
+- **`SHIPMENT_PURGE`** is held by the system role only: no role API (create, update, add, patch, remove) leaves it on a
+  custom role, whoever the caller is, and HR onboarding refuses any role carrying it. V35 stops, naming the roles, if a
+  deployed database already has a custom role holding it (owner remediation; not inspected anywhere: UNKNOWN).
+- **Government Files.** The retention gate and `GOVERNMENT_FILE_RETENTION_PERIOD` are removed (owner decision); a
+  Shipment purge removes all its files; objects are deleted only after the commit, through durable records retried
+  with backoff (V36). Lifecycle operations are audited without file names or content. Verified on real PostgreSQL with
+  the local-file-system store, not on R2. Detail: Spec 011 `decisions.md` §36, `evidence.md` EV-FGL-1..EV-FGL-10.
+
+### Government File storage-cleanup hardening (2026-10-31, appended; the bullets above are kept as written)
+
+- **SEC-01 unchanged.** The cleanup's signals are log markers (`GF_STORAGE_CLEANUP_*`) and meters that stay in the
+  meter registry; no actuator, Prometheus or other endpoint was opened. Serving metrics still needs a Platform Admin
+  path (Spec 013); until then alerting is log-based (runbook §2), and no alert is operational until configured and
+  tested in the log platform.
+- **No new administrative surface.** Cleanup rows have no API or UI; inspection and re-drive are SQL through the
+  environment's change process (runbook §3, §4). No application role, including `ADMINISTRATOR`, can reach them.
+- **Logs and audit** carry ids, reasons, counts and exception class names only: never a storage key, file name, file
+  content or credential (the store's error message stays in the access-controlled `last_error` column).
+- **R2 calls are bounded** by explicit timeouts (`app.r2.*`, defaults 5 s connect, 60 s per attempt, 120 s per call
+  including SDK retries). Not verified against the real R2 endpoint.
+- **V37:** a shipment row with Government File rows can no longer be deleted directly (FK `ON DELETE RESTRICT`), so a
+  manual or tooling delete cannot drop file rows without their cleanup records. Detail: Spec 011 `decisions.md` §37,
+  `government-file-storage-cleanup-runbook.md`, `release-notes-v37-v38.md`.

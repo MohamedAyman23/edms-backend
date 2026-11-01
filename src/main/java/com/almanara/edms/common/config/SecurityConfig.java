@@ -19,6 +19,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -27,7 +29,9 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.util.matcher.IpAddressMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -48,6 +52,16 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins}")
     private String allowedOrigins;
 
+    private static final IpAddressMatcher LOOPBACK_V4 = new IpAddressMatcher("127.0.0.0/8");
+    private static final IpAddressMatcher LOOPBACK_V6 = new IpAddressMatcher("::1");
+
+    /** The TCP peer is the loopback interface (forwarded headers are never trusted, so it cannot be spoofed). */
+    private static final AuthorizationManager<RequestAuthorizationContext> LOOPBACK_ONLY = (authentication,
+            context) -> {
+        String peer = context.getRequest().getRemoteAddr();
+        return new AuthorizationDecision(LOOPBACK_V4.matches(peer) || LOOPBACK_V6.matches(peer));
+    };
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -58,9 +72,13 @@ public class SecurityConfig {
                         // The container's error page for a status already decided (it carries no data); without
                         // this, an error re-dispatch runs without the JWT filter and is answered 401 (E2E-F3).
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/actuator/health", "/v3/api-docs/**", "/swagger-ui/**").permitAll()
+                        // SEC-01: the container healthcheck's status-only health, from loopback only. Every other
+                        // actuator path is closed to every company user: monitoring is Platform Admin only, and no
+                        // platform identity exists yet (Spec 013 PO-1), so SYSTEM_METRICS_READ no longer opens it.
+                        .requestMatchers("/actuator/health").access(LOOPBACK_ONLY)
+                        .requestMatchers("/actuator", "/actuator/**").denyAll()
+                        .requestMatchers("/v3/api-docs/**", "/swagger-ui/**").permitAll()
                         .requestMatchers("/api/v1/auth/**").permitAll()
-                        .requestMatchers("/actuator/prometheus", "/actuator/info").hasAuthority("SYSTEM_METRICS_READ")
                         .anyRequest().authenticated())
                 // 503 when the token blacklist is unavailable; otherwise missing, expired or invalid token → 401,
                 // so clients can tell "sign in again / refresh" apart from "not permitted".

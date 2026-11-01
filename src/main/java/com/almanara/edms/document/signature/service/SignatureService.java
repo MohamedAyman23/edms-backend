@@ -28,6 +28,7 @@ import com.almanara.edms.document.signature.mapper.SignatureMapper;
 import com.almanara.edms.document.signature.repository.SignatureRepository;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.file.service.StorageTransactionCleanup;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -125,6 +126,7 @@ public class SignatureService
         // FileStorageService.uploadFile(MultipartFile, pathPrefix) handles file-size
         // validation, sanitized UUID-suffixed naming, and the actual R2 upload.
         FileUploadResponse upload = fileStorageService.uploadFile(file, SIGNATURE_FOLDER);
+        StorageTransactionCleanup.deleteOnRollback(fileStorageService, upload.storageKey(), "signature image");
 
         String owner = currentUsername();
 
@@ -221,20 +223,19 @@ public class SignatureService
                     "Signature must be soft-deleted before it can be purged: " + id);
         }
 
-        try {
-            fileStorageService.deleteFile(sig.getStorageKey());
-        } catch (Exception e) {
-            // Storage deletes are best-effort — an orphan blob is preferable
-            // to blocking the DB cleanup if R2 is temporarily unreachable.
-            log.warn("Failed to delete signature image from storage: {}", e.getMessage());
-            throw new ConflictException(
-                    "Failed to delete signature image from storage: " + e.getMessage(), e);
-        }
-
         repository.delete(sig);
         repository.flush();
 
         auditLogService.logAction("Signature", id.toString(), "PURGE", sig.getLabel(), null);
+
+        // Last, so the object is deleted only after every database step succeeded: a failure above rolls
+        // the transaction back with the object still in place, and a failure here rolls it back too.
+        try {
+            fileStorageService.deleteFile(sig.getStorageKey());
+        } catch (Exception e) {
+            log.warn("Failed to delete signature image from storage ({})", e.getClass().getSimpleName());
+            throw new ConflictException("Failed to delete signature image from storage.", e);
+        }
     }
 
     // ==================== Owner-scoped reads ====================

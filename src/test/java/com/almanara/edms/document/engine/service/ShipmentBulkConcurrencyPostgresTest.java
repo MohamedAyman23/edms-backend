@@ -81,6 +81,7 @@ import com.almanara.edms.document.selection.ShipmentGenerationAccess;
 import com.almanara.edms.document.signature.service.SignatureService;
 import com.almanara.edms.document.type.DocumentTypeReadiness;
 import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.shipment.config.GovernmentFileStorageCleanupProperties;
 import com.almanara.edms.shipment.dto.BulkItemOutcome;
 import com.almanara.edms.shipment.dto.ShipmentBulkGenerationRequest;
 import com.almanara.edms.shipment.dto.ShipmentBulkGenerationResponse;
@@ -92,6 +93,9 @@ import com.almanara.edms.shipment.mapper.GovernmentFileMapperImpl;
 import com.almanara.edms.shipment.mapper.ShipmentMapperImpl;
 import com.almanara.edms.shipment.repository.ShipmentRepository;
 import com.almanara.edms.shipment.service.ContainerService;
+import com.almanara.edms.shipment.service.GovernmentFileService;
+import com.almanara.edms.shipment.service.GovernmentFileStorageCleanupService;
+import com.almanara.edms.shipment.service.GovernmentFileStorageCleanupWorker;
 import com.almanara.edms.shipment.service.ShipmentCustomValuesService;
 import com.almanara.edms.shipment.service.ShipmentDocumentSelectionService;
 import com.almanara.edms.shipment.service.ShipmentDocumentSelectionService.Caller;
@@ -165,7 +169,9 @@ class ShipmentBulkConcurrencyPostgresTest {
             AuditLogService.class, ShipmentCustomValuesService.class, ShipmentBulkGenerationService.class,
             DocumentGenerationController.class, ShipmentDocumentSelectionService.class, ShipmentService.class,
             ShipmentMapperImpl.class, ContainerMapperImpl.class, GovernmentFileMapperImpl.class,
-            ContainerService.class, SequenceNumberService.class })
+            ContainerService.class, SequenceNumberService.class, GovernmentFileService.class,
+            GovernmentFileStorageCleanupService.class, GovernmentFileStorageCleanupWorker.class,
+            GovernmentFileStorageCleanupProperties.class })
     static class TestConfig {
 
         @Bean
@@ -245,7 +251,7 @@ class ShipmentBulkConcurrencyPostgresTest {
                 TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
-        V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
+        V1ChainPostgres.assertAtTarget(ctx.getBean(DataSource.class));
     }
 
     @AfterAll

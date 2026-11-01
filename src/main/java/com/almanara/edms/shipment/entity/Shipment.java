@@ -188,9 +188,11 @@ public class Shipment extends BaseEntity {
     private Set<GeneratedDocument> documents = new HashSet<>();
 
     /**
-     * Government files uploaded for this shipment.
+     * Government files uploaded for this shipment. Read-only here, without cascade or orphan removal: a file is
+     * written and removed only through GovernmentFileService, which also removes them all, with durable cleanup of
+     * their objects, when the shipment is permanently purged (ShipmentService.purge).
      */
-    @OneToMany(mappedBy = "shipment", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "shipment", fetch = FetchType.LAZY)
     @BatchSize(size = 20)
     private List<GovernmentFile> governmentFiles = new ArrayList<>();
 }

@@ -10,6 +10,7 @@ public record RoleResponse(
     String description,
     Set<PermissionResponse> permissions,
     boolean hrAssignable,          // Indicates if the role can be assigned by HR
+    String systemKey,              // Stable system-role identity; null for a custom role
     boolean active,
     Instant createdAt,
     Instant updatedAt,

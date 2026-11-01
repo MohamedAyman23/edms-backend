@@ -32,4 +32,19 @@ public interface UserRepository extends BaseRepository<User, UUID> {
     // findByUsernameWithRolesAndPermissions)
     @Query("select distinct u from User u left join fetch u.roles r left join fetch r.permissions where u.id = :id")
     Optional<User> findByIdWithRolesAndPermissions(@Param("id") UUID id);
+
+    /**
+     * S2: whether the user is an active administrator right now: not soft-deleted, enabled, not locked, and assigned
+     * the active system role with this key.
+     */
+    @Query("select case when count(u) > 0 then true else false end from User u join u.roles r "
+            + "where u.id = :userId and r.systemKey = :systemKey and r.active = true "
+            + "and u.active = true and u.enabled = true and u.accountNonLocked = true")
+    boolean isActiveAdministrator(@Param("systemKey") String systemKey, @Param("userId") UUID userId);
+
+    /** S2: the active administrators other than this user (same definition as {@link #isActiveAdministrator}). */
+    @Query("select count(distinct u) from User u join u.roles r "
+            + "where u.id <> :userId and r.systemKey = :systemKey and r.active = true "
+            + "and u.active = true and u.enabled = true and u.accountNonLocked = true")
+    long countOtherActiveAdministrators(@Param("systemKey") String systemKey, @Param("userId") UUID userId);
 }

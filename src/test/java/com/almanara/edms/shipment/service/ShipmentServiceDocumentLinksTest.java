@@ -58,7 +58,7 @@ class ShipmentServiceDocumentLinksTest {
                 mock(IncotermRepository.class), mock(ShippingTermRepository.class),
                 mock(ShippingLineRepository.class), mock(FreightForwarderRepository.class), documents,
                 mock(ContainerService.class), mock(ContainerMapper.class), mock(SequenceNumberService.class),
-                mock(ContainerTypeRepository.class));
+                mock(ContainerTypeRepository.class), mock(GovernmentFileService.class));
         shipmentId = UUID.randomUUID();
         shipment = shipment(shipmentId);
         when(repository.findByIdForUpdate(shipmentId)).thenReturn(Optional.of(shipment));

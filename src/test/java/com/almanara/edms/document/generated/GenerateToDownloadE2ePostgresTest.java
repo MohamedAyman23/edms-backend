@@ -262,7 +262,7 @@ class GenerateToDownloadE2ePostgresTest {
 
     private Fixture createFixture() throws Exception {
         // the disposable database is exactly at V34 (no version 33, no ledger tables), like the other Spec 015 tests
-        V1ChainPostgres.assertAtV34(jdbc.getDataSource());
+        V1ChainPostgres.assertAtTarget(jdbc.getDataSource());
         // a fresh database has no administrator: the first registration bootstraps one (AuthService.register)
         send("POST", "/auth/register", null, Map.of("username", "e2e_admin", "email", "e2e_admin@example.invalid",
                 "password", PASSWORD, "fullName", "E2E administrator")).expect(201);

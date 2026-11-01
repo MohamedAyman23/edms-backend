@@ -134,8 +134,11 @@ class PermissionCatalogueConsistencyPostgresTest {
 
     @Test
     void everyPreAuthorizeOrSecurityConfigAuthorityIsSeededExceptTheDocumentedFailClosedPair() {
-        assertThat(REFERENCED).as("scan found the controllers and SecurityConfig")
-                .containsKeys("COUNTRY_READ", "SYSTEM_METRICS_READ", "DOCUMENT_GENERATE");
+        assertThat(REFERENCED).as("scan found the controllers")
+                .containsKeys("COUNTRY_READ", "DOCUMENT_GENERATE");
+        // SEC-01: no company permission opens a URL in SecurityConfig (actuator is closed to every company user)
+        assertThat(REFERENCED.values()).as("authorities checked in SecurityConfig")
+                .noneMatch(handlers -> handlers.contains("SecurityConfig"));
         Map<String, Set<String>> unseeded = new TreeMap<>(REFERENCED);
         unseeded.keySet().removeAll(SEEDED);
 
@@ -164,6 +167,18 @@ class PermissionCatalogueConsistencyPostgresTest {
         }
         assertThat(REFERENCED.get("DOCUMENT_SELECTION_PURGE")).containsExactly("DocumentSelectionController#purge");
         assertThat(REFERENCED.get("SYSTEM_SETTING_PURGE")).containsExactly("SystemSettingController#purge");
+    }
+
+    /**
+     * Owner decision 2026-10-31: SHIPMENT_PURGE is held by the ADMINISTRATOR role only (V35 identifies it by its
+     * system key) and is the one authority of the Shipment, Government File and Container purge endpoints.
+     */
+    @Test
+    void shipmentPurgeIsAdministratorOnlyAndGuardsTheThreePurgeEndpoints() {
+        assertThat(HOLDERS.get("SHIPMENT_PURGE")).containsExactly("ADMINISTRATOR");
+        assertThat(REFERENCED.get("SHIPMENT_PURGE")).containsExactlyInAnyOrder("ShipmentController#purge",
+                "GovernmentFileController#purge", "ContainerController#purge");
+        assertThat(RoleService.NEVER_ONBOARDABLE_PERMISSIONS).containsAll(RoleService.SYSTEM_ROLE_ONLY_PERMISSIONS);
     }
 
     @Test

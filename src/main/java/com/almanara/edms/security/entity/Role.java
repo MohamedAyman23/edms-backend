@@ -29,6 +29,14 @@ public class Role extends BaseEntity {
     private String description;
 
     /**
+     * The stable identity of a system role, independent of its display name; null for every custom role. Set only by
+     * migrations (V35): never written by the application, and the database refuses any change to it.
+     */
+    @Setter(lombok.AccessLevel.NONE)
+    @Column(name = "system_key", length = 50, insertable = false, updatable = false)
+    private String systemKey;
+
+    /**
      * Whether this role may be granted by a caller who only holds
      * onboarding-class permissions (EMPLOYEE_CREATE, etc.).
      *
@@ -47,4 +55,8 @@ public class Role extends BaseEntity {
         inverseJoinColumns = @JoinColumn(name = "permission_id")
     )
     private Set<Permission> permissions = new HashSet<>();
+
+    public boolean isSystemRole(String key) {
+        return systemKey != null && systemKey.equals(key);
+    }
 }

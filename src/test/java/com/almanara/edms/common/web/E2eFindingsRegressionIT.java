@@ -138,26 +138,87 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
 
     // ---------------------------------------------------------------- F2 / F3: actuator
 
+    // F2/F3 were rewritten for SEC-01: no company user, including the seeded ADMINISTRATOR holding
+    // SYSTEM_METRICS_READ, reaches metrics or build info; the URL-rule 403 body (F3) is unchanged.
+
+    private static final String[] CLOSED_ACTUATOR_PATHS = { "/actuator/prometheus", "/actuator/info", "/actuator",
+            "/actuator/health/db", "/actuator/health/liveness", "/actuator/health/readiness", "/actuator/env",
+            "/actuator/metrics", "/actuator/beans", "/actuator/health/", "/actuator/prometheus/",
+            "/actuator//prometheus", "/actuator/%70rometheus", "/ACTUATOR/prometheus" };
+
     @Test
-    void f2ThePrometheusEndpointExposesMetricsToTheMetricsPermission() throws Exception {
-        HttpResponse<String> res = raw("GET", "/actuator/prometheus", admin(), Map.of(), null);
-        assertThat(res.statusCode()).isEqualTo(200);
-        assertThat(res.body()).contains("jvm_memory_used_bytes");
+    void sec01NoCompanyUserReachesMetricsOrInfoAndTheUrlRuleDenialKeepsItsBody() throws Exception {
+        for (String token : new String[] { admin(), userWithoutPermissions() }) {
+            for (String path : CLOSED_ACTUATOR_PATHS) {
+                HttpResponse<String> res = raw("GET", path, token, Map.of(), null);
+                assertThat(res.statusCode()).as(path).isIn(400, 403, 404);
+                assertThat(res.body()).as(path).doesNotContain("jvm_", "\"git\"", "\"build\"", "\"components\"",
+                        "\"_links\"");
+            }
+            HttpResponse<String> res = raw("GET", "/actuator/prometheus", token, Map.of(), null);
+            assertThat(res.statusCode()).isEqualTo(403);
+            assertThat(body(res).get("message").asString())
+                    .isEqualTo("You do not have permission to perform this action");
+        }
     }
 
     @Test
-    void f3AnAuthenticatedCallerDeniedByAUrlRuleGetsA403() throws Exception {
-        String token = userWithoutPermissions();
-        for (String path : new String[] { "/actuator/prometheus", "/actuator/info" }) {
-            HttpResponse<String> res = raw("GET", path, token, Map.of(), null);
-            assertThat(res.statusCode()).as(path).isEqualTo(403);
-            assertThat(body(res).get("message").asString())
-                    .isEqualTo("You do not have permission to perform this action");
-            assertThat(res.body()).doesNotContain("jvm_");
+    void sec01AnonymousCallerReachesNoClosedPath() throws Exception {
+        for (String path : CLOSED_ACTUATOR_PATHS) {
+            HttpResponse<String> res = raw("GET", path, null, Map.of(), null);
+            assertThat(res.statusCode()).as(path).isIn(400, 401, 404);
+            assertThat(res.body()).as(path).doesNotContain("jvm_", "\"_links\"", "\"components\"");
         }
         assertThat(raw("GET", "/actuator/prometheus", null, Map.of(), null).statusCode()).isEqualTo(401);
-        // public; may be 503 when a health component is down
-        assertThat(raw("GET", "/actuator/health", null, Map.of(), null).statusCode()).isNotIn(401, 403);
+    }
+
+    /** The container healthcheck's call: anonymous, from loopback, status only (may be 503 when a component is down). */
+    @Test
+    void sec01LoopbackHealthIsStatusOnly() throws Exception {
+        HttpResponse<String> res = raw("GET", "/actuator/health", null,
+                Map.of("X-Forwarded-For", "198.51.100.1"), null);
+        assertThat(res.statusCode()).isIn(200, 503);
+        // the status and the probe group names only: no components, details or state of any dependency
+        assertThat(body(res).properties()).extracting(Map.Entry::getKey).containsOnly("status", "groups");
+        assertThat(res.body()).doesNotContain("components", "details", "db", "redis", "rabbit", "diskSpace");
+    }
+
+    /** A real TCP connection from a non-loopback address of this host: health is refused, the API still answers. */
+    @Test
+    void sec01HealthIsRefusedToANonLoopbackPeer() throws Exception {
+        java.net.InetAddress lan = nonLoopbackAddress();
+        org.junit.jupiter.api.Assumptions.assumeTrue(lan != null, "this host has no non-loopback IPv4 address");
+        String host = lan.getHostAddress();
+        for (String[] headers : new String[][] { {}, { "X-Forwarded-For", "127.0.0.1" } }) {
+            HttpRequest.Builder b = HttpRequest.newBuilder(
+                    URI.create("http://" + host + ":" + serverPort + "/actuator/health"));
+            if (headers.length > 0) {
+                b.header(headers[0], headers[1]);
+            }
+            HttpResponse<String> res = http.send(b.GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(res.statusCode()).as("from %s %s", host, String.join(":", headers)).isEqualTo(401);
+            assertThat(res.body()).doesNotContain("\"status\":\"UP\"");
+        }
+        HttpResponse<String> health = http.send(HttpRequest.newBuilder(
+                URI.create("http://" + host + ":" + serverPort + "/actuator/health"))
+                .header("Authorization", "Bearer " + admin()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(health.statusCode()).isEqualTo(403);
+    }
+
+    private static java.net.InetAddress nonLoopbackAddress() throws Exception {
+        for (java.net.NetworkInterface nic : java.util.Collections.list(
+                java.net.NetworkInterface.getNetworkInterfaces())) {
+            if (!nic.isUp() || nic.isLoopback()) {
+                continue;
+            }
+            for (java.net.InetAddress address : java.util.Collections.list(nic.getInetAddresses())) {
+                if (address instanceof java.net.Inet4Address && !address.isLoopbackAddress()
+                        && !address.isLinkLocalAddress()) {
+                    return address;
+                }
+            }
+        }
+        return null;
     }
 
     @Test
@@ -316,13 +377,18 @@ class E2eFindingsRegressionIT extends EdmsApiIntegrationTest {
         assertThat(get(base + "/deleted").expect(200).body().get("content")).isEmpty();
         assertThat(get(otherBase + "/deleted").expect(200).body().get("content")).hasSize(1);
         assertThat(delete(base + "/" + foreign + "/purge").status()).isEqualTo(404);
+        assertThat(jdbc.queryForObject("select count(*) from edms.government_files where id = ?::uuid",
+                Integer.class, foreign)).isEqualTo(1);
+        // no retention gate (owner decision 2026-10-31): purged at once, but only through its own shipment
         delete(otherBase + "/" + foreign + "/purge").expect(204);
+        assertThat(jdbc.queryForObject("select count(*) from edms.government_files where id = ?::uuid",
+                Integer.class, foreign)).isZero();
 
         assertThat(get("/shipments/" + UUID.randomUUID() + "/government-files").status()).isEqualTo(404);
         assertThat(get("/shipments/" + UUID.randomUUID() + "/government-files/deleted").status()).isEqualTo(404);
     }
 
-    /** Delete removes the stored object, so a soft-deleted file was a generic 500 on download. */
+    /** A soft-deleted file is not downloadable (once a generic 500); since GF-04 its stored object is retained. */
     @Test
     void f13ADeletedFileIsNotFoundOnDownload() throws Exception {
         UUID shipment = createShipment();

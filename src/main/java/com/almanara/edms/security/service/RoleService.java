@@ -38,7 +38,9 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
      * or on any custom role.
      *
      * Every name is a seeded permission: user, role and permission administration (USER_UPDATE also changes a
-     * user's roles), the audit trail, system settings and system metrics. Read-only user, role and permission
+     * user's roles), the audit trail, system settings, system metrics and every {@link #SYSTEM_ROLE_ONLY_PERMISSIONS}
+     * permission (listed here so HR onboarding and permission renames treat it as system-level too). Read-only user,
+     * role and permission
      * access is not listed (the seeded MANAGEMENT role holds it). EmployeeService applies the same list.
      * Keep this list in sync whenever a new system-level permission is added
      * (PermissionCatalogueConsistencyPostgresTest checks it against the seed).
@@ -49,7 +51,15 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
             "PERMISSION_CREATE", "PERMISSION_UPDATE", "PERMISSION_DELETE", "PERMISSION_PURGE",
             "AUDIT_READ",
             "SETTINGS_CREATE", "SETTINGS_UPDATE", "SETTINGS_DELETE", "SYSTEM_SETTING_PURGE",
-            "SYSTEM_METRICS_READ");
+            "SYSTEM_METRICS_READ",
+            "SHIPMENT_PURGE");
+
+    /**
+     * Permissions only the ADMINISTRATOR system role may hold (owner decision 2026-10-31). No role-permission path
+     * adds one to a custom role or leaves one on it, whoever the caller is; V35 refuses to migrate a database where a
+     * custom role holds one. Users receive them only by being assigned the system role.
+     */
+    public static final Set<String> SYSTEM_ROLE_ONLY_PERMISSIONS = Set.of("SHIPMENT_PURGE");
 
     private final RoleRepository repository;
     private final RoleMapper mapper;
@@ -103,13 +113,44 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
 
     // ==================== PROTECTED ROLE ====================
 
-    /** The seeded full-access role. Changing or removing it could lock every administrator out. */
-    public static final String PROTECTED_ROLE = "ADMINISTRATOR";
+    /**
+     * The stable key of the seeded full-access system role (V35). Its display name may be changed; its permissions,
+     * HR flag and existence may not, since that could lock every administrator out. Identified by key, never by name.
+     */
+    public static final String ADMINISTRATOR_SYSTEM_KEY = "ADMINISTRATOR";
 
     private static void requireNotProtected(Role role) {
-        if (PROTECTED_ROLE.equals(role.getName())) {
-            throw new ConflictException(
-                    "The " + PROTECTED_ROLE + " role is protected and can't be modified or deleted.");
+        if (role.isSystemRole(ADMINISTRATOR_SYSTEM_KEY)) {
+            throw new ConflictException("The " + ADMINISTRATOR_SYSTEM_KEY
+                    + " system role is protected: its permissions can't be changed and it can't be deleted.");
+        }
+    }
+
+    /** The system role accepts a new display name or description only; resending its current values is allowed. */
+    private static void requireOnlyDisplayChanges(Role role, RoleRequest request) {
+        Set<UUID> currentIds = role.getPermissions().stream().map(permission -> permission.getId())
+                .collect(Collectors.toSet());
+        boolean permissionsChanged = request.permissionIds() != null && !request.permissionIds().equals(currentIds);
+        boolean hrAssignableChanged = request.hrAssignable() != null
+                && request.hrAssignable() != role.isHrAssignable();
+        if (permissionsChanged || hrAssignableChanged) {
+            requireNotProtected(role);
+        }
+    }
+
+    /** A custom role can never hold a {@link #SYSTEM_ROLE_ONLY_PERMISSIONS} permission, whoever the caller is. */
+    private static void assertSystemRoleOnlyPermissions(Role role, Set<Permission> perms) {
+        if (role.isSystemRole(ADMINISTRATOR_SYSTEM_KEY)) {
+            return;
+        }
+        Set<String> offenders = perms.stream()
+                .map(permission -> permission.getName())
+                .filter(SYSTEM_ROLE_ONLY_PERMISSIONS::contains)
+                .collect(Collectors.toSet());
+        if (!offenders.isEmpty()) {
+            throw new BadRequestException("Only the " + ADMINISTRATOR_SYSTEM_KEY
+                    + " system role may hold these permissions; they can't be granted to role '" + role.getName()
+                    + "': " + offenders);
         }
     }
 
@@ -207,6 +248,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         boolean hrAssignable = Boolean.TRUE.equals(request.hrAssignable());
         Set<Permission> perms = validateAndGetPermissions(request.permissionIds());
         assertHrAssignableConsistency(hrAssignable, perms);
+        assertSystemRoleOnlyPermissions(role, perms);
         assertCanAddPermissions(role, perms);
 
         role.setHrAssignable(hrAssignable);
@@ -224,7 +266,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
     public RoleResponse update(UUID id, RoleRequest request) {
         log.debug("Updating role: {}", id);
         Role existing = getOrThrow(id);
-        requireNotProtected(existing);
+        requireOnlyDisplayChanges(existing, request);
         String newName = request.name();
         if (newName != null && !newName.isBlank() && !newName.equals(existing.getName())) {
             validateRoleNameUniqueness(newName, id);
@@ -244,6 +286,7 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
                 : existing.getPermissions();
 
         assertHrAssignableConsistency(targetHrAssignable, targetPerms);
+        assertSystemRoleOnlyPermissions(existing, targetPerms);
         assertCanAddPermissions(existing, targetPerms);
 
         existing.setHrAssignable(targetHrAssignable);
@@ -286,8 +329,17 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         requireNotProtected(role);
         List<String> before = permissionNames(role);
 
-        if (request.add() != null && !request.add().isEmpty()) {
-            Set<Permission> toAdd = validateAndGetPermissions(request.add());
+        Set<Permission> toAdd = request.add() != null && !request.add().isEmpty()
+                ? validateAndGetPermissions(request.add())
+                : Set.of();
+        Set<Permission> target = new HashSet<>(role.getPermissions());
+        target.addAll(toAdd);
+        if (request.remove() != null) {
+            target.removeIf(p -> request.remove().contains(p.getId()));
+        }
+        assertSystemRoleOnlyPermissions(role, target);
+
+        if (!toAdd.isEmpty()) {
             assertCanAddPermissions(role, toAdd);
             role.getPermissions().addAll(toAdd);
         }
@@ -314,6 +366,9 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         requireNotProtected(role);
         List<String> before = permissionNames(role);
         Set<Permission> toAdd = validateAndGetPermissions(permissionIds);
+        Set<Permission> target = new HashSet<>(role.getPermissions());
+        target.addAll(toAdd);
+        assertSystemRoleOnlyPermissions(role, target);
         assertCanAddPermissions(role, toAdd);
         role.getPermissions().addAll(toAdd);
 
@@ -335,6 +390,9 @@ public class RoleService extends AbstractCrudService<Role, UUID, RoleResponse, R
         Role role = getOrThrow(roleId);
         requireNotProtected(role);
         List<String> before = permissionNames(role);
+        Set<Permission> target = new HashSet<>(role.getPermissions());
+        target.removeIf(p -> permissionIds.contains(p.getId()));
+        assertSystemRoleOnlyPermissions(role, target);
         role.getPermissions().removeIf(p -> permissionIds.contains(p.getId()));
 
         assertHrAssignableConsistency(role.isHrAssignable(), role.getPermissions());

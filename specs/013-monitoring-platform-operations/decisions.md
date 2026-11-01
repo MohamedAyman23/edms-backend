@@ -129,3 +129,46 @@ Identifiers PO-2a and PO-3a..PO-3g are approved as identifiers only (owner, 2026
 - Known caveat: line endings of a fresh checkout can fail `SHA256SUMS.txt` (roadmap F16); `.gitattributes` unchanged.
 - PO-1..PO-6 (with PO-2a, PO-3a..PO-3g), MON-D5, MON-D6 and the risks MD-1..MD-6 stay open; MON-H0 stays
   PENDING-CONFIRMATION. Sections 1-7 remain as written.
+
+## 9. Receiving record and SEC-01 boundary (2026-10-31, appended)
+
+Source: Spec 011 `decisions.md` §32 (owner instruction of 2026-10-31). Sections 1-8 remain as written. Items below are
+**DEFERRED / OPEN** (transfer is not resolution); nothing is implemented or authorized.
+
+| Original ID | Source record | Status | Reason | Next owner action or dependency |
+|---|---|---|---|---|
+| E2E-D11 | Spec 011 `decisions.md` §28 | DEFERRED / OPEN | scraper token handling belongs to the monitoring design (already followed up as PO-3) | PO-3 |
+| Advanced Prometheus scraper | owner, 2026-10-31 | DEFERRED / OPEN, post-Go-Live | deployment, integration and infrastructure of a scraper are future monitoring work | PO-2, PO-2a, PO-3 |
+| PO-1 | §5 | DEFERRED / OPEN | future platform identity architecture | tenancy/platform design (roadmap 6.0) |
+| PO-2, PO-2a | §5 | DEFERRED / OPEN | advanced scraper architecture and topology | owner |
+| PO-3, PO-3a..PO-3g (parked 8081 design) | §5, §7 | DEFERRED / OPEN | they concern the parked management-port design | owner; MD-1..MD-6 before any reapplication |
+| PO-4, PO-5 | §5 | DEFERRED / OPEN | future monitoring UI | owner |
+| PO-6 | §5 | DEFERRED / OPEN | future tests and acceptance criteria; may inform SEC-01, not completed | owner |
+| MON-H0 | §2 | DEFERRED / OPEN (still PENDING-CONFIRMATION) | scope reference never confirmed | owner confirmation |
+
+**Boundary with SEC-01 (Go-Live blocker, owner 2026-10-31).** The security of the actuator endpoints as they exist in the
+committed HEAD (anonymous `/actuator/health` on 8080; `/actuator/prometheus` and `/actuator/info` gated only by the
+company-level `SYSTEM_METRICS_READ`; no network restriction; Spec 011 `evidence.md` EV-REC-5) is **not** deferred
+here: it is SEC-01, a Go-Live blocker. Owner requirement: metrics/monitoring access is Platform Admin only (not Tenant
+Admin, Company Admin or ordinary users), least privilege and network restriction; no temporary role is invented and
+no control is weakened; the missing PO-1 architecture is no reason to defer it. SEC-01 needs a remediation plan
+compatible with PO-1, under a separate authorization. Record: Spec 011 `decisions.md` REC-D10, `release-readiness.md`
+§6.1, `SECURITY-HANDOFF.md` §9.
+
+Not transferred here: O-01 (destination pending owner confirmation; Spec 011 REC-D4).
+
+**Clarification (2026-10-31, owner decisions; Spec 011 `decisions.md` REC-D18):** O-01 (bulk-only partial unique
+index, Spec 011 `tasks.md`) **is assigned to this spec**, DEFERRED / OPEN; the "not transferred here" line above is
+answered. **Cross-spec dependency:** its prerequisite DEC-07 stays in Spec 012 (DEFERRED / OPEN); O-01 cannot start
+until DEC-07 is decided there.
+
+## 10. SEC-01 remediation and its effect on this spec (2026-10-31, appended)
+
+Source: Spec 011 `decisions.md` REC-D28 (owner's Go-Live Remediation & Verification Authorization, 2026-10-31).
+Sections 1-9 remain as written. In the working tree (uncommitted): every actuator path is denied to every company user;
+`SYSTEM_METRICS_READ` no longer opens any URL (still seeded, V23 unchanged); only the status-only `/actuator/health` is
+served, anonymously, to a loopback peer (the compose healthcheck, MON-D3-compatible); web exposure is `health` only.
+Effect here: E2E-D11 (JWT scraper) is moot for now, since no company token reaches metrics; MON-D6 (`/actuator/info`
+not disclosed to company users) is met by denial; a future monitoring path must be added through PO-1/PO-3 for a
+Platform Admin or machine identity. PO-1..PO-6, PO-2a, PO-3a..PO-3g, MON-D5 and MD-1..MD-6 stay open; the parked
+implementation stays parked and was not reapplied.

@@ -19,6 +19,10 @@ harness changes (loopback-bound Testcontainers; `*IT` classes on disposable cont
 `d472d05` together with their records (roadmap 14.6; `git log` for the hashes). Sections 2, 3, 6, 7 and 8 carry
 2026-10-30 notes. Java 21 gate: Spec 015 D15-17 is OPEN for the committed tree (no eligible runtime; section 7).
 
+**Update 2026-10-31:** documentation reconciliation (owner instruction of 2026-10-31; documentation only). Start
+with `maintainer-handover.md` in this folder for the consolidated state, open items, Go-Live blockers (SEC-01,
+GF-01..GF-04) and next steps; details in section 11 below, roadmap section 15 and Spec 011 `decisions.md` §32.
+
 ## 1. Proposed baseline
 - Starting point: `main` at `eefc550` (local HEAD and the local `origin/main` ref on 2026-10-25; GitHub not re-checked).
 - Proposed additions (Spec 011 §31 BC-D7): removal of the Flyway target pin with updated `FlywayTargetGuardTest` and
@@ -137,3 +141,27 @@ D2 line endings for the parked archives' checksums (roadmap F16); production cre
   Redis authentication and the healthchecks have not been run anywhere. INFERENCE (the images' documented
   first-start behaviour; not checked against the live volumes): existing volumes keep their old database password
   and RabbitMQ users, so align them before switching. Production is unchanged (BR-010).
+
+## 11. Reconciliation (2026-10-31, appended)
+- Spec 011 gates passed; Spec 011 is **not** declared closed; owner closure recommendation: Spec 011 `decisions.md`
+  REC-D17. Phase 4 stays BLOCKED; Go-Live is blocked by SEC-01 and GF-01..GF-04 (Spec 011 `release-readiness.md`
+  §6.1) and the external prerequisites of its §4.
+- Deferred items were transferred, not resolved: Ledger items to Spec 012 `decisions.md` §6, Monitoring items to
+  Spec 013 `decisions.md` §9; O-01 waits for the owner (REC-D4).
+- Section 9 additions: REC-D4 (O-01), REC-D7 (C-0 interrupt proof), REC-D8 (a) (evidence preservation), REC-D15
+  (`8e7209c` unverified). Consolidated guide: `maintainer-handover.md`.
+- Owner decisions later on 2026-10-31 (Spec 011 `decisions.md` §33): O-01 stays in Spec 013 with a dependency on DEC-07
+  (Spec 012); C-0 stays RECORDED and §24.9 OPEN; the `8e7209c` gap is accepted; EV-BC-13 needs durable preservation;
+  Spec 011 is not ready to close (REC-D23).
+- Later owner decisions on 2026-10-31 (Spec 011 `decisions.md` §34): C-0 / §24.9 is closed on existing retained
+  Surefire reports (REC-D26); EV-BC-13 is closed by the accepted copy
+  `D:\AlmanaraEDMS\spec011-evidence\baseline-closure-20261025\` and the count reconciliation (REC-D24, REC-D25). Spec 011
+  is not declared closed; recommendation REC-D27 (replaces REC-D23).
+- Go-Live remediation (2026-10-31, owner authorization; working tree, uncommitted): SEC-01 and GF-01..GF-04 remediated
+  and verified, CLOSED (Spec 011 `decisions.md` §35, `evidence.md` EV-GL-1..EV-GL-10, `release-readiness.md` §7). New
+  setting `GOVERNMENT_FILE_RETENTION_PERIOD` (unset = no government file can be purged). Spec 011 formal closure,
+  release-readiness §4 prerequisites (incl. real R2), Phase 4 and deployment are unchanged.
+- Final Go-Live remediation (2026-10-31, owner decisions; working tree, uncommitted): `GOVERNMENT_FILE_RETENTION_PERIOD`
+  is removed again (no retention gate); new migrations V35 (`roles.system_key`, stops if a custom role holds
+  `SHIPMENT_PURGE`) and V36 (`government_file_storage_cleanups`), not applied to DEV; new optional setting
+  `app.government-files.storage-cleanup.retry-interval-ms` (default 60000). Spec 011 `decisions.md` §36.

@@ -263,7 +263,12 @@ public class GlobalExceptionHandler {
     // ---------- Generic Fallback ----------
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleGeneric(Exception ex, HttpServletRequest req) {
-        log.error("Unexpected error occurred", ex);
+        if (StorageLogSafety.identifiesStorage(ex)) {
+            // the message or stack trace may name a storage key or path
+            log.error("Unexpected error occurred ({})", StorageLogSafety.classChain(ex));
+        } else {
+            log.error("Unexpected error occurred", ex);
+        }
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error occurred", req);
     }
 

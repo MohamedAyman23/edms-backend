@@ -127,3 +127,62 @@ then G-RELEASE, PC-DRY, the commits and PC-VERIFY; section 4 is unverified and p
 
 Seventeenth session: OPDB-1 met for the owner's inventory (DEV only). Production readiness cannot be shown at all
 while no production infrastructure exists (4.1); the v1 code release can still close through the section 2 gates.
+
+## 6. Status update (2026-10-31, appended; decisions §32)
+
+Sections 1-5 are kept as written; the header's HEAD `5f54fab` is historical (roadmap F2). Current baseline: `main` at
+`8e7209c`. The section 2 gates were met and PC-VERIFY passed at `a135ff9` (`execution-plan.md` §24.9, §25). The v1 code
+release gates and Go-Live are different things: **Spec 011 closure does not depend on the Go-Live blockers below, and
+none of them is claimed as met.**
+
+### 6.1 Go-Live blockers (owner classification, 2026-10-31; policy, not implementation authorization)
+| ID | Blocker | Current state (source, EV-REC-5/-6) | Required before Go-Live |
+|---|---|---|---|
+| SEC-01 | Actuator and monitoring access | `/actuator/health` anonymous on 8080; `/actuator/prometheus` and `/actuator/info` gated only by the company-level `SYSTEM_METRICS_READ` (seeded to `ADMINISTRATOR`); no network restriction; prod overlay publishes 8080 | full securing of the existing endpoints: Platform Admin only (not Tenant Admin, Company Admin or ordinary users), least privilege, network restriction; no invented temporary role, no weakened control; a compatible remediation plan under separate authorization. Not deferred because PO-1 is unbuilt |
+| GF-01 | Government File name validation and orphan upload | original file name stored without validation; storage upload happens inside the database transaction, so a rollback leaves an orphan object (E2E-D14 #2) | validation and no orphan objects |
+| GF-02 | Shipment Permanent Purge vs. Government File retention | `Shipment.governmentFiles` is `cascade = ALL, orphanRemoval = true`; the shipment purge guard ignores government files (INFERENCE: rows removed with the shipment) | files retained until legal/contractual retention expires; references, audit and retention history survive independently of the Shipment |
+| GF-03 | Concurrent rename/delete | no specific concurrency control found in these methods | safe concurrent behaviour |
+| GF-04 | Soft Delete and individual Permanent Purge retention | soft delete and purge both delete the R2 object, with no retention check | Soft Delete only marks the record inactive and keeps the R2 object; physical deletion needs retention expiry and authorized clearance |
+
+The section 4 and 4.1 prerequisites (Graph, R2, image, TLS/network, secrets, backup, infrastructure) remain
+UNVERIFIED-ENV and also precede Go-Live. Owner-confirmed, not independently verified: the historical R2 key is revoked
+and the repository is private (REC-D12). Release and deployment stay unauthorized; Phase 4 stays BLOCKED.
+
+## 7. Go-Live blocker status update (2026-10-31, appended; decisions §35)
+
+Section 6 is kept as written. Under the owner's Go-Live Remediation & Verification Authorization of 2026-10-31 the
+blockers of §6.1 were remediated in the working tree (uncommitted; base `8e7209c`) and verified (`evidence.md`
+EV-GL-1..EV-GL-10; full suite 2848 run, 0 failed, 0 skipped).
+
+| ID | Original blocker | Remediation | Verification | Status |
+|---|---|---|---|---|
+| SEC-01 | actuator reachable on 8080: health anonymous, metrics/info by company `SYSTEM_METRICS_READ`, no network restriction | all actuator paths denied to every company user; only status-only health, anonymous, loopback peer only; exposure `health` only (REC-D28) | unit matrix, real HTTP incl. a real non-loopback connection, DEV compose topology (EV-GL-1..5) | CLOSED |
+| GF-01 | unvalidated names; orphan object on rollback | name validation before storage; object deleted on rollback (REC-D29) | real PostgreSQL failure after upload, store failure, name matrix (EV-GL-6, -7) | CLOSED |
+| GF-02 | shipment purge cascades government files | shipment purge refused while any file exists, under the shipment row lock; JPA cascade removed (REC-D30) | real DB, incl. upload/purge race (EV-GL-6) | CLOSED (DB FK cascade remains, EV-GL-10 e) |
+| GF-03 | no concurrency control on rename/delete | file row lock on rename, delete, purge (REC-D31) | forced overlap on real DB row locks (EV-GL-6) | CLOSED |
+| GF-04 | soft delete and purge delete the object; no retention check | soft delete keeps the object; purge needs soft-deleted + `SHIPMENT_PURGE` + expired retention; unset period = no purge (REC-D32) | EV-GL-6, -7 | CLOSED (owner confirmation of clearance interpretation and retention period requested) |
+
+Remaining before Go-Live, unchanged and **not** claimed as met: the §4 and §4.1 prerequisites (UNVERIFIED-ENV),
+including real Cloudflare R2 behaviour (the GF flows were verified against the local-file-system store), production
+host and network, secrets and backup. Owner-side items: commit of this work, setting
+`GOVERNMENT_FILE_RETENTION_PERIOD` when a purge is wanted, and acceptance of REC-D28 (no metrics scrape until a
+Platform Admin path exists). Spec 011 formal closure stays an owner decision (REC-D27); Phase 4 stays BLOCKED;
+release and deployment stay unauthorized.
+
+## 8. Final Go-Live remediation (2026-10-31, appended; decisions §36)
+
+Section 7 is kept as written; this section supersedes its GF-02 and GF-04 rows and its retention-period owner item.
+
+| ID | Change | Verification | Status |
+|---|---|---|---|
+| System role | immutable `roles.system_key` (V35); protection and bootstrap by key; display name editable (REC-D35) | V35 on disposable PostgreSQL, unit, real HTTP (EV-FGL-1..3) | IMPLEMENTED |
+| `SHIPMENT_PURGE` | system role only, on every role path and HR onboarding (REC-D36) | EV-FGL-1..3 | IMPLEMENTED; deployed data UNKNOWN (REC-D37) |
+| GF-02 | Shipment purge removes all files in one transaction; objects after commit (REC-D38) | EV-FGL-4, -5 | CLOSED (new policy) |
+| GF-04 | no retention gate; setting removed (REC-D39) | EV-FGL-4, -6 | CLOSED (new policy) |
+| Storage cleanup | durable, retried, idempotent records (V36, REC-D40); audit (REC-D41) | EV-FGL-4..6 | IMPLEMENTED |
+
+New prerequisites before deploying V35/V36: confirm (authorized read-only query in REC-D37) that no custom role holds
+`SHIPMENT_PURGE`, or accept that V35 will stop and name them; monitor open rows of `government_file_storage_cleanups`.
+Unchanged and **not** claimed as met: §4 and §4.1 (UNVERIFIED-ENV), including real Cloudflare R2, production host and
+network, secrets and backup. Spec 011 formal closure stays an owner decision (REC-D27); Phase 4 stays BLOCKED; release
+and deployment stay unauthorized.

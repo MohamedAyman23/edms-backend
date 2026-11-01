@@ -60,7 +60,7 @@ class ShipmentCustomValuesDataLossGuardTest {
                 mock(IncotermRepository.class), mock(ShippingTermRepository.class),
                 mock(ShippingLineRepository.class), mock(FreightForwarderRepository.class),
                 mock(GeneratedDocumentRepository.class), mock(ContainerService.class), mock(ContainerMapper.class),
-                mock(SequenceNumberService.class), mock(ContainerTypeRepository.class));
+                mock(SequenceNumberService.class), mock(ContainerTypeRepository.class), mock(GovernmentFileService.class));
         id = UUID.randomUUID();
         existing = new Shipment();
         existing.setId(id);

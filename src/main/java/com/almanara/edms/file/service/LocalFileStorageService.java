@@ -7,9 +7,11 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.util.unit.DataSize;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.almanara.edms.file.dto.FileDownloadResponse;
@@ -29,9 +31,18 @@ import lombok.extern.slf4j.Slf4j;
 public class LocalFileStorageService implements FileStorageService {
 
     private final Path root;
+    private final DataSize maxFileSize;
 
-    public LocalFileStorageService(@Value("${app.file-storage.local-root:./local-storage}") String root) {
+    /** With the default size limit (10 MB), for tests and tools that only need a root. */
+    public LocalFileStorageService(String root) {
+        this(root, DataSize.ofMegabytes(10));
+    }
+
+    @Autowired
+    public LocalFileStorageService(@Value("${app.file-storage.local-root:./local-storage}") String root,
+            @Value("${app.file.max-size:10MB}") DataSize maxFileSize) {
         this.root = Path.of(root).toAbsolutePath().normalize();
+        this.maxFileSize = maxFileSize;
         log.warn("File storage: LOCAL disk at {} (not R2)", this.root);
     }
 
@@ -46,13 +57,48 @@ public class LocalFileStorageService implements FileStorageService {
 
     @Override
     public FileUploadResponse uploadFile(byte[] content, String fileName, String contentType, String pathPrefix) {
+        return uploadFileWithKey(content, newStorageKey(pathPrefix, fileName), contentType,
+                fileName == null ? "file" : fileName);
+    }
+
+    @Override
+    public String newStorageKey(String pathPrefix, String fileName) {
         String prefix = pathPrefix == null ? "" : pathPrefix.replaceAll("^/+", "").replaceAll("/+$", "");
         String name = fileName == null ? "file" : fileName;
         int dot = name.lastIndexOf('.');
         String base = (dot > 0 ? name.substring(0, dot) : name).replaceAll("[^A-Za-z0-9._-]", "_");
         String extension = dot > 0 ? name.substring(dot) : "";
-        String key = (prefix.isEmpty() ? "" : prefix + "/") + base + "_" + UUID.randomUUID() + extension;
-        return uploadFileWithKey(content, key, contentType, name);
+        return (prefix.isEmpty() ? "" : prefix + "/") + base + "_" + UUID.randomUUID() + extension;
+    }
+
+    /**
+     * The same checks as R2 (L3), and a key that is a relative path inside the root, before anything is written; the
+     * other upload methods keep their previous, unchecked behaviour.
+     */
+    @Override
+    public FileUploadResponse uploadFileToKey(MultipartFile file, String storageKey) {
+        UploadValidation.validate(file, maxFileSize);
+        UploadValidation.requireKey(storageKey);
+        resolve(storageKey);
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to read file: " + e.getMessage(), e);
+        }
+        UploadValidation.validate(content, file.getOriginalFilename(), file.getContentType(), maxFileSize);
+        return uploadFileWithKey(content, storageKey, file.getContentType(), file.getOriginalFilename());
+    }
+
+    @Override
+    public void validateUpload(MultipartFile file) {
+        UploadValidation.validate(file, maxFileSize);
+    }
+
+    /** Local writes are synchronous: once a call returned or threw, nothing of it is still in flight. */
+    @Override
+    public Duration maxCallDuration() {
+        return Duration.ZERO;
     }
 
     @Override
@@ -113,10 +159,10 @@ public class LocalFileStorageService implements FileStorageService {
         return resolve(storageKey).toUri().toString();
     }
 
-    /** Resolves a key under the root, refusing anything that escapes it. */
+    /** Resolves a key under the root, refusing anything that escapes it or names the root itself. */
     private Path resolve(String storageKey) {
         Path path = root.resolve(storageKey).normalize();
-        if (!path.startsWith(root)) {
+        if (!path.startsWith(root) || path.equals(root)) {
             throw new IllegalArgumentException("Invalid storage key: " + storageKey);
         }
         return path;

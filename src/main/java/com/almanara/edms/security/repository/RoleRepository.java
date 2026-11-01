@@ -16,12 +16,12 @@ public interface RoleRepository extends BaseRepository<Role, UUID> {
     Optional<Role> findByName(String name);
 
     /**
-     * Same lookup, but takes a row lock held until the transaction ends. Used to serialise
+     * The system role with this stable key, with a row lock held until the transaction ends. Used to serialise
      * bootstrap registration: concurrent callers queue here instead of both seeing "no users yet".
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT r FROM Role r WHERE r.name = :name")
-    Optional<Role> findByNameForUpdate(@Param("name") String name);
+    @Query("SELECT r FROM Role r WHERE r.systemKey = :systemKey")
+    Optional<Role> findBySystemKeyForUpdate(@Param("systemKey") String systemKey);
 
     boolean existsByName(String name);
 

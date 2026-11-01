@@ -7,6 +7,9 @@ import org.springframework.context.annotation.Configuration;
 
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.http.apache5.Apache5HttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -31,6 +34,26 @@ public class R2Config {
                                 .region(Region.of(properties.getRegion()))
                                 .serviceConfiguration(serviceConfig)
                                 .credentialsProvider(StaticCredentialsProvider.create(credentials))
+                                .httpClientBuilder(Apache5HttpClient.builder()
+                                                .connectionTimeout(properties.getConnectionTimeout())
+                                                .socketTimeout(properties.getSocketTimeout()))
+                                .overrideConfiguration(overrideConfiguration(properties))
+                                .build();
+        }
+
+        /**
+         * H1: every R2 call is bounded. One attempt may take at most {@code api-call-attempt-timeout}; the SDK's
+         * standard retry strategy (backoff with jitter, retryable errors only) makes at most {@code max-attempts}
+         * attempts, and {@code api-call-timeout} caps the whole call, retries and backoff included. Uploads, downloads,
+         * deletes and existence checks all go through this client.
+         */
+        static ClientOverrideConfiguration overrideConfiguration(R2StorageProperties properties) {
+                return ClientOverrideConfiguration.builder()
+                                .apiCallAttemptTimeout(properties.getApiCallAttemptTimeout())
+                                .apiCallTimeout(properties.getApiCallTimeout())
+                                .retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder()
+                                                .maxAttempts(properties.getMaxAttempts())
+                                                .build())
                                 .build();
         }
 

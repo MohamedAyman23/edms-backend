@@ -69,6 +69,7 @@ import com.almanara.edms.document.type.DocumentTypeRepository;
 import com.almanara.edms.file.dto.FileDownloadResponse;
 import com.almanara.edms.file.dto.FileUploadResponse;
 import com.almanara.edms.file.service.FileStorageService;
+import com.almanara.edms.file.service.StorageTransactionCleanup;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -146,7 +147,7 @@ public class TemplateMappingService {
     /**
      * Creates a new template from a mapping request. Supports EXCEL and WORD only.
      */
-    @Transactional
+    @Transactional(rollbackFor = IOException.class)
     public CreateFromMappingResponse createFromMapping(TemplateMappingRequest request) throws IOException {
         if (request == null) {
             throw new IllegalArgumentException("Mapping request cannot be null");
@@ -191,6 +192,8 @@ public class TemplateMappingService {
         String originalFileName = UUID.randomUUID() + "_original" + originalExtension;
         FileUploadResponse originalUpload = fileStorageService.uploadFile(
                 fileBytes, originalFileName, getMimeType(originalExtension), originalFolder);
+        StorageTransactionCleanup.deleteOnRollback(fileStorageService, originalUpload.storageKey(),
+                "template original archive");
 
         // ============================================================
         // Detect the anchor.
@@ -227,6 +230,8 @@ public class TemplateMappingService {
         String workingFileName = request.name() + originalExtension;
         FileUploadResponse workingUpload = fileStorageService.uploadFile(
                 modifiedBytes, workingFileName, getMimeType(originalExtension), workingFolder);
+        StorageTransactionCleanup.deleteOnRollback(fileStorageService, workingUpload.storageKey(),
+                "template working copy");
 
         // ---- 4. Validate modified file ----
         TemplateValidationResult validation = validateModifiedFile(type, modifiedBytes);
@@ -269,7 +274,7 @@ public class TemplateMappingService {
         TemplateVersion savedVersion = versionRepository.save(version);
 
         // ---- 6. Clean up temp file (only the validated key, only after the template was created) ----
-        deleteTempFile(tempKey);
+        StorageTransactionCleanup.afterCommit(() -> deleteTempFile(tempKey));
 
         return new CreateFromMappingResponse(versionMapper.toResponse(savedVersion), validation);
     }
@@ -495,7 +500,7 @@ public class TemplateMappingService {
     private byte[] fetchTempFile(String fileId) {
         FileDownloadResponse download = fileStorageService.downloadFile(fileId);
         if (download == null) {
-            throw new IllegalArgumentException("File not found or expired for fileId: " + fileId);
+            throw new IllegalArgumentException("File not found or expired.");
         }
         return download.content();
     }
@@ -504,7 +509,7 @@ public class TemplateMappingService {
         try {
             fileStorageService.deleteFile(fileId);
         } catch (Exception e) {
-            log.warn("Failed to delete temp analysis file '{}': {}", fileId, e.getMessage());
+            log.warn("Failed to delete temp analysis file ({})", e.getClass().getSimpleName());
         }
     }
 

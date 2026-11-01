@@ -97,3 +97,25 @@ None of these chooses between implementing the ledger and retiring it.
   row and `bulk_generation_*` tables; the migration number; updates to `V1ChainPostgres.TARGET` and
   `FlywayTargetPostgresTest`; review of the parked tests that assume a V32 pin
   (`FlywayTargetAlreadyAtV33ParkedPostgresTest`).
+
+## 6. Receiving record (2026-10-31, appended)
+
+Source: Spec 011 `decisions.md` §32 (owner instruction of 2026-10-31). Sections 1-5 remain as written. Every item below
+is **DEFERRED / OPEN**: it is transferred here, not decided or done. Nothing is implemented, and no database or
+migration action is authorized.
+
+| Original ID | Source record | Status | Reason for transfer | Next owner action or dependency |
+|---|---|---|---|---|
+| O-02 | Spec 011 `tasks.md` (retire the parked ledger); BC-D2 | DEFERRED / OPEN | Ledger out of scope for the current version (BC-D1) | owner: gate 1.2, then keep parked or retire under a separately authorized task (G-3) |
+| L-00 | Spec 011 `tasks.md` (re-plan track L) | DEFERRED / OPEN | applies only if DEC-01 is reopened | owner: gate 1.2 (G-1, G-2) |
+| DEC-04 | Spec 011 `decisions.md` §2, §4 | DEFERRED / OPEN with L-00 (for v1 it stays closed by DEC-01) | reopens only with a durable ledger | owner: G-6 |
+| DEC-06 | Spec 011 `decisions.md` §2, §4 | DEFERRED / OPEN with L-00 (for v1 it stays closed by DEC-01) | retention and purge only matter with a durable ledger | owner: G-10 |
+| DEC-07 | Spec 011 `decisions.md` (optional bulk-only unique index) | DEFERRED / OPEN | optional duplicate-prevention hardening, independent of the ledger | owner: decide whether to pursue; then a data-risk check and a migration above V34 |
+| P-01 (Ledger disposition) | Spec 011 `final-plan.md` §8, `execution-plan.md` (P-01: G-RELEASE); D-A open item (a) | DEFERRED / OPEN; no longer a Spec 011 closure dependency | the Ledger is independent of the committed baseline (Spec 011 `evidence.md` EV-REC-3) | owner: same as G-3; forward constraint: V33 cannot return as version 33 after V34 (Spec 015 `plan.md` §5), renumber above 34 |
+
+Not transferred: **O-01** (bulk-only unique index task). The instruction sends it to Spec 013 while its prerequisite
+DEC-07 comes here; the destination waits for the owner (Spec 011 REC-D4).
+
+**Clarification (2026-10-31, owner decisions; Spec 011 `decisions.md` REC-D18):** O-01 stays assigned to Spec 013
+(DEFERRED / OPEN); the open destination above is answered. **Cross-spec dependency:** O-01 has the prerequisite DEC-07,
+which stays here (DEFERRED / OPEN), so O-01 cannot start until DEC-07 is decided in this spec.

@@ -105,7 +105,7 @@ class PermissionRenameGrantLockPostgresTest {
                 TransactionAutoConfiguration.class, FlywayAutoConfiguration.class,
                 HibernateJpaAutoConfiguration.class, DataJpaRepositoriesAutoConfiguration.class)));
         ctx.refresh();
-        V1ChainPostgres.assertAtV34(ctx.getBean(DataSource.class));
+        V1ChainPostgres.assertAtTarget(ctx.getBean(DataSource.class));
         permissions = ctx.getBean(PermissionService.class);
         roles = ctx.getBean(RoleService.class);
         tx = new TransactionTemplate(ctx.getBean(PlatformTransactionManager.class));

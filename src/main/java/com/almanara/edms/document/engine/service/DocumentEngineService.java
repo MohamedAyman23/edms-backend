@@ -8,6 +8,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
+import com.almanara.edms.common.web.StorageLogSafety;
 import com.almanara.edms.document.engine.dto.DocumentFormat;
 import com.almanara.edms.document.engine.dto.RenderedDocument;
 import com.almanara.edms.document.engine.exception.GenerationSupersededException;
@@ -131,8 +132,7 @@ public class DocumentEngineService {
                         UUID signatureId = sig.getId();
                         FileDownloadResponse sigDownload = fileStorageService.downloadFile(sig.getStorageKey());
                         if (sigDownload == null) {
-                                log.warn("Signature {} image (storage key '{}') could not be downloaded — skipping.",
-                                                signatureId, sig.getStorageKey());
+                                log.warn("Signature {} image could not be downloaded — skipping.", signatureId);
                         } else {
                                 byte[] sigImage = sigDownload.content();
                                 try {
@@ -245,8 +245,8 @@ public class DocumentEngineService {
                 // Only now, with the new file stored and persisted, is the replaced object safe to remove.
                 deleteReplacedFile(previousStorageKey, uploadResponse.storageKey(), documentId);
 
-                log.info("Document generated successfully: {} (version: {}) -> stored as {}",
-                                response.documentNumber(), response.documentVersion(), uploadResponse.storageKey());
+                log.info("Document generated successfully: {} (version: {})",
+                                response.documentNumber(), response.documentVersion());
                 return response;
         }
 
@@ -264,7 +264,7 @@ public class DocumentEngineService {
                         current = transactionService.currentDocument(documentId);
                 } catch (RuntimeException e) {
                         log.warn("Could not re-read document {} after its generation was rejected: {}", documentId,
-                                        e.getMessage());
+                                        e.getClass().getSimpleName());
                         return false;
                 }
                 deleteReplacedFile(uploadedKey, current.storageKey(), documentId);
@@ -283,10 +283,10 @@ public class DocumentEngineService {
                 }
                 try {
                         fileStorageService.deleteFile(previousKey);
-                        log.info("Deleted replaced file of document {}: {}", documentId, previousKey);
+                        log.info("Deleted replaced file of document {}", documentId);
                 } catch (Exception e) {
-                        log.warn("Could not delete replaced file of document {} ({}): {}", documentId, previousKey,
-                                        e.getMessage());
+                        log.warn("Could not delete replaced file of document {}: {}", documentId,
+                                        e.getClass().getSimpleName());
                 }
         }
 
@@ -386,7 +386,13 @@ public class DocumentEngineService {
                         GeneratedDocumentResponse result = generateDocument(documentId, format);
                         return CompletableFuture.completedFuture(result);
                 } catch (Exception e) {
-                        log.error("Async document generation failed for {}: {}", documentId, e.getMessage(), e);
+                        if (StorageLogSafety.identifiesStorage(e)) {
+                                // the message or stack trace may name a storage key or path
+                                log.error("Async document generation failed for {}: {}", documentId,
+                                                StorageLogSafety.classChain(e));
+                        } else {
+                                log.error("Async document generation failed for {}: {}", documentId, e.getMessage(), e);
+                        }
                         CompletableFuture<GeneratedDocumentResponse> future = new CompletableFuture<>();
                         future.completeExceptionally(e);
                         return future;

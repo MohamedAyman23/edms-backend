@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.almanara.edms.common.exception.BadRequestException;
 import com.almanara.edms.common.dto.PageResponse;
+import com.almanara.edms.common.exception.ConflictException;
 import com.almanara.edms.common.exception.DuplicateResourceException;
 import com.almanara.edms.common.exception.InvalidFilterException;
 import com.almanara.edms.common.exception.InvalidStateTransitionException;
@@ -79,6 +80,7 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
     private final ContainerMapper containerMapper;
     private final SequenceNumberService sequenceNumberService;
     private final ContainerTypeRepository containerTypeRepository;
+    private final GovernmentFileService governmentFileService;
 
     // ==================== BASE OVERRIDES ====================
 
@@ -417,7 +419,25 @@ public class ShipmentService extends AbstractCrudService<Shipment, UUID, Shipmen
         log.info("Shipment soft-deleted: {}", shipment.getShipmentNumber());
     }
 
-    // purge() is handled by the base class – no override needed
+    /**
+     * Shipment Permanent Purge (owner decision 2026-10-31, superseding GF-02's refusal while any government file
+     * existed): removes the soft-deleted shipment together with all of its government files, active and soft-deleted,
+     * in one transaction. The shipment row is locked first, as a government file upload does before writing its row,
+     * so no file can be added meanwhile; the files' objects are deleted only after the commit, through durable
+     * cleanup records. Any refusal (active shipment, active containers or documents) rolls the file removal back.
+     */
+    @Override
+    @Transactional
+    @CacheEvict(value = { "shipmentList", "shipment" }, allEntries = true)
+    public void purge(UUID id) {
+        Shipment shipment = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> ResourceNotFoundException.of("Shipment", id));
+        if (shipment.isActive()) {
+            throw new ConflictException("Shipment must be soft-deleted before it can be permanently purged: " + id);
+        }
+        governmentFileService.purgeAllOfShipment(id);
+        super.purge(id);
+    }
 
     // ==================== STATUS CHANGE ====================
 

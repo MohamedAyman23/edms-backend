@@ -85,8 +85,9 @@ public class DocumentGenerationConsumer {
                 | InvalidSignatureImageException | StorageObjectNotFoundException e) {
             // A selected row was deleted/deactivated after validation, the template reads data the selection does
             // not include, the template exceeds a resource limit, the stored signature image is unusable, or a
-            // stored object (the template file) does not exist (E2E-F12): retrying cannot help.
-            log.error("Permanent failure for {}: {}", docId, e.getMessage());
+            // stored object (the template file) does not exist (E2E-F12): retrying cannot help. The reason, which may
+            // name a storage key, is stored on the document and not logged (F6).
+            log.error("Permanent failure for {}: {}", docId, e.getClass().getSimpleName());
             generatedDocumentService.markGenerationFailed(docId, message.attempt(), e.getMessage()); // FAILED + reason
             return; // acknowledged: FAILED, no retry, no dead letter
         } catch (GenerationSupersededException e) {
