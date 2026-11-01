@@ -1,77 +1,219 @@
+# Production stack: a standalone file, never layered on docker-compose.yml, so no development default can shadow a
+# production value. Every credential is required (${VAR:?}) and comes from the untracked .env.prod:
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+#
+# Topology (single host, single app instance): only the Caddy proxy is published (80/443, TLS); the app, PostgreSQL,
+# both Redis servers and RabbitMQ are reachable only on edms-network. Runbook: docs/deployment/production-runbook.md
+name: almanara-edms
+
 services:
+
+  postgres:
+    image: postgres:16.10-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?DB_NAME must be set}
+      POSTGRES_USER: ${DB_USER:?DB_USER must be set}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+    volumes:
+      - postgres_data_prod:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+    networks:
+      - edms-network
+
+  # Cache Redis: evictable (allkeys-lru). Password from the git-ignored secrets/redis-auth.conf, never the command line.
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "/usr/local/etc/redis/redis-auth.conf", "--appendonly", "yes",
+              "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    volumes:
+      - redis_data_prod:/data
+      - type: bind
+        source: ./secrets/redis-auth.conf
+        target: /usr/local/etc/redis/redis-auth.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+    networks:
+      - edms-network
+
+  # S1: security state (token blacklist, login throttle). noeviction + append-only, same password file.
+  redis-security:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "/usr/local/etc/redis/redis-auth.conf", "--appendonly", "yes",
+              "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    volumes:
+      - redis_security_data_prod:/data
+      - type: bind
+        source: ./secrets/redis-auth.conf
+        target: /usr/local/etc/redis/redis-auth.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    networks:
+      - edms-network
+
+  rabbitmq:
+    image: rabbitmq:4.0-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
+    volumes:
+      - rabbitmq_data_prod:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    networks:
+      - edms-network
 
   app:
     build:
       context: .
       dockerfile: Dockerfile.prod
-
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    image: almanara-edms:${EDMS_IMAGE_TAG:?EDMS_IMAGE_TAG must be set}
+    restart: unless-stopped
+    # F7: graceful shutdown phases (cleanup worker 25 s, listeners, web drain 30 s, pools) fit well inside 90 s
+    stop_grace_period: 90s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      redis-security:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: prod
-
       DB_HOST: postgres
       DB_PORT: 5432
-      DB_NAME: almanara_edms_prod
-      DB_USER: ${DB_USER:-almanara}
-      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME:?DB_NAME must be set}
+      DB_USER: ${DB_USER:?DB_USER must be set}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      SECURITY_REDIS_HOST: redis-security
+      SECURITY_REDIS_PORT: 6379
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      R2_ENDPOINT: ${R2_ENDPOINT:?R2_ENDPOINT must be set}
+      R2_ACCESS_KEY: ${R2_ACCESS_KEY:?R2_ACCESS_KEY must be set}
+      R2_SECRET_KEY: ${R2_SECRET_KEY:?R2_SECRET_KEY must be set}
+      R2_BUCKET: ${R2_BUCKET:?R2_BUCKET must be set}
+      GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:?GRAPH_TENANT_ID must be set}
+      GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:?GRAPH_CLIENT_ID must be set}
+      GRAPH_CLIENT_SECRET: ${GRAPH_CLIENT_SECRET:?GRAPH_CLIENT_SECRET must be set}
+      GRAPH_SENDER_EMAIL: ${GRAPH_SENDER_EMAIL:?GRAPH_SENDER_EMAIL must be set}
+      GRAPH_BOUNCE_EMAIL: ${GRAPH_BOUNCE_EMAIL:?GRAPH_BOUNCE_EMAIL must be set}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL must be set}
+      # Plain (uncoloured) log lines, so deploy/monitoring/check.sh can match " ERROR "
+      CONSOLE_LOG_PATTERN: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] %logger{36} - %msg%n"
       FILE_MAX_SIZE: ${FILE_MAX_SIZE:-10MB}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
-
       # LibreOffice settings
       LIBREOFFICE_BINARY: /usr/bin/soffice
       LIBREOFFICE_TIMEOUT_SECONDS: 120
-
-    env_file:
-      - .env.prod
-
-    ports:
-      - "8080:8080"
-
-    restart: unless-stopped
-
+      # First start only (OD-B1): creates the first administrator when no user exists; remove after go-live.
+      APP_SECURITY_BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
+      APP_SECURITY_BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      APP_SECURITY_BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    # Not published: only the proxy reaches the app (OD-B2)
+    expose:
+      - "8080"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
       interval: 30s
       timeout: 10s
       retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+    networks:
+      - edms-network
 
-  postgres:
+  proxy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
     environment:
-      POSTGRES_DB: almanara_edms_prod
-      POSTGRES_USER: ${DB_USER:-almanara}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-
+      EDMS_DOMAIN: ${EDMS_DOMAIN:?EDMS_DOMAIN must be set}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set}
+    ports:
+      - "80:80"
+      - "443:443"
     volumes:
-      - postgres_data_prod:/var/lib/postgresql/data
-
-    restart: unless-stopped
-
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-almanara} -d almanara_edms_prod"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    volumes:
-      - redis_data_prod:/data
-
-    restart: unless-stopped
-
-  # S1: noeviction security Redis (base file); its own production volume
-  redis-security:
-    volumes:
-      - redis_security_data_prod:/data
-
-    restart: unless-stopped
-
-  rabbitmq:
-    volumes:
-      - rabbitmq_data_prod:/var/lib/rabbitmq
-
-    restart: unless-stopped
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    networks:
+      edms-network:
+        # The only address the app trusts X-Forwarded-* from (server.tomcat.remoteip.internal-proxies)
+        ipv4_address: 172.30.0.10
 
 volumes:
   postgres_data_prod:
   redis_data_prod:
   redis_security_data_prod:
   rabbitmq_data_prod:
+  caddy_data:
+  caddy_config:
+
+networks:
+  edms-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

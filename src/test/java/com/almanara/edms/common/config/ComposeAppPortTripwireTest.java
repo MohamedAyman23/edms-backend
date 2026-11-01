@@ -13,10 +13,9 @@ import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
 /**
- * TRIPWIRE, not an endorsement. It records the app's current published mapping {@code "8080:8080"} (all host
- * interfaces) in {@code docker-compose.yml} and {@code docker-compose.prod.yml}, which
- * {@code docs/deployment/go-live-security-requirements.md} section 2 depends on. A change to either mapping fails this
- * test on purpose: revisit that runbook, then update the test. It also pins the RabbitMQ base ports to loopback on
+ * TRIPWIRE for the development base file: it records the app's published mapping {@code "8080:8080"} in
+ * {@code docker-compose.yml} (development only; production is the standalone {@code docker-compose.prod.yml}, checked
+ * by {@link ComposeProductionTopologyTest}). A change fails this test on purpose. It also pins the RabbitMQ base ports to loopback on
  * 5673/15673 (the preserved workaround for a Windows RabbitMQ that owns 5672). Read-only parse of the compose files; no
  * {@code .env} file is read.
  */
@@ -37,9 +36,8 @@ class ComposeAppPortTripwireTest {
     }
 
     @Test
-    void theAppIsPublishedOnAllInterfacesInTheBaseAndProdFiles() throws IOException {
+    void theAppIsPublishedInTheDevelopmentBaseFile() throws IOException {
         assertThat(ports("docker-compose.yml", "app")).containsExactly("8080:8080");
-        assertThat(ports("docker-compose.prod.yml", "app")).containsExactly("8080:8080");
     }
 
     @Test

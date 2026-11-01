@@ -1,7 +1,14 @@
 # ============================================================
+# Production image. Base images are build arguments so the release candidate can be rebuilt on the first eligible
+# patched JDK (OD-D1) without editing this file; pin them by digest for a release build.
+# ============================================================
+ARG BUILD_IMAGE=maven:3.9-eclipse-temurin-21-alpine
+ARG RUNTIME_IMAGE=eclipse-temurin:21-jre-jammy
+
+# ============================================================
 # Stage 1: Build
 # ============================================================
-FROM maven:3.9-eclipse-temurin-21-alpine AS build
+FROM ${BUILD_IMAGE} AS build
 
 WORKDIR /app
 
@@ -9,9 +16,10 @@ WORKDIR /app
 COPY pom.xml .
 RUN mvn dependency:go-offline -B
 
-# Copy source code and build the JAR
+# Copy source code and build the JAR; the commit is recorded in META-INF/build-info.properties
+ARG GIT_COMMIT=unknown
 COPY src src
-RUN mvn package -DskipTests
+RUN mvn -B package -DskipTests -Dedms.git.commit=${GIT_COMMIT}
 
 # ============================================================
 # Stage 2: Runtime
@@ -19,13 +27,16 @@ RUN mvn package -DskipTests
 # Base changed from Alpine to Ubuntu Jammy — see Dockerfile.dev
 # for the reasoning (glibc vs musl, security patch latency).
 # ============================================================
-FROM eclipse-temurin:21-jre-jammy
+FROM ${RUNTIME_IMAGE}
+
+ARG GIT_COMMIT=unknown
+LABEL org.opencontainers.image.title="almanara-edms" \
+      org.opencontainers.image.revision="${GIT_COMMIT}"
 
 WORKDIR /app
 
 # ---- LibreOffice for Excel/Word -> PDF conversion ----
-# Only installed in the runtime stage — the build stage
-# (Maven + Alpine) never runs the app and doesn't need it.
+# fonts-noto-core covers Arabic (Noto Naskh/Sans Arabic) for right-to-left templates.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libreoffice-calc \
         libreoffice-writer \
@@ -33,14 +44,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fontconfig \
         fonts-dejavu-core \
         fonts-liberation \
+        fonts-noto-core \
         curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy the JAR from the build stage
-COPY --from=build /app/target/*.jar app.jar
+# Non-root runtime user; LibreOffice needs a writable HOME for its profile
+RUN groupadd --system --gid 10001 edms \
+    && useradd --system --uid 10001 --gid edms --home-dir /home/edms --create-home edms \
+    && mkdir -p /app/logs && chown -R edms:edms /app
 
-# Expose port
+COPY --from=build --chown=edms:edms /app/target/*.jar app.jar
+
+USER edms
+
 EXPOSE 8080
 
-# Run the application
-CMD ["java", "-jar", "app.jar"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=5 \
+    CMD curl -fsS http://localhost:8080/actuator/health || exit 1
+
+# Heap follows the container memory limit; an OutOfMemoryError restarts the container instead of limping on
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

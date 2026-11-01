@@ -1,0 +1,35 @@
+# TLS reverse proxy for the EDMS API (OD-B2). Caddy obtains and renews the certificate for EDMS_DOMAIN itself.
+# The app trusts X-Forwarded-* only from private-network peers (server.forward-headers-strategy=native), and this
+# proxy is the only peer that can reach it.
+{
+	email {$ACME_EMAIL}
+}
+
+{$EDMS_DOMAIN} {
+	encode gzip
+
+	# SEC-01: actuator stays internal (container healthcheck only)
+	@actuator path /actuator /actuator/*
+	respond @actuator 404
+
+	request_body {
+		max_size 15MB
+	}
+
+	reverse_proxy app:8080 {
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

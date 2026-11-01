@@ -53,8 +53,29 @@ requirepass <the REDIS_PASSWORD value>
   `RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS` only apply to an empty volume, so set `DB_PASSWORD` to the existing
   database password and create the RabbitMQ user in the existing broker before switching (an operator task).
 
-Production (`docker-compose.prod.yml`, `application-prod.properties`) has not been changed and is pending a separate
-review of the production compose invocation.
+## Production
+
+Production uses the standalone `docker-compose.prod.yml` with `--env-file .env.prod`; start from the tracked template
+`.env.prod.example`. Every credential is required (`${VAR:?}`), and Compose stops with an error naming any missing one.
+No `env_file` and no development default is involved. Both Redis servers read `requirepass` from
+`secrets/redis-auth.conf`, which must match `REDIS_PASSWORD`. Production-only variables:
+
+| Variable | Description |
+|----------|-------------|
+| `EDMS_IMAGE_TAG` | Image tag of the release (e.g. `1.0.0`) |
+| `GIT_COMMIT` | Commit built into the image (`git rev-parse HEAD`); optional |
+| `EDMS_DOMAIN` | Public host name; Caddy obtains its TLS certificate |
+| `ACME_EMAIL` | Contact address for the certificate authority |
+| `FRONTEND_URL` | Base URL of the web front end; password reset links point to `<FRONTEND_URL>/reset-password` (required) |
+| `TRUSTED_PROXY_REGEX` | Optional. Regex of the only peer whose `X-Forwarded-*` headers are trusted; default `172\.30\.0\.10` (the proxy's fixed Compose address) |
+| `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | First start only: create the first administrator when no user exists (password at least 12 characters). Remove them after the first login |
+
+## Registration and bootstrap
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `REGISTRATION_ENABLED` | Allow `POST /api/v1/auth/register` to create the first administrator while no user exists. The prod profile forces `false` | `false` (dev profile: `true`) |
+| `APP_SECURITY_BOOTSTRAP_ADMIN_FULL_NAME` | Display name of the bootstrap administrator (the prod Compose file maps `BOOTSTRAP_ADMIN_*` to the `APP_SECURITY_BOOTSTRAP_ADMIN_*` names Spring reads) | empty |
 
 ## R2 Storage Variables
 
@@ -76,6 +97,7 @@ Never commit real values; keep them in an untracked `.env` or your secret manage
 | `GRAPH_CLIENT_ID` | Azure client ID | `your-client-id` |
 | `GRAPH_CLIENT_SECRET` | Azure client secret | `your-client-secret` |
 | `GRAPH_SENDER_EMAIL` | Default sender email | `notifications@almanara.com` |
+| `GRAPH_BOUNCE_EMAIL` | Mailbox that receives delivery reports (required in production) | `bounces@almanara.com` |
 
 ## Example `.env` File
 

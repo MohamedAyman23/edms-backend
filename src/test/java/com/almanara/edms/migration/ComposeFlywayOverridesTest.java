@@ -173,14 +173,10 @@ class ComposeFlywayOverridesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"docker-compose.yml", "docker-compose.dev.yml", "docker-compose.prod.yml"})
-    void envFileIsOnlyTheProdOne(String file) throws IOException {
-        Map<String, Object> app = app(file);
-
-        if (file.equals("docker-compose.prod.yml")) {
-            assertThat(app.get("env_file")).as(file + " env_file").isEqualTo(List.of(".env.prod"));
-        } else {
-            assertThat(app).as(file + " app").doesNotContainKey("env_file");
-        }
+    void noComposeFileReadsAnEnvFile(String file) throws IOException {
+        // prod interpolates from --env-file .env.prod into required ${VAR:?} entries; an env_file could shadow nothing
+        // but would hide which variables the app really receives
+        assertThat(app(file)).as(file + " app").doesNotContainKey("env_file");
     }
 
     @Test

@@ -8,7 +8,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-almanara_edms}
       POSTGRES_USER: ${DB_USER:-almanara}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-almanara}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
 
     # Loopback only: the app reaches postgres over edms-network; no remote access (BR-010)
     ports:
@@ -77,8 +77,8 @@ services:
     restart: unless-stopped
 
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
 
     # Loopback only: the app reaches rabbitmq over edms-network; no remote access (BR-010).
@@ -107,8 +107,9 @@ services:
     container_name: edms-app
     restart: unless-stopped
 
+    # Development base (with docker-compose.dev.yml); production uses the standalone docker-compose.prod.yml.
     # F7: SIGTERM starts the graceful shutdown; Docker's default of 10 s would kill it midway. Phases run one after
-    # the other: storage-cleanup worker (30 s + 5 s interrupt grace), listener containers (5 s), web drain (30 s),
+    # the other: storage-cleanup worker (20 s + 5 s interrupt grace), listener containers (5 s), web drain (30 s),
     # then the pools; 90 s covers them with margin.
     stop_grace_period: 90s
 
@@ -140,7 +141,7 @@ services:
       DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${DB_NAME:-almanara_edms}
       DB_USER: ${DB_USER:-almanara}
-      DB_PASSWORD: ${DB_PASSWORD:-almanara}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
 
       # Redis
       REDIS_HOST: ${REDIS_HOST:-redis}
@@ -151,8 +152,8 @@ services:
       # RabbitMQ
       RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
       RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
-      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
 
       # JWT
       JWT_SECRET: ${JWT_SECRET}

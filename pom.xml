@@ -12,7 +12,7 @@
 
     <groupId>com.almanara</groupId>
     <artifactId>edms</artifactId>
-    <version>0.1.0</version>
+    <version>1.0.0-SNAPSHOT</version>
     <name>almanara-edms</name>
     <description>Almanara Export Documentation Management System</description>
 
@@ -28,6 +28,8 @@
         <jackson-bom.version>3.1.7</jackson-bom.version>
         <jackson-2-bom.version>2.21.7</jackson-2-bom.version>
         <tomcat.version>11.0.25</tomcat.version>
+        <!-- Recorded in build-info.properties; the release build passes -Dedms.git.commit=<sha> -->
+        <edms.git.commit>unknown</edms.git.commit>
     </properties>
 
     <dependencyManagement>
@@ -275,6 +277,18 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>build-info</goal>
+                        </goals>
+                        <configuration>
+                            <additionalProperties>
+                                <commit>${edms.git.commit}</commit>
+                            </additionalProperties>
+                        </configuration>
+                    </execution>
+                </executions>
                 <configuration>
                     <excludes>
                         <exclude>
